@@ -1,12 +1,16 @@
-"""Optional token-authenticated local HTTP/JSON LAN bridge.
+"""Token-authenticated local HTTP/JSON LAN bridge and UDP LAN discovery responder.
 
-Allows PocketHID Android over local Wi-Fi to either:
-1. Trigger PC microphone recording remotely (``/trigger/toggle``, ``/trigger/start``,
-   ``/trigger/stop``), or
-2. Send Vietnamese Unicode text / voice commands captured on the Android phone mic
+Allows PocketHID Android over local Wi-Fi to:
+1. Discover this PC's LAN IP & HTTP port via UDP ``POCKETHID_DISCOVER_V1`` on
+   port 8766 (NEVER broadcasts the shared authentication token).
+2. Arm the Android phone microphone for one-hand PC-triggered dictation via
+   ``/phone/register``, ``/phone/unregister``, ``/phone/poll``, and ``/phone/status``.
+3. Trigger PC microphone recording remotely (``/trigger/toggle``, ``/trigger/start``,
+   ``/trigger/stop``).
+4. Inject Vietnamese Unicode text / voice commands captured on the Android phone
    directly into the focused Windows window (``/inject/text``, ``/inject/command``).
 
-Every endpoint requires a matching ``X-PocketHID-Token`` header validated using
+Every HTTP endpoint requires a matching ``X-PocketHID-Token`` header validated using
 constant-time comparison (``hmac.compare_digest``).
 """
 
@@ -17,14 +21,23 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import math
+import socket
 import threading
 from typing import Any, Protocol, runtime_checkable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+
+from pockethid_desktop import __version__
+from pockethid_desktop.config import DEFAULT_DISCOVERY_PORT
 
 logger = logging.getLogger(__name__)
 
 TOKEN_HEADER: str = "X-PocketHID-Token"
 MAX_BODY_BYTES: int = 16_384
+DISCOVERY_PROBE_MESSAGE: bytes = b"POCKETHID_DISCOVER_V1"
+DEFAULT_POLL_TIMEOUT_SECONDS: float = 20.0
+MIN_POLL_TIMEOUT_SECONDS: float = 1.0
+MAX_POLL_TIMEOUT_SECONDS: float = 25.0
 
 
 @runtime_checkable
@@ -36,7 +49,7 @@ class LanBridgeTarget(Protocol):
         ...
 
     def toggle_recording(self) -> str:
-        """Toggle PC microphone recording and return the resulting state string."""
+        """Toggle recording and return the resulting state string."""
         ...
 
     def start_recording(self) -> str:
@@ -44,7 +57,7 @@ class LanBridgeTarget(Protocol):
         ...
 
     def stop_recording(self) -> str:
-        """Stop PC microphone recording and trigger async transcription."""
+        """Stop active microphone recording and trigger async transcription."""
         ...
 
     def inject_remote_text(
@@ -55,6 +68,27 @@ class LanBridgeTarget(Protocol):
 
     def inject_remote_command(self, command_name: str) -> dict[str, Any]:
         """Execute a named voice command on the PC."""
+        ...
+
+    def register_phone(self, device_name: str = "Android Phone") -> dict[str, Any]:
+        """Register an armed Android phone mic session."""
+        ...
+
+    def unregister_phone(self) -> None:
+        """Disconnect the armed Android phone mic session."""
+        ...
+
+    def poll_phone_command(self, timeout_s: float = 20.0) -> dict[str, Any]:
+        """Long-poll for the next PC->Phone voice command."""
+        ...
+
+    def update_phone_status(
+        self,
+        state: str,
+        partial_text: str = "",
+        error: str = "",
+    ) -> dict[str, Any]:
+        """Update live Android phone recognition status on the PC UI."""
         ...
 
 
@@ -81,7 +115,7 @@ class DesktopLanServer:
             host: IP address or hostname to bind (e.g. ``"0.0.0.0"`` or ``"127.0.0.1"``).
             port: TCP port (``1024..65535``, or ``0`` for an OS-assigned ephemeral port).
             token: Non-empty shared secret verified via ``X-PocketHID-Token``.
-            target: Companion controller handling health/trigger/inject calls.
+            target: Companion controller handling health/trigger/inject/phone calls.
             max_body_bytes: Maximum allowed HTTP request body size in bytes.
 
         Raises:
@@ -140,13 +174,16 @@ class DesktopLanServer:
 
             def _send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(int(status))
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(raw)))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.wfile.write(raw)
+                try:
+                    self.send_response(int(status))
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    logger.debug("Client disconnected before receiving LAN response.")
 
             def _authenticate(self) -> bool:
                 provided = self.headers.get(TOKEN_HEADER)
@@ -250,10 +287,40 @@ class DesktopLanServer:
                 if not self._authenticate():
                     return
 
-                route = self._normalized_path()
+                parsed_url = urlsplit(self.path)
+                route = parsed_url.path.rstrip("/") or "/"
+
                 if route == "/health":
                     status_info = target.get_status()
                     self._send_json(HTTPStatus.OK, {"ok": True, **status_info})
+                    return
+
+                if route == "/phone/poll":
+                    query = parse_qs(parsed_url.query)
+                    timeout_s = DEFAULT_POLL_TIMEOUT_SECONDS
+                    if "timeout" in query and query["timeout"]:
+                        raw_timeout = query["timeout"][0].strip()
+                        try:
+                            parsed_timeout = float(raw_timeout)
+                        except ValueError:
+                            self._send_json(
+                                HTTPStatus.BAD_REQUEST,
+                                {"ok": False, "error": "invalid_timeout"},
+                            )
+                            return
+                        if not math.isfinite(parsed_timeout):
+                            self._send_json(
+                                HTTPStatus.BAD_REQUEST,
+                                {"ok": False, "error": "invalid_timeout"},
+                            )
+                            return
+                        timeout_s = max(
+                            MIN_POLL_TIMEOUT_SECONDS,
+                            min(MAX_POLL_TIMEOUT_SECONDS, parsed_timeout),
+                        )
+
+                    result = target.poll_phone_command(timeout_s=timeout_s)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
                     return
 
                 self._send_json(
@@ -288,6 +355,73 @@ class DesktopLanServer:
                         return
                     state = target.stop_recording()
                     self._send_json(HTTPStatus.OK, {"ok": True, "state": state})
+                    return
+
+                if route == "/phone/register":
+                    ok, body = self._read_json_body(required=False)
+                    if not ok or body is None:
+                        return
+                    device_name = body.get("device_name", "Android Phone")
+                    if not isinstance(device_name, str):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_device_name_must_be_string"},
+                        )
+                        return
+                    result = target.register_phone(device_name=device_name)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    return
+
+                if route == "/phone/unregister":
+                    ok, _body = self._read_json_body(required=False)
+                    if not ok:
+                        return
+                    target.unregister_phone()
+                    self._send_json(HTTPStatus.OK, {"ok": True})
+                    return
+
+                if route == "/phone/status":
+                    ok, body = self._read_json_body(required=True)
+                    if not ok or body is None:
+                        return
+                    state = body.get("state")
+                    partial_text = body.get("partial_text", "")
+                    error = body.get("error", "")
+                    if not isinstance(state, str) or not state.strip():
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_state_must_be_string"},
+                        )
+                        return
+                    if not isinstance(partial_text, str):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_partial_text_must_be_string"},
+                        )
+                        return
+                    if not isinstance(error, str):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_error_must_be_string"},
+                        )
+                        return
+                    try:
+                        result = target.update_phone_status(
+                            state=state,
+                            partial_text=partial_text,
+                            error=error,
+                        )
+                    except ValueError as exc:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {
+                                "ok": False,
+                                "error": "invalid_phone_state",
+                                "detail": str(exc),
+                            },
+                        )
+                        return
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
                     return
 
                 if route == "/inject/text":
@@ -400,6 +534,13 @@ class DesktopLanServer:
             self._httpd = None
             self._thread = None
 
+        wake_fn = getattr(self._target, "wake_phone_pollers", None)
+        if callable(wake_fn):
+            try:
+                wake_fn()
+            except Exception:
+                logger.debug("Error waking phone pollers during shutdown", exc_info=True)
+
         if httpd is not None:
             httpd.shutdown()
             httpd.server_close()
@@ -408,6 +549,150 @@ class DesktopLanServer:
             logger.info("Stopped PocketHID LAN bridge.")
 
     def __enter__(self) -> DesktopLanServer:
+        self.start()
+        return self
+
+    def __exit__(self, *_exc_info: object) -> None:
+        self.stop()
+
+
+class LanDiscoveryResponder:
+    """Lightweight UDP local-LAN discovery responder (port 8766 by default).
+
+    Listens for ``POCKETHID_DISCOVER_V1`` datagrams and replies with the PC hostname
+    and HTTP bridge port so PocketHID Android can auto-find this PC in one tap.
+    NEVER includes ``lan_token`` or any authentication secret in discovery replies.
+    """
+
+    def __init__(
+        self,
+        *,
+        lan_port: int,
+        discovery_port: int = DEFAULT_DISCOVERY_PORT,
+        bind_host: str = "0.0.0.0",
+        hostname: str | None = None,
+    ) -> None:
+        """Configure the UDP LAN discovery responder.
+
+        Args:
+            lan_port: TCP port of the running ``DesktopLanServer`` (1024..65535).
+            discovery_port: UDP port to listen on (``1024..65535``, or ``0`` for ephemeral).
+            bind_host: Interface IP to bind (default ``"0.0.0.0"``).
+            hostname: Optional PC display name override (defaults to ``socket.gethostname()``).
+        """
+        if isinstance(lan_port, bool) or not isinstance(lan_port, int) or not (1024 <= lan_port <= 65535):
+            raise ValueError(f"lan_port must be in 1024..65535, got {lan_port}.")
+        if isinstance(discovery_port, bool) or not isinstance(discovery_port, int):
+            raise ValueError("discovery_port must be an integer.")
+        if discovery_port != 0 and not (1024 <= discovery_port <= 65535):
+            raise ValueError(
+                f"discovery_port must be 0 or in 1024..65535, got {discovery_port}."
+            )
+        if not bind_host or not bind_host.strip():
+            raise ValueError("bind_host must not be empty.")
+
+        self._lan_port = lan_port
+        self._requested_port = discovery_port
+        self._bind_host = bind_host.strip()
+        self._hostname = (hostname.strip() if hostname else "") or socket.gethostname()
+
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._sock: socket.socket | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def port(self) -> int:
+        """Return actual bound UDP port (or requested port before start)."""
+        with self._lock:
+            if self._sock is not None:
+                return int(self._sock.getsockname()[1])
+            return self._requested_port
+
+    @property
+    def is_running(self) -> bool:
+        """Return True while the UDP responder socket and thread are active."""
+        with self._lock:
+            return self._sock is not None and not self._stop_event.is_set()
+
+    def build_reply_payload(self) -> dict[str, Any]:
+        """Build the unauthenticated discovery reply payload (strictly token-free)."""
+        return {
+            "app": "PocketHID-Desktop",
+            "name": self._hostname,
+            "port": self._lan_port,
+            "version": __version__,
+        }
+
+    def start(self) -> None:
+        """Bind UDP socket and start replying to LAN discovery probes."""
+        with self._lock:
+            if self._sock is not None:
+                return
+            self._stop_event.clear()
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            except OSError:
+                pass
+            sock.bind((self._bind_host, self._requested_port))
+            sock.settimeout(0.5)
+            thread = threading.Thread(
+                target=self._serve_loop,
+                args=(sock,),
+                name="pockethid-lan-discovery",
+                daemon=True,
+            )
+            self._sock = sock
+            self._thread = thread
+            thread.start()
+            bound_port = sock.getsockname()[1]
+            logger.info(
+                "Started PocketHID UDP LAN discovery on %s:%s (HTTP port=%s)",
+                self._bind_host,
+                bound_port,
+                self._lan_port,
+            )
+
+    def _serve_loop(self, sock: socket.socket) -> None:
+        reply_bytes = json.dumps(
+            self.build_reply_payload(), ensure_ascii=False
+        ).encode("utf-8")
+
+        while not self._stop_event.is_set():
+            try:
+                data, addr = sock.recvfrom(1024)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+            if data.strip() == DISCOVERY_PROBE_MESSAGE:
+                try:
+                    sock.sendto(reply_bytes, addr)
+                except OSError:
+                    logger.debug("Failed to send UDP discovery reply to %s", addr)
+
+    def stop(self, *, join_timeout_s: float = 2.0) -> None:
+        """Stop the UDP discovery responder and close its socket."""
+        with self._lock:
+            self._stop_event.set()
+            sock = self._sock
+            thread = self._thread
+            self._sock = None
+            self._thread = None
+
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=join_timeout_s)
+            logger.info("Stopped PocketHID UDP LAN discovery.")
+
+    def __enter__(self) -> LanDiscoveryResponder:
         self.start()
         return self
 

@@ -123,6 +123,16 @@ class PocketStringsTest {
             "settingsDesktopBridgeTestOk" to { PocketStrings.settingsDesktopBridgeTestOk(it) },
             "settingsDesktopBridgeTestFail" to { PocketStrings.settingsDesktopBridgeTestFail(it, "Refused") },
             "settingsDesktopBridgeHotkeyHint" to { PocketStrings.settingsDesktopBridgeHotkeyHint(it) },
+            // Hands-Free Desk Mic & PC Auto-Discovery
+            "oneHandDeskMicTitle" to { PocketStrings.oneHandDeskMicTitle(it) },
+            "oneHandDeskMicArmed" to { PocketStrings.oneHandDeskMicArmed(it) },
+            "oneHandDeskMicListening" to { PocketStrings.oneHandDeskMicListening(it) },
+            "oneHandDeskMicSetupNeeded" to { PocketStrings.oneHandDeskMicSetupNeeded(it) },
+            "oneHandDeskMicTapToArm" to { PocketStrings.oneHandDeskMicTapToArm(it) },
+            "settingsDiscoverPc" to { PocketStrings.settingsDiscoverPc(it) },
+            "settingsDiscoveringPc" to { PocketStrings.settingsDiscoveringPc(it) },
+            "settingsDiscoverPcFound" to { PocketStrings.settingsDiscoverPcFound(it, "DeskPC", "192.168.1.50") },
+            "settingsDiscoverPcNone" to { PocketStrings.settingsDiscoverPcNone(it) },
             // Accessibility labels
             "a11yOpenHostPairing" to { PocketStrings.a11yOpenHostPairing(it) },
             "a11yToggleFocusLock" to { PocketStrings.a11yToggleFocusLock(it) },
@@ -157,6 +167,8 @@ class PocketStringsTest {
             assertTrue(PocketStrings.toastActionTriggered(lang, "Show Desktop").contains("Show Desktop"))
             assertTrue(PocketStrings.oneHandVoiceLanFailed(lang, "HTTP 401").contains("HTTP 401"))
             assertTrue(PocketStrings.settingsDesktopBridgeTestFail(lang, "Timeout").contains("Timeout"))
+            assertTrue(PocketStrings.settingsDiscoverPcFound(lang, "DeskPC", "192.168.1.50").contains("DeskPC"))
+            assertTrue(PocketStrings.settingsDiscoverPcFound(lang, "DeskPC", "192.168.1.50").contains("192.168.1.50"))
             assertTrue(PocketStrings.a11ySwitchMode(lang, "Presenter").contains("Presenter"))
             assertTrue(PocketStrings.a11ySelectLanguage(lang, "Tiếng Việt").contains("Tiếng Việt"))
         }

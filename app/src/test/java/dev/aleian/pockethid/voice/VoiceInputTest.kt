@@ -94,8 +94,45 @@ class VoiceInputTest {
         val controller = VoiceInputController(platform)
         
         controller.startListening()
+        controller.processPartialText("đang nói")
+        assertEquals("đang nói", controller.partialTranscript.value)
+
         controller.cleanup()
         assertEquals(VoiceState.IDLE, controller.state.value)
+        assertEquals("", controller.partialTranscript.value)
         assertTrue(platform.destroyed)
+    }
+
+    @Test
+    fun testPartialTranscriptUpdatesAndClearsProperly() {
+        val platform = FakeVoicePlatform(available = true, hasPermission = true)
+        val controller = VoiceInputController(platform)
+
+        assertEquals("", controller.partialTranscript.value)
+
+        controller.startListening("vi-VN")
+        assertEquals("", controller.partialTranscript.value)
+
+        controller.processPartialText("  Xin chào  ")
+        assertEquals("Xin chào", controller.partialTranscript.value)
+        assertEquals("Xin chào", controller.transcript.value)
+
+        controller.processPartialText("Xin chào Việt Nam")
+        assertEquals("Xin chào Việt Nam", controller.partialTranscript.value)
+
+        // Final result clears partialTranscript while setting transcript
+        controller.processResultText("Xin chào Việt Nam!")
+        assertEquals(VoiceState.RESULT, controller.state.value)
+        assertEquals("Xin chào Việt Nam!", controller.transcript.value)
+        assertEquals("", controller.partialTranscript.value)
+
+        // Starting again clears previous state, and cancel clears partialTranscript
+        controller.startListening("vi-VN")
+        controller.processPartialText("Đang kiểm tra")
+        assertEquals("Đang kiểm tra", controller.partialTranscript.value)
+        controller.cancel()
+        assertEquals(VoiceState.IDLE, controller.state.value)
+        assertEquals("", controller.partialTranscript.value)
+        assertEquals("", controller.transcript.value)
     }
 }

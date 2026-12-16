@@ -15,10 +15,12 @@ def test_default_config_values_and_bind_host() -> None:
     cfg = DesktopConfig()
     assert cfg.hotkey == "ctrl+alt+space"
     assert cfg.language == "vi"
+    assert cfg.mic_source == "auto"
     assert cfg.stt_backend == "faster_whisper"
-    assert cfg.lan_enabled is False
-    assert cfg.lan_bind_host == "127.0.0.1"
+    assert cfg.lan_enabled is True
+    assert cfg.lan_bind_host == "0.0.0.0"
     assert cfg.lan_port == 8765
+    assert cfg.discovery_port == 8766
 
 
 def test_lan_enabled_defaults_bind_host_to_all_interfaces() -> None:
@@ -33,10 +35,13 @@ def test_lan_enabled_defaults_bind_host_to_all_interfaces() -> None:
     assert cfg.lan_enabled is True
     assert cfg.lan_bind_host == "0.0.0.0"
 
+    cfg_disabled = DesktopConfig(lan_enabled=False)
+    assert cfg_disabled.lan_bind_host == "127.0.0.1"
+
 
 def test_save_and_load_generates_strong_hex_token(tmp_path: Path) -> None:
     cfg_path = tmp_path / "nested" / "desktop_config.json"
-    cfg = DesktopConfig(language="en", whisper_model="base")
+    cfg = DesktopConfig(language="en", whisper_model="base", mic_source="phone")
     assert cfg.lan_token == ""
 
     saved = save_config(cfg, config_path=cfg_path)
@@ -46,7 +51,28 @@ def test_save_and_load_generates_strong_hex_token(tmp_path: Path) -> None:
     reloaded = load_config(config_path=cfg_path, env={})
     assert reloaded.language == "en"
     assert reloaded.whisper_model == "base"
+    assert reloaded.mic_source == "phone"
+    assert reloaded.discovery_port == 8766
     assert reloaded.lan_token == saved.lan_token
+
+
+def test_backward_compatible_with_v1_1_config_json(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "legacy_config.json"
+    legacy_payload = {
+        "hotkey": "ctrl+alt+space",
+        "language": "vi",
+        "lan_enabled": False,
+        "lan_bind_host": "127.0.0.1",
+        "lan_port": 8765,
+        "lan_token": "0123456789abcdef0123456789abcdef",
+    }
+    cfg_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    loaded = load_config(config_path=cfg_path, env={})
+    assert loaded.lan_enabled is False
+    assert loaded.lan_bind_host == "127.0.0.1"
+    assert loaded.mic_source == "auto"
+    assert loaded.discovery_port == 8766
 
 
 def test_env_overrides_take_precedence(tmp_path: Path) -> None:
@@ -56,21 +82,25 @@ def test_env_overrides_take_precedence(tmp_path: Path) -> None:
     env = {
         "POCKETHID_HOTKEY": "ctrl+shift+space",
         "POCKETHID_LANGUAGE": "auto",
+        "POCKETHID_MIC_SOURCE": "pc",
         "POCKETHID_STT_BACKEND": "openai_compatible",
         "POCKETHID_WHISPER_MODEL": "medium",
         "POCKETHID_LAN_ENABLED": "true",
         "POCKETHID_LAN_PORT": "9876",
+        "POCKETHID_DISCOVERY_PORT": "9877",
         "POCKETHID_API_KEY": "sk-test-secret",
         "POCKETHID_API_BASE_URL": "https://api.groq.com/openai/v1",
     }
     loaded = load_config(config_path=cfg_path, env=env)
     assert loaded.hotkey == "ctrl+shift+space"
     assert loaded.language == "auto"
+    assert loaded.mic_source == "pc"
     assert loaded.stt_backend == "openai_compatible"
     assert loaded.whisper_model == "medium"
     assert loaded.lan_enabled is True
     assert loaded.lan_bind_host == "0.0.0.0"
     assert loaded.lan_port == 9876
+    assert loaded.discovery_port == 9877
     assert loaded.api_key == "sk-test-secret"
     assert loaded.api_base_url == "https://api.groq.com/openai/v1"
 
@@ -85,6 +115,10 @@ def test_env_overrides_take_precedence(tmp_path: Path) -> None:
         {"lan_port": 80},
         {"lan_port": 70000},
         {"lan_port": True},
+        {"discovery_port": 80},
+        {"discovery_port": 70000},
+        {"discovery_port": False},
+        {"mic_source": "bluetooth"},
         {"max_record_seconds": 4},
         {"max_record_seconds": 121},
         {"max_record_seconds": False},

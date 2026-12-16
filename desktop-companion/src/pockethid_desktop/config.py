@@ -16,6 +16,7 @@ from typing import Any, Mapping
 
 VALID_STT_BACKENDS: frozenset[str] = frozenset({"faster_whisper", "openai_compatible"})
 VALID_LANGUAGES: frozenset[str] = frozenset({"vi", "en", "auto"})
+VALID_MIC_SOURCES: frozenset[str] = frozenset({"auto", "phone", "pc"})
 
 MIN_PORT: int = 1024
 MAX_PORT: int = 65535
@@ -26,6 +27,7 @@ MAX_SAMPLE_RATE: int = 48000
 
 DEFAULT_HOTKEY: str = "ctrl+alt+space"
 DEFAULT_LANGUAGE: str = "vi"
+DEFAULT_MIC_SOURCE: str = "auto"
 DEFAULT_STT_BACKEND: str = "faster_whisper"
 DEFAULT_WHISPER_MODEL: str = "small"
 DEFAULT_WHISPER_DEVICE: str = "auto"
@@ -33,6 +35,7 @@ DEFAULT_WHISPER_COMPUTE_TYPE: str = "int8"
 DEFAULT_MAX_RECORD_SECONDS: int = 45
 DEFAULT_SAMPLE_RATE: int = 16000
 DEFAULT_LAN_PORT: int = 8765
+DEFAULT_DISCOVERY_PORT: int = 8766
 DEFAULT_API_BASE_URL: str = "https://api.openai.com/v1"
 DEFAULT_API_MODEL: str = "whisper-1"
 
@@ -43,6 +46,11 @@ _FALSY_VALUES: frozenset[str] = frozenset({"0", "false", "no", "off"})
 def default_config_path() -> Path:
     """Return the default configuration file path under the user's home directory."""
     return Path.home() / ".pockethid" / "desktop_config.json"
+
+
+def default_log_path() -> Path:
+    """Return the default rotating log file path under the user's home directory."""
+    return Path.home() / ".pockethid" / "desktop.log"
 
 
 def generate_lan_token() -> str:
@@ -98,8 +106,11 @@ class DesktopConfig:
     """Validated runtime configuration for PocketHID Desktop Companion.
 
     Attributes:
-        hotkey: Windows global hotkey combo to toggle PC mic recording.
+        hotkey: Windows global hotkey combo to toggle mic recording.
         language: Transcription language (``"vi"``, ``"en"``, or ``"auto"``).
+        mic_source: Active microphone source preference (``"auto"``, ``"phone"``, ``"pc"``).
+            ``"auto"`` automatically uses the connected Android Phone Mic if armed,
+            falling back seamlessly to the PC microphone.
         stt_backend: Speech-to-text backend (``"faster_whisper"`` or ``"openai_compatible"``).
         whisper_model: Model name/size passed to ``faster-whisper`` (e.g. ``"small"``).
         whisper_device: Compute device for ``faster-whisper`` (``"auto"``, ``"cpu"``, ``"cuda"``).
@@ -109,10 +120,12 @@ class DesktopConfig:
         auto_voice_commands: Whether to interpret recognized VI/EN voice commands.
         append_trailing_space: Whether to append a trailing space after dictated text.
         show_floating_pill: Whether to display the non-activating floating mic pill.
-        lan_enabled: Opt-in toggle for the local HTTP LAN bridge.
-        lan_bind_host: Host/IP to bind the LAN server (defaults to ``127.0.0.1`` when
-            disabled or ``0.0.0.0`` when explicitly enabled).
+        lan_enabled: Toggle for the token-authenticated local HTTP LAN bridge
+            (defaults to ``True`` in v1.2.0 for 1-hand phone-mic workflow).
+        lan_bind_host: Host/IP to bind the LAN server (defaults to ``0.0.0.0`` when
+            enabled or ``127.0.0.1`` when disabled).
         lan_port: TCP port for the LAN HTTP bridge (1024..65535).
+        discovery_port: UDP port for local-LAN discovery responder (1024..65535).
         lan_token: Shared secret required in ``X-PocketHID-Token`` header.
         api_base_url: Base URL for OpenAI-compatible ``/audio/transcriptions`` fallback.
         api_key: API key for OpenAI-compatible STT fallback (never hardcoded).
@@ -121,6 +134,7 @@ class DesktopConfig:
 
     hotkey: str = DEFAULT_HOTKEY
     language: str = DEFAULT_LANGUAGE
+    mic_source: str = DEFAULT_MIC_SOURCE
     stt_backend: str = DEFAULT_STT_BACKEND
     whisper_model: str = DEFAULT_WHISPER_MODEL
     whisper_device: str = DEFAULT_WHISPER_DEVICE
@@ -130,9 +144,10 @@ class DesktopConfig:
     auto_voice_commands: bool = True
     append_trailing_space: bool = False
     show_floating_pill: bool = True
-    lan_enabled: bool = False
+    lan_enabled: bool = True
     lan_bind_host: str = ""
     lan_port: int = DEFAULT_LAN_PORT
+    discovery_port: int = DEFAULT_DISCOVERY_PORT
     lan_token: str = ""
     api_base_url: str = DEFAULT_API_BASE_URL
     api_key: str = ""
@@ -141,6 +156,7 @@ class DesktopConfig:
     def __post_init__(self) -> None:
         self.hotkey = self.hotkey.strip()
         self.language = self.language.strip().lower()
+        self.mic_source = self.mic_source.strip().lower()
         self.stt_backend = self.stt_backend.strip().lower()
         self.whisper_model = self.whisper_model.strip()
         self.whisper_device = self.whisper_device.strip()
@@ -163,6 +179,11 @@ class DesktopConfig:
         if self.language not in VALID_LANGUAGES:
             raise ValueError(
                 f"language must be one of {sorted(VALID_LANGUAGES)}, got {self.language!r}."
+            )
+        if self.mic_source not in VALID_MIC_SOURCES:
+            raise ValueError(
+                f"mic_source must be one of {sorted(VALID_MIC_SOURCES)}, "
+                f"got {self.mic_source!r}."
             )
         if self.stt_backend not in VALID_STT_BACKENDS:
             raise ValueError(
@@ -188,6 +209,9 @@ class DesktopConfig:
             MAX_SAMPLE_RATE,
         )
         _validate_strict_int(self.lan_port, "lan_port", MIN_PORT, MAX_PORT)
+        _validate_strict_int(
+            self.discovery_port, "discovery_port", MIN_PORT, MAX_PORT
+        )
         if not isinstance(self.lan_enabled, bool):
             raise ValueError("lan_enabled must be a boolean.")
         if not self.lan_bind_host:
@@ -270,6 +294,7 @@ def load_config(
     str_env_map = {
         "POCKETHID_HOTKEY": "hotkey",
         "POCKETHID_LANGUAGE": "language",
+        "POCKETHID_MIC_SOURCE": "mic_source",
         "POCKETHID_STT_BACKEND": "stt_backend",
         "POCKETHID_WHISPER_MODEL": "whisper_model",
         "POCKETHID_WHISPER_DEVICE": "whisper_device",
@@ -287,6 +312,14 @@ def load_config(
     if "POCKETHID_LAN_PORT" in environ and environ["POCKETHID_LAN_PORT"].strip() != "":
         filtered["lan_port"] = _parse_int(
             environ["POCKETHID_LAN_PORT"], "POCKETHID_LAN_PORT"
+        )
+
+    if (
+        "POCKETHID_DISCOVERY_PORT" in environ
+        and environ["POCKETHID_DISCOVERY_PORT"].strip() != ""
+    ):
+        filtered["discovery_port"] = _parse_int(
+            environ["POCKETHID_DISCOVERY_PORT"], "POCKETHID_DISCOVERY_PORT"
         )
 
     if (

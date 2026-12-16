@@ -205,6 +205,245 @@ class DesktopLanBridgeClientTest {
         val result = DesktopLanBridgeClient.checkHealth("8.8.8.8", 8765, "tok-123")
         assertTrue(result is BridgeResult.Failure)
         assertTrue((result as BridgeResult.Failure).reason.contains("local", ignoreCase = true))
+
+        val regResult = DesktopLanBridgeClient.registerPhoneMic("8.8.8.8", 8765, "tok-123", "Pixel")
+        assertTrue(regResult is BridgeResult.Failure)
+        assertTrue((regResult as BridgeResult.Failure).reason.contains("local", ignoreCase = true))
+
+        val pollResult = DesktopLanBridgeClient.pollPhoneCommand("8.8.8.8", 8765, "tok-123", timeoutSec = 5)
+        assertTrue(pollResult is PhonePollCommand.Error)
+        assertTrue((pollResult as PhonePollCommand.Error).reason.contains("local", ignoreCase = true))
+    }
+
+    @Test
+    fun `buildRegisterPayload escapes special characters and preserves Unicode`() {
+        assertEquals(
+            "{\"device_name\":\"Pixel 9 Pro\"}",
+            DesktopLanBridgeClient.buildRegisterPayload("Pixel 9 Pro")
+        )
+        assertEquals(
+            "{\"device_name\":\"Điện thoại \\\"An\\\"\\\\1\\n\"}",
+            DesktopLanBridgeClient.buildRegisterPayload("Điện thoại \"An\"\\1\n")
+        )
+    }
+
+    @Test
+    fun `buildPhoneStatusPayload formats defaults and escapes Vietnamese partial text and errors`() {
+        assertEquals(
+            "{\"state\":\"idle\",\"partial_text\":\"\",\"error\":\"\"}",
+            DesktopLanBridgeClient.buildPhoneStatusPayload("idle")
+        )
+        assertEquals(
+            "{\"state\":\"listening\",\"partial_text\":\"Xin chào \\\"PC\\\"\",\"error\":\"\"}",
+            DesktopLanBridgeClient.buildPhoneStatusPayload(
+                state = "listening",
+                partialText = "Xin chào \"PC\""
+            )
+        )
+        assertEquals(
+            "{\"state\":\"error\",\"partial_text\":\"\",\"error\":\"Mic\\nfailed\"}",
+            DesktopLanBridgeClient.buildPhoneStatusPayload(
+                state = "error",
+                error = "Mic\nfailed"
+            )
+        )
+    }
+
+    @Test
+    fun `parsePollCommandResponse handles start_voice stop_voice noop and error cases`() {
+        assertEquals(
+            PhonePollCommand.StartVoice("vi"),
+            DesktopLanBridgeClient.parsePollCommandResponse(
+                "{\"ok\":true,\"command\":\"start_voice\",\"language\":\"vi\"}"
+            )
+        )
+        assertEquals(
+            PhonePollCommand.StartVoice("en"),
+            DesktopLanBridgeClient.parsePollCommandResponse(
+                "{ \"ok\": true, \"command\": \"start_voice\", \"language\": \"EN\" }"
+            )
+        )
+        assertEquals(
+            PhonePollCommand.StartVoice("auto"),
+            DesktopLanBridgeClient.parsePollCommandResponse(
+                "{\"ok\":true,\"command\":\"start_voice\"}"
+            )
+        )
+        assertEquals(
+            PhonePollCommand.StopVoice,
+            DesktopLanBridgeClient.parsePollCommandResponse(
+                "{\"ok\":true,\"command\":\"stop_voice\"}"
+            )
+        )
+        assertEquals(
+            PhonePollCommand.Noop,
+            DesktopLanBridgeClient.parsePollCommandResponse(
+                "{\"ok\":true,\"command\":\"noop\",\"meta\":{\"seq\":1}}"
+            )
+        )
+
+        val rejected = DesktopLanBridgeClient.parsePollCommandResponse(
+            "{\"ok\":false,\"error\":\"invalid token\"}"
+        )
+        assertTrue(rejected is PhonePollCommand.Error)
+        assertEquals("invalid token", (rejected as PhonePollCommand.Error).reason)
+
+        assertTrue(DesktopLanBridgeClient.parsePollCommandResponse("") is PhonePollCommand.Error)
+        assertTrue(DesktopLanBridgeClient.parsePollCommandResponse("{invalid") is PhonePollCommand.Error)
+        assertTrue(DesktopLanBridgeClient.parsePollCommandResponse("{\"ok\":true}") is PhonePollCommand.Error)
+        assertTrue(
+            DesktopLanBridgeClient.parsePollCommandResponse(
+                "{\"ok\":true,\"command\":\"unknown_cmd\"}"
+            ) is PhonePollCommand.Error
+        )
+    }
+
+    @Test
+    fun `parseDiscoveryResponse accepts private LAN replies and rejects public IPs or invalid payloads`() {
+        val validJson = "{\"app\":\"PocketHID-Desktop\",\"name\":\"WIN11-WORKSTATION\",\"port\":8765,\"version\":\"1.2.0\"}"
+
+        val desktop = DesktopLanBridgeClient.parseDiscoveryResponse(validJson, "192.168.1.42")
+        assertNotNull(desktop)
+        assertEquals("192.168.1.42", desktop!!.host)
+        assertEquals(8765, desktop.port)
+        assertEquals("WIN11-WORKSTATION", desktop.name)
+
+        // Loopback & RFC1918 10.x allowed
+        val localDesktop = DesktopLanBridgeClient.parseDiscoveryResponse(validJson, "10.0.0.15")
+        assertNotNull(localDesktop)
+        assertEquals("10.0.0.15", localDesktop!!.host)
+
+        // Strictly reject public IPs
+        assertNull(DesktopLanBridgeClient.parseDiscoveryResponse(validJson, "8.8.8.8"))
+        assertNull(DesktopLanBridgeClient.parseDiscoveryResponse(validJson, "1.1.1.1"))
+        assertNull(DesktopLanBridgeClient.parseDiscoveryResponse(validJson, "example.com"))
+
+        // Reject wrong app identifier
+        assertNull(
+            DesktopLanBridgeClient.parseDiscoveryResponse(
+                "{\"app\":\"OtherApp\",\"name\":\"PC\",\"port\":8765}",
+                "192.168.1.42"
+            )
+        )
+
+        // Reject out-of-range ports
+        assertNull(
+            DesktopLanBridgeClient.parseDiscoveryResponse(
+                "{\"app\":\"PocketHID-Desktop\",\"name\":\"PC\",\"port\":80}",
+                "192.168.1.42"
+            )
+        )
+        assertNull(
+            DesktopLanBridgeClient.parseDiscoveryResponse(
+                "{\"app\":\"PocketHID-Desktop\",\"name\":\"PC\",\"port\":70000}",
+                "192.168.1.42"
+            )
+        )
+
+        // Reject malformed JSON
+        assertNull(DesktopLanBridgeClient.parseDiscoveryResponse("not-json", "192.168.1.42"))
+    }
+
+    @Test
+    fun `phone register poll status and unregister work end-to-end against loopback server`() = runBlocking {
+        val captured = AtomicReference<CapturedHttpRequest?>()
+
+        // 1. POST /phone/register
+        withStubServer(
+            responseStatus = "200 OK",
+            responseBody = "{\"ok\":true,\"registered\":true}",
+            captured = captured
+        ) { port ->
+            val result = DesktopLanBridgeClient.registerPhoneMic("127.0.0.1", port, "tok-desk", "Pixel 9")
+            assertTrue("Expected Success but got $result", result is BridgeResult.Success)
+            val req = captured.get()
+            assertNotNull(req)
+            assertEquals("POST", req!!.method)
+            assertEquals("/phone/register", req.path)
+            assertEquals("tok-desk", req.headers["x-pockethid-token"])
+            assertEquals(DesktopLanBridgeClient.buildRegisterPayload("Pixel 9"), req.body)
+        }
+
+        // 2. GET /phone/poll -> start_voice
+        captured.set(null)
+        withStubServer(
+            responseStatus = "200 OK",
+            responseBody = "{\"ok\":true,\"command\":\"start_voice\",\"language\":\"vi\"}",
+            captured = captured
+        ) { port ->
+            val cmd = DesktopLanBridgeClient.pollPhoneCommand("127.0.0.1", port, "tok-desk", timeoutSec = 10)
+            assertEquals(PhonePollCommand.StartVoice("vi"), cmd)
+            val req = captured.get()
+            assertNotNull(req)
+            assertEquals("GET", req!!.method)
+            assertEquals("/phone/poll?timeout=10", req.path)
+            assertEquals("tok-desk", req.headers["x-pockethid-token"])
+        }
+
+        // 3. GET /phone/poll -> stop_voice
+        captured.set(null)
+        withStubServer(
+            responseStatus = "200 OK",
+            responseBody = "{\"ok\":true,\"command\":\"stop_voice\"}",
+            captured = captured
+        ) { port ->
+            val cmd = DesktopLanBridgeClient.pollPhoneCommand("127.0.0.1", port, "tok-desk", timeoutSec = 20)
+            assertEquals(PhonePollCommand.StopVoice, cmd)
+            assertEquals("/phone/poll?timeout=20", captured.get()!!.path)
+        }
+
+        // 4. GET /phone/poll -> noop
+        captured.set(null)
+        withStubServer(
+            responseStatus = "200 OK",
+            responseBody = "{\"ok\":true,\"command\":\"noop\"}",
+            captured = captured
+        ) { port ->
+            val cmd = DesktopLanBridgeClient.pollPhoneCommand("127.0.0.1", port, "tok-desk")
+            assertEquals(PhonePollCommand.Noop, cmd)
+        }
+
+        // 5. POST /phone/status with Vietnamese partial_text
+        captured.set(null)
+        withStubServer(
+            responseStatus = "200 OK",
+            responseBody = "{\"ok\":true}",
+            captured = captured
+        ) { port ->
+            val res = DesktopLanBridgeClient.reportPhoneStatus(
+                host = "127.0.0.1",
+                port = port,
+                token = "tok-desk",
+                state = "listening",
+                partialText = "Đang nói tiếng Việt"
+            )
+            assertTrue("Expected Success but got $res", res is BridgeResult.Success)
+            val req = captured.get()
+            assertNotNull(req)
+            assertEquals("POST", req!!.method)
+            assertEquals("/phone/status", req.path)
+            assertEquals("tok-desk", req.headers["x-pockethid-token"])
+            assertEquals(
+                DesktopLanBridgeClient.buildPhoneStatusPayload("listening", "Đang nói tiếng Việt", ""),
+                req.body
+            )
+        }
+
+        // 6. POST /phone/unregister
+        captured.set(null)
+        withStubServer(
+            responseStatus = "200 OK",
+            responseBody = "{\"ok\":true}",
+            captured = captured
+        ) { port ->
+            val res = DesktopLanBridgeClient.unregisterPhoneMic("127.0.0.1", port, "tok-desk")
+            assertTrue("Expected Success but got $res", res is BridgeResult.Success)
+            val req = captured.get()
+            assertNotNull(req)
+            assertEquals("POST", req!!.method)
+            assertEquals("/phone/unregister", req.path)
+            assertEquals("{}", req.body)
+        }
     }
 
     private data class CapturedHttpRequest(

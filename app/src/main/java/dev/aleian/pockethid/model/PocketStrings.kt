@@ -518,6 +518,52 @@ object PocketStrings {
         AppLanguage.VIETNAMESE -> "Khi tắt cầu nối LAN, Mic PC gửi phím tắt Ctrl+Alt+Space (Win/Linux) hoặc Cmd+Option+Space (macOS) qua Bluetooth HID."
     }
 
+    // --- Hands-Free Desk Mic & PC Auto-Discovery ---
+    fun oneHandDeskMicTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Desk Mic (Click on PC)"
+        AppLanguage.VIETNAMESE -> "Mic Đặt Cạnh Miệng (Bấm trên PC)"
+    }
+
+    fun oneHandDeskMicArmed(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Ready — Click PC floating icon & speak"
+        AppLanguage.VIETNAMESE -> "Sẵn sàng — Click icon nổi trên PC rồi nói"
+    }
+
+    fun oneHandDeskMicListening(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Listening from PC trigger..."
+        AppLanguage.VIETNAMESE -> "Đang nghe theo lệnh từ PC..."
+    }
+
+    fun oneHandDeskMicSetupNeeded(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Configure PC LAN Bridge in Settings first"
+        AppLanguage.VIETNAMESE -> "Cài IP & Token PC trong Cài đặt trước"
+    }
+
+    fun oneHandDeskMicTapToArm(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Tap to arm phone next to your mouth"
+        AppLanguage.VIETNAMESE -> "Chạm để bật chế độ đặt ĐT cạnh miệng"
+    }
+
+    fun settingsDiscoverPc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Auto-Find PC on Wi-Fi"
+        AppLanguage.VIETNAMESE -> "Tìm PC tự động (Wi-Fi)"
+    }
+
+    fun settingsDiscoveringPc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Scanning Wi-Fi..."
+        AppLanguage.VIETNAMESE -> "Đang tìm PC trong Wi-Fi..."
+    }
+
+    fun settingsDiscoverPcFound(lang: AppLanguage, name: String, ip: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Found $name ($ip) ✓"
+        AppLanguage.VIETNAMESE -> "Đã tìm thấy $name ($ip) ✓"
+    }
+
+    fun settingsDiscoverPcNone(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "No PC found on Wi-Fi. Check Desktop Companion is running."
+        AppLanguage.VIETNAMESE -> "Không tìm thấy PC trong Wi-Fi. Kiểm tra App phụ PC đang mở."
+    }
+
     // --- Accessibility Labels ---
     fun a11yOpenHostPairing(lang: AppLanguage) = when (lang) {
         AppLanguage.ENGLISH -> "Open host pairing"

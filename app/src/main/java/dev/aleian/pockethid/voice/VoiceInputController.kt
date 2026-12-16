@@ -29,6 +29,9 @@ class VoiceInputController(
     private val _transcript = MutableStateFlow("")
     val transcript: StateFlow<String> = _transcript.asStateFlow()
 
+    private val _partialTranscript = MutableStateFlow("")
+    val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
+
     private var speechRecognizer: ISpeechRecognizer? = null
 
     init {
@@ -53,6 +56,7 @@ class VoiceInputController(
         }
 
         _transcript.value = ""
+        _partialTranscript.value = ""
         _state.value = VoiceState.LISTENING
 
         try {
@@ -67,12 +71,15 @@ class VoiceInputController(
         speechRecognizer?.cancel()
         _state.value = VoiceState.IDLE
         _transcript.value = ""
+        _partialTranscript.value = ""
     }
 
     fun cleanup() {
         speechRecognizer?.destroy()
         speechRecognizer = null
         _state.value = VoiceState.IDLE
+        _transcript.value = ""
+        _partialTranscript.value = ""
     }
 
     override fun onReadyForSpeech(params: Bundle?) {}
@@ -88,7 +95,8 @@ class VoiceInputController(
 
     override fun onError(error: Int) {
         if (_state.value == VoiceState.UNAVAILABLE) return
-        
+        _partialTranscript.value = ""
+
         // Handle common cancellation or no-match errors gracefully
         if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_NO_MATCH) {
             _state.value = VoiceState.IDLE
@@ -108,7 +116,8 @@ class VoiceInputController(
 
     fun processResultText(text: String) {
         if (_state.value == VoiceState.UNAVAILABLE) return
-        
+        _partialTranscript.value = ""
+
         if (text.isEmpty()) {
             _state.value = VoiceState.ERROR
         } else {
@@ -117,10 +126,17 @@ class VoiceInputController(
         }
     }
 
+    fun processPartialText(text: String) {
+        if (_state.value == VoiceState.UNAVAILABLE) return
+        val normalized = text.trim()
+        _partialTranscript.value = normalized
+        _transcript.value = normalized
+    }
+
     override fun onPartialResults(partialResults: Bundle?) {
         val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
         val text = matches?.firstOrNull() ?: ""
-        _transcript.value = text
+        processPartialText(text)
     }
 
     override fun onEvent(eventType: Int, params: Bundle?) {}

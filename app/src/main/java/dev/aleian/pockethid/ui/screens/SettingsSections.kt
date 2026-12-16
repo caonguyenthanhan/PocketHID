@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Warning
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.bridge.BridgeResult
 import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
+import dev.aleian.pockethid.bridge.DiscoveredDesktop
 import dev.aleian.pockethid.model.AppLanguage
 import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.ui.components.pocketClickable
@@ -1326,6 +1328,10 @@ fun DesktopBridgeSettingsSection(
     var isTesting by remember { mutableStateOf(false) }
     var testStatusOk by remember { mutableStateOf<Boolean?>(null) }
     var testStatusText by remember { mutableStateOf("") }
+    var isDiscovering by remember { mutableStateOf(false) }
+    var discoverStatusOk by remember { mutableStateOf<Boolean?>(null) }
+    var discoverStatusText by remember { mutableStateOf("") }
+    var discoveredDesktops by remember { mutableStateOf<List<DiscoveredDesktop>>(emptyList()) }
 
     val textFieldColors = TextFieldDefaults.colors(
         focusedContainerColor = DarkSurface,
@@ -1406,6 +1412,11 @@ fun DesktopBridgeSettingsSection(
                         onDesktopBridgeEnabledChange(enabled)
                         testStatusText = ""
                         testStatusOk = null
+                        if (!enabled) {
+                            discoverStatusText = ""
+                            discoverStatusOk = null
+                            discoveredDesktops = emptyList()
+                        }
                     },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = TextPrimary,
@@ -1415,6 +1426,131 @@ fun DesktopBridgeSettingsSection(
             }
 
             if (desktopBridgeEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PrimaryContainer.copy(alpha = 0.16f))
+                        .border(1.dp, PrimaryBlue.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .pocketClickable(
+                            onClickLabel = PocketStrings.settingsDiscoverPc(language),
+                            enabled = !isDiscovering,
+                            enforceMinTouchTarget = true
+                        ) {
+                            isDiscovering = true
+                            discoverStatusText = ""
+                            discoverStatusOk = null
+                            discoveredDesktops = emptyList()
+                            testStatusText = ""
+                            testStatusOk = null
+                            scope.launch {
+                                val foundList = DesktopLanBridgeClient.discoverLocalDesktops()
+                                discoveredDesktops = foundList
+                                val first = foundList.firstOrNull()
+                                if (first != null) {
+                                    onDesktopBridgeHostChange(first.host)
+                                    onDesktopBridgePortTextChange(first.port.toString())
+                                    discoverStatusOk = true
+                                    discoverStatusText = PocketStrings.settingsDiscoverPcFound(
+                                        language,
+                                        first.name,
+                                        first.host
+                                    )
+                                } else {
+                                    discoverStatusOk = false
+                                    discoverStatusText = PocketStrings.settingsDiscoverPcNone(language)
+                                }
+                                isDiscovering = false
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = PrimaryBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isDiscovering) {
+                                PocketStrings.settingsDiscoveringPc(language)
+                            } else {
+                                PocketStrings.settingsDiscoverPc(language)
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PrimaryBlue
+                        )
+                    }
+                }
+
+                if (discoverStatusText.isNotEmpty()) {
+                    Text(
+                        text = discoverStatusText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (discoverStatusOk == true) StatusConnected else AccentAmber
+                    )
+                }
+
+                if (discoveredDesktops.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        discoveredDesktops.forEach { desktop ->
+                            val isSelected = desktopBridgeHost == desktop.host &&
+                                desktopBridgePortText == desktop.port.toString()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isSelected) PrimaryContainer.copy(alpha = 0.2f) else SurfaceContainerLowest
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) PrimaryBlue else DarkBorder,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .pocketClickable(
+                                        onClickLabel = "${desktop.name} (${desktop.host})",
+                                        enforceMinTouchTarget = true
+                                    ) {
+                                        onDesktopBridgeHostChange(desktop.host)
+                                        onDesktopBridgePortTextChange(desktop.port.toString())
+                                        discoverStatusOk = true
+                                        discoverStatusText = PocketStrings.settingsDiscoverPcFound(
+                                            language,
+                                            desktop.name,
+                                            desktop.host
+                                        )
+                                        testStatusText = ""
+                                        testStatusOk = null
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = desktop.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "${desktop.host}:${desktop.port}",
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = PrimaryBlue
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = desktopBridgeHost,
                     onValueChange = {

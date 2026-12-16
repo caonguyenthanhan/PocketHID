@@ -1,6 +1,7 @@
 package dev.aleian.pockethid.ui.screens
 
 import android.Manifest
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -81,6 +82,7 @@ import dev.aleian.pockethid.action.ActionDispatcher
 import dev.aleian.pockethid.action.PocketAction
 import dev.aleian.pockethid.bridge.BridgeResult
 import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
+import dev.aleian.pockethid.bridge.PhonePollCommand
 import dev.aleian.pockethid.mapping.TextInjector
 import dev.aleian.pockethid.model.AppLanguage
 import dev.aleian.pockethid.model.ConnectionState
@@ -109,9 +111,14 @@ import dev.aleian.pockethid.ui.theme.TextSecondary
 import dev.aleian.pockethid.voice.AndroidVoicePlatform
 import dev.aleian.pockethid.voice.VoiceInputController
 import dev.aleian.pockethid.voice.VoiceState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.abs
 
 enum class OneHandSubMode {
@@ -170,6 +177,31 @@ fun OneHandScreen(
     val voiceController = remember(voicePlatform) { VoiceInputController(voicePlatform) }
     val voiceState by voiceController.state.collectAsState()
     val voiceTranscript by voiceController.transcript.collectAsState()
+    val partialTranscript by voiceController.partialTranscript.collectAsState()
+
+    // Hands-Free Desk Mic state ("1 tay cầm chuột PC + điện thoại đặt kế bên miệng")
+    var isDeskMicArmed by rememberSaveable { mutableStateOf(false) }
+    var isDeskMicSessionActive by remember { mutableStateOf(false) }
+    var deskMicStatusError by remember { mutableStateOf<String?>(null) }
+    var deskMicSetupWarning by remember { mutableStateOf(false) }
+    var pendingArmDeskMicAfterPermission by remember { mutableStateOf(false) }
+    var lastPartialSentMs by remember { mutableLongStateOf(0L) }
+    var lastPartialSentText by remember { mutableStateOf("") }
+
+    val isLanBridgeReady = settings.desktopBridgeEnabled &&
+        DesktopLanBridgeClient.validateConfig(
+            settings.desktopBridgeHost,
+            settings.desktopBridgePort,
+            settings.desktopBridgeToken
+        ) == null
+
+    LaunchedEffect(isLanBridgeReady) {
+        if (isLanBridgeReady) {
+            deskMicSetupWarning = false
+        } else if (isDeskMicArmed) {
+            isDeskMicArmed = false
+        }
+    }
 
     DisposableEffect(voiceController) {
         onDispose {
@@ -177,15 +209,203 @@ fun OneHandScreen(
         }
     }
 
+    // Keep screen awake while Hands-Free Desk Mic is armed so phone can sit untouched next to mouth
+    DisposableEffect(view, isDeskMicArmed) {
+        if (isDeskMicArmed) {
+            view.keepScreenOn = true
+        }
+        onDispose {
+            if (isDeskMicArmed) {
+                view.keepScreenOn = false
+            }
+        }
+    }
+
     val recordAudioLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
-            val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
-            voiceController.startListening(langCode)
+            if (pendingArmDeskMicAfterPermission) {
+                pendingArmDeskMicAfterPermission = false
+                isDeskMicArmed = true
+                triggerFeedback(PocketStrings.oneHandDeskMicArmed(settings.language))
+            } else {
+                val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
+                voiceController.startListening(langCode)
+            }
         } else {
+            pendingArmDeskMicAfterPermission = false
             val isVi = settings.language == AppLanguage.VIETNAMESE
             triggerFeedback(if (isVi) "Thiếu quyền Microphone" else "Mic permission denied")
+        }
+    }
+
+    // Background long-poll loop while Hands-Free Desk Mic is armed
+    LaunchedEffect(
+        isDeskMicArmed,
+        settings.desktopBridgeEnabled,
+        settings.desktopBridgeHost,
+        settings.desktopBridgePort,
+        settings.desktopBridgeToken
+    ) {
+        if (!isDeskMicArmed) {
+            deskMicStatusError = null
+            isDeskMicSessionActive = false
+            return@LaunchedEffect
+        }
+
+        val host = settings.desktopBridgeHost
+        val port = settings.desktopBridgePort
+        val token = settings.desktopBridgeToken
+        if (!settings.desktopBridgeEnabled || DesktopLanBridgeClient.validateConfig(host, port, token) != null) {
+            deskMicSetupWarning = true
+            isDeskMicArmed = false
+            return@LaunchedEffect
+        }
+
+        deskMicSetupWarning = false
+        deskMicStatusError = null
+        val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
+        var registered = false
+
+        try {
+            when (val reg = DesktopLanBridgeClient.registerPhoneMic(host, port, token, deviceName)) {
+                is BridgeResult.Success -> {
+                    registered = true
+                    deskMicStatusError = null
+                }
+                is BridgeResult.Failure -> {
+                    deskMicStatusError = reg.reason
+                }
+            }
+
+            while (isActive && isDeskMicArmed) {
+                if (!registered) {
+                    when (val regRetry = DesktopLanBridgeClient.registerPhoneMic(host, port, token, deviceName)) {
+                        is BridgeResult.Success -> {
+                            registered = true
+                            deskMicStatusError = null
+                        }
+                        is BridgeResult.Failure -> {
+                            deskMicStatusError = regRetry.reason
+                            delay(2500L)
+                            continue
+                        }
+                    }
+                }
+
+                when (val cmd = DesktopLanBridgeClient.pollPhoneCommand(host, port, token, timeoutSec = 20)) {
+                    is PhonePollCommand.StartVoice -> {
+                        deskMicStatusError = null
+                        isDeskMicSessionActive = true
+                        lastPartialSentText = ""
+                        val currentSettings = SettingsRepository.settings.value
+                        val locale = when (cmd.language.lowercase(Locale.ROOT)) {
+                            "vi", "vi-vn" -> "vi-VN"
+                            "en", "en-us" -> "en-US"
+                            else -> if (currentSettings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
+                        }
+                        val started = withContext(Dispatchers.Main.immediate) {
+                            dev.aleian.pockethid.audio.AudioFeedbackManager.play(
+                                dev.aleian.pockethid.audio.AudioEvent.VOICE_LISTENING_STARTED
+                            )
+                            if (currentSettings.hapticsEnabled) {
+                                dev.aleian.pockethid.haptic.HapticFeedbackManager.play(
+                                    dev.aleian.pockethid.haptic.HapticEvent.ACTION_ACCEPTED
+                                )
+                            }
+                            if (voiceController.state.value == VoiceState.LISTENING ||
+                                voiceController.state.value == VoiceState.PROCESSING
+                            ) {
+                                voiceController.cancel()
+                            }
+                            voiceController.startListening(locale)
+                            voiceController.state.value == VoiceState.LISTENING
+                        }
+                        if (started) {
+                            DesktopLanBridgeClient.reportPhoneStatus(
+                                host = host,
+                                port = port,
+                                token = token,
+                                state = "listening"
+                            )
+                        } else {
+                            isDeskMicSessionActive = false
+                            DesktopLanBridgeClient.reportPhoneStatus(
+                                host = host,
+                                port = port,
+                                token = token,
+                                state = "error",
+                                error = "Speech recognizer unavailable or mic permission missing"
+                            )
+                        }
+                    }
+                    PhonePollCommand.StopVoice -> {
+                        deskMicStatusError = null
+                        isDeskMicSessionActive = false
+                        withContext(Dispatchers.Main.immediate) {
+                            voiceController.cancel()
+                        }
+                        DesktopLanBridgeClient.reportPhoneStatus(
+                            host = host,
+                            port = port,
+                            token = token,
+                            state = "idle"
+                        )
+                    }
+                    PhonePollCommand.Noop -> {
+                        deskMicStatusError = null
+                    }
+                    is PhonePollCommand.Error -> {
+                        deskMicStatusError = cmd.reason
+                        registered = false
+                        delay(2500L)
+                    }
+                }
+            }
+        } finally {
+            isDeskMicSessionActive = false
+            withContext(NonCancellable) {
+                DesktopLanBridgeClient.unregisterPhoneMic(host, port, token)
+            }
+        }
+    }
+
+    // Stream live partial speech updates to Desktop while Desk Mic is armed (throttled ~250ms)
+    LaunchedEffect(isDeskMicArmed, voiceState, partialTranscript) {
+        if (!isDeskMicArmed || voiceState != VoiceState.LISTENING || partialTranscript.isBlank()) {
+            if (voiceState != VoiceState.LISTENING) {
+                lastPartialSentText = ""
+            }
+            return@LaunchedEffect
+        }
+        val textToSend = partialTranscript
+        if (textToSend == lastPartialSentText) return@LaunchedEffect
+
+        val now = SystemMonotonicClock.elapsedRealtimeMs()
+        val elapsed = now - lastPartialSentMs
+        if (elapsed < 250L) {
+            delay(250L - elapsed)
+        }
+        if (!isDeskMicArmed || voiceState != VoiceState.LISTENING) return@LaunchedEffect
+
+        val currentSettings = SettingsRepository.settings.value
+        if (currentSettings.desktopBridgeEnabled &&
+            DesktopLanBridgeClient.validateConfig(
+                currentSettings.desktopBridgeHost,
+                currentSettings.desktopBridgePort,
+                currentSettings.desktopBridgeToken
+            ) == null
+        ) {
+            lastPartialSentMs = SystemMonotonicClock.elapsedRealtimeMs()
+            lastPartialSentText = textToSend
+            DesktopLanBridgeClient.reportPhoneStatus(
+                host = currentSettings.desktopBridgeHost,
+                port = currentSettings.desktopBridgePort,
+                token = currentSettings.desktopBridgeToken,
+                state = "listening",
+                partialText = textToSend
+            )
         }
     }
 
@@ -193,29 +413,46 @@ fun OneHandScreen(
         val currentSettings = SettingsRepository.settings.value
         val currentLang = currentSettings.language
         val isVi = currentLang == AppLanguage.VIETNAMESE
+        val lanConfigValid = currentSettings.desktopBridgeEnabled &&
+            DesktopLanBridgeClient.validateConfig(
+                currentSettings.desktopBridgeHost,
+                currentSettings.desktopBridgePort,
+                currentSettings.desktopBridgeToken
+            ) == null
+
         when (voiceState) {
             VoiceState.LISTENING -> {
-                dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.VOICE_LISTENING_STARTED)
-                triggerFeedback(if (isVi) "Đang nghe..." else "Listening...")
+                if (isDeskMicSessionActive) {
+                    triggerFeedback(PocketStrings.oneHandDeskMicListening(currentLang), isLightHaptic = false)
+                } else {
+                    dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.VOICE_LISTENING_STARTED)
+                    triggerFeedback(if (isVi) "Đang nghe..." else "Listening...")
+                }
             }
             VoiceState.PROCESSING -> {
                 triggerFeedback(if (isVi) "Đang xử lý..." else "Processing...", isLightHaptic = false)
+                if (isDeskMicArmed && isDeskMicSessionActive && lanConfigValid) {
+                    scope.launch {
+                        DesktopLanBridgeClient.reportPhoneStatus(
+                            host = currentSettings.desktopBridgeHost,
+                            port = currentSettings.desktopBridgePort,
+                            token = currentSettings.desktopBridgeToken,
+                            state = "processing"
+                        )
+                    }
+                }
             }
             VoiceState.RESULT -> {
                 dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.VOICE_RESULT)
                 val text = voiceController.transcript.value.trim()
+                val wasDeskMicSession = isDeskMicSessionActive
+                isDeskMicSessionActive = false
                 voiceController.cancel()
                 if (text.isNotBlank()) {
                     scope.launch {
                         val btReady = connectionState is ConnectionState.Connected || transport?.isConnected == true
-                        val lanReady = currentSettings.desktopBridgeEnabled &&
-                            DesktopLanBridgeClient.validateConfig(
-                                currentSettings.desktopBridgeHost,
-                                currentSettings.desktopBridgePort,
-                                currentSettings.desktopBridgeToken
-                            ) == null
 
-                        if (lanReady) {
+                        if (lanConfigValid) {
                             when (val res = DesktopLanBridgeClient.sendUnicodeText(
                                 host = currentSettings.desktopBridgeHost,
                                 port = currentSettings.desktopBridgePort,
@@ -224,6 +461,14 @@ fun OneHandScreen(
                             )) {
                                 is BridgeResult.Success -> {
                                     triggerFeedback(PocketStrings.oneHandVoiceLanSent(currentLang))
+                                    if (wasDeskMicSession && isDeskMicArmed) {
+                                        DesktopLanBridgeClient.reportPhoneStatus(
+                                            host = currentSettings.desktopBridgeHost,
+                                            port = currentSettings.desktopBridgePort,
+                                            token = currentSettings.desktopBridgeToken,
+                                            state = "idle"
+                                        )
+                                    }
                                 }
                                 is BridgeResult.Failure -> {
                                     if (btReady && transport != null) {
@@ -231,6 +476,15 @@ fun OneHandScreen(
                                         triggerFeedback(text.take(28))
                                     } else {
                                         triggerFeedback(PocketStrings.oneHandVoiceLanFailed(currentLang, res.reason))
+                                    }
+                                    if (wasDeskMicSession && isDeskMicArmed) {
+                                        DesktopLanBridgeClient.reportPhoneStatus(
+                                            host = currentSettings.desktopBridgeHost,
+                                            port = currentSettings.desktopBridgePort,
+                                            token = currentSettings.desktopBridgeToken,
+                                            state = "error",
+                                            error = res.reason
+                                        )
                                     }
                                 }
                             }
@@ -240,6 +494,15 @@ fun OneHandScreen(
                         } else {
                             triggerFeedback(PocketStrings.noHostConnectedPrompt(currentLang))
                         }
+                    }
+                } else if (wasDeskMicSession && isDeskMicArmed && lanConfigValid) {
+                    scope.launch {
+                        DesktopLanBridgeClient.reportPhoneStatus(
+                            host = currentSettings.desktopBridgeHost,
+                            port = currentSettings.desktopBridgePort,
+                            token = currentSettings.desktopBridgeToken,
+                            state = "idle"
+                        )
                     }
                 }
             }
@@ -253,13 +516,50 @@ fun OneHandScreen(
                 } else {
                     if (isVi) "Lỗi nhận dạng giọng nói" else "Recognition error"
                 }
+                val wasDeskMicSession = isDeskMicSessionActive
+                isDeskMicSessionActive = false
                 triggerFeedback(msg, isLightHaptic = false)
                 voiceController.cancel()
+                if (wasDeskMicSession && isDeskMicArmed && lanConfigValid) {
+                    scope.launch {
+                        DesktopLanBridgeClient.reportPhoneStatus(
+                            host = currentSettings.desktopBridgeHost,
+                            port = currentSettings.desktopBridgePort,
+                            token = currentSettings.desktopBridgeToken,
+                            state = "error",
+                            error = msg
+                        )
+                    }
+                }
             }
             VoiceState.UNAVAILABLE -> {
                 triggerFeedback(if (isVi) "Giọng nói không khả dụng" else "Voice unavailable")
+                if (isDeskMicArmed && isDeskMicSessionActive && lanConfigValid) {
+                    isDeskMicSessionActive = false
+                    scope.launch {
+                        DesktopLanBridgeClient.reportPhoneStatus(
+                            host = currentSettings.desktopBridgeHost,
+                            port = currentSettings.desktopBridgePort,
+                            token = currentSettings.desktopBridgeToken,
+                            state = "error",
+                            error = "Voice unavailable"
+                        )
+                    }
+                }
             }
-            VoiceState.IDLE -> {}
+            VoiceState.IDLE -> {
+                if (isDeskMicArmed && isDeskMicSessionActive && lanConfigValid) {
+                    isDeskMicSessionActive = false
+                    scope.launch {
+                        DesktopLanBridgeClient.reportPhoneStatus(
+                            host = currentSettings.desktopBridgeHost,
+                            port = currentSettings.desktopBridgePort,
+                            token = currentSettings.desktopBridgeToken,
+                            state = "idle"
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -410,6 +710,131 @@ fun OneHandScreen(
                             color = TextPrimary
                         )
                     }
+                }
+            }
+
+            // Hands-Free Desk Mic Card ("Mic Đặt Cạnh Miệng - Điều khiển từ PC")
+            val isDeskMicListening = isDeskMicArmed &&
+                (voiceState == VoiceState.LISTENING || voiceState == VoiceState.PROCESSING)
+            val deskMicActiveRed = Color(0xFFEF4444)
+            val deskMicAccentColor = when {
+                isDeskMicListening -> deskMicActiveRed
+                isDeskMicArmed && deskMicStatusError != null -> AccentAmber
+                isDeskMicArmed -> StatusConnected
+                deskMicSetupWarning -> AccentAmber
+                else -> PrimaryBlue
+            }
+            val deskMicBgColor = when {
+                isDeskMicListening -> deskMicActiveRed.copy(alpha = 0.16f)
+                isDeskMicArmed && deskMicStatusError != null -> AccentAmber.copy(alpha = 0.12f)
+                isDeskMicArmed -> StatusConnected.copy(alpha = 0.14f)
+                else -> SurfaceContainerLowest
+            }
+            val deskMicStatusLine = when {
+                isDeskMicListening -> partialTranscript.ifBlank { PocketStrings.oneHandDeskMicListening(lang) }
+                isDeskMicArmed && deskMicStatusError != null -> deskMicStatusError ?: PocketStrings.oneHandDeskMicArmed(lang)
+                isDeskMicArmed -> PocketStrings.oneHandDeskMicArmed(lang)
+                deskMicSetupWarning || !isLanBridgeReady -> PocketStrings.oneHandDeskMicSetupNeeded(lang)
+                else -> PocketStrings.oneHandDeskMicTapToArm(lang)
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(deskMicBgColor)
+                    .border(
+                        width = if (isDeskMicArmed) 1.5.dp else 1.dp,
+                        color = if (isDeskMicArmed || deskMicSetupWarning) deskMicAccentColor else DarkBorder,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .pocketClickable(
+                        onClickLabel = PocketStrings.oneHandDeskMicTitle(lang),
+                        enforceMinTouchTarget = true
+                    ) {
+                        if (isDeskMicArmed) {
+                            isDeskMicArmed = false
+                            if (isDeskMicSessionActive) {
+                                isDeskMicSessionActive = false
+                                voiceController.cancel()
+                            }
+                        } else if (!isLanBridgeReady) {
+                            deskMicSetupWarning = true
+                            triggerFeedback(PocketStrings.oneHandDeskMicSetupNeeded(lang))
+                        } else if (!voicePlatform.checkAudioPermission()) {
+                            pendingArmDeskMicAfterPermission = true
+                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            deskMicSetupWarning = false
+                            isDeskMicArmed = true
+                            triggerFeedback(PocketStrings.oneHandDeskMicArmed(lang))
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(deskMicAccentColor.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isDeskMicListening) Icons.Default.KeyboardVoice else Icons.Default.Mic,
+                            contentDescription = null,
+                            tint = deskMicAccentColor,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = PocketStrings.oneHandDeskMicTitle(lang),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = deskMicStatusLine,
+                            fontSize = 11.sp,
+                            color = if (isDeskMicArmed || deskMicSetupWarning) deskMicAccentColor else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isDeskMicArmed) deskMicAccentColor.copy(alpha = 0.24f) else SurfaceCard
+                        )
+                        .border(
+                            1.dp,
+                            if (isDeskMicArmed) deskMicAccentColor else DarkBorder,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isDeskMicArmed) "ON" else "OFF",
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDeskMicArmed) deskMicAccentColor else TextMuted
+                    )
                 }
             }
 
@@ -778,6 +1203,7 @@ fun OneHandScreen(
                             if (isPhoneMicActive) {
                                 voiceController.cancel()
                             } else if (!voicePlatform.checkAudioPermission()) {
+                                pendingArmDeskMicAfterPermission = false
                                 recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             } else {
                                 val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"

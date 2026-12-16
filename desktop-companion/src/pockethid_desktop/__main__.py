@@ -5,36 +5,287 @@ Usage examples:
     python -m pockethid_desktop --headless --lang vi --hotkey ctrl+alt+space
     python -m pockethid_desktop --lan --model small
     python -m pockethid_desktop --show-token
+    python -m pockethid_desktop --self-test
 """
 
 from __future__ import annotations
 
 import argparse
+import ctypes
+from ctypes import wintypes
+import json
 import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import signal
 import sys
 import threading
-from typing import Sequence
+import traceback
+from typing import Any, Sequence
+import urllib.request
 
 from pockethid_desktop import __version__
-from pockethid_desktop.app import DesktopCompanionController
+from pockethid_desktop.app import AppState, DesktopCompanionController
 from pockethid_desktop.audio_recorder import SoundDeviceRecorder
 from pockethid_desktop.config import (
     DesktopConfig,
     VALID_LANGUAGES,
+    VALID_MIC_SOURCES,
     VALID_STT_BACKENDS,
     default_config_path,
+    default_log_path,
+    generate_lan_token,
     get_local_lan_ip,
     load_config,
     save_config,
 )
 from pockethid_desktop.hotkey import GlobalHotkeyListener
-from pockethid_desktop.lan_server import DesktopLanServer, TOKEN_HEADER
+from pockethid_desktop.lan_server import (
+    DesktopLanServer,
+    LanDiscoveryResponder,
+    TOKEN_HEADER,
+)
 from pockethid_desktop.stt_engine import create_stt_engine
-from pockethid_desktop.win32_injector import Win32TextInjector
+from pockethid_desktop.win32_injector import Win32TextInjector, build_text_inputs
 
 logger = logging.getLogger("pockethid_desktop")
+
+SINGLE_INSTANCE_MUTEX_NAME: str = "Local\\PocketHID_Desktop_SingleInstance"
+ERROR_ALREADY_EXISTS: int = 183
+MB_OK: int = 0x00000000
+MB_ICONERROR: int = 0x00000010
+MB_ICONINFORMATION: int = 0x00000040
+LOG_MAX_BYTES: int = 1_048_576
+LOG_BACKUP_COUNT: int = 2
+
+
+def show_windows_message_box(
+    title: str,
+    message: str,
+    *,
+    flags: int = MB_OK | MB_ICONINFORMATION,
+) -> bool:
+    """Display a native Win32 MessageBoxW dialog on Windows (no-op elsewhere)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.MessageBoxW.argtypes = (
+            wintypes.HWND,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.UINT,
+        )
+        user32.MessageBoxW.restype = ctypes.c_int
+        user32.MessageBoxW(None, message, title, flags)
+        return True
+    except Exception:
+        logger.debug("MessageBoxW call failed", exc_info=True)
+        return False
+
+
+class _WindowsSingleInstanceGuard:
+    """Windows named-mutex guard preventing duplicate GUI companion instances."""
+
+    def __init__(self, mutex_name: str = SINGLE_INSTANCE_MUTEX_NAME) -> None:
+        self._mutex_name = mutex_name
+        self._handle: int | None = None
+        self._kernel32: Any = None
+
+    def acquire(self) -> bool:
+        """Acquire the named mutex; return False if another instance is already running."""
+        if sys.platform != "win32":
+            return True
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = (
+            ctypes.c_void_p,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        )
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        handle = kernel32.CreateMutexW(None, False, self._mutex_name)
+        err = ctypes.get_last_error()
+        if not handle:
+            logger.warning("CreateMutexW failed (WinError %s); continuing anyway.", err)
+            return True
+
+        if err == ERROR_ALREADY_EXISTS:
+            kernel32.CloseHandle(handle)
+            return False
+
+        self._kernel32 = kernel32
+        self._handle = int(handle)
+        return True
+
+    def release(self) -> None:
+        """Release the acquired Win32 mutex handle cleanly."""
+        if self._handle is not None and self._kernel32 is not None:
+            try:
+                self._kernel32.CloseHandle(self._handle)
+            except Exception:
+                pass
+            self._handle = None
+
+
+def configure_logging(*, verbose: bool = False, log_path: Path | None = None) -> Path:
+    """Configure stderr + rotating file logging (``~/.pockethid/desktop.log``)."""
+    level = logging.DEBUG if verbose else logging.INFO
+    target_log = log_path if log_path is not None else default_log_path()
+    formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+    )
+
+    root_logger = logging.getLogger()
+    root_logger.setLevel(level)
+
+    # Avoid duplicating handlers if main() is invoked multiple times (e.g. in tests)
+    existing_file_paths = {
+        Path(getattr(h, "baseFilename", "")).resolve()
+        for h in root_logger.handlers
+        if isinstance(h, RotatingFileHandler)
+    }
+
+    has_stream_handler = any(
+        type(h) is logging.StreamHandler for h in root_logger.handlers
+    )
+    if sys.stderr is not None and not has_stream_handler:
+        stream_handler = logging.StreamHandler(sys.stderr)
+        stream_handler.setLevel(level)
+        stream_handler.setFormatter(formatter)
+        root_logger.addHandler(stream_handler)
+
+    try:
+        target_log.parent.mkdir(parents=True, exist_ok=True)
+        resolved = target_log.resolve()
+        if resolved not in existing_file_paths:
+            file_handler = RotatingFileHandler(
+                target_log,
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=LOG_BACKUP_COUNT,
+                encoding="utf-8",
+            )
+            file_handler.setLevel(level)
+            file_handler.setFormatter(formatter)
+            root_logger.addHandler(file_handler)
+    except OSError:
+        # Never abort startup if the log path is temporarily unwritable
+        pass
+
+    return target_log
+
+
+def _safe_print(text: str, *, err: bool = False) -> None:
+    stream = sys.stderr if err else sys.stdout
+    if stream is not None:
+        try:
+            print(text, file=stream, flush=True)
+        except OSError:
+            pass
+
+
+def run_self_test() -> int:
+    """Exercise native ML/audio/UI/networking dependencies and print ``SELF_TEST_OK``.
+
+    Verifies there are no C++ runtime ABI mismatches (e.g. stale ``MSVCP140.dll``
+    causing ``0xc0000005`` in ``ctranslate2`` / ``onnxruntime``) inside frozen builds.
+    """
+    try:
+        # 1. PortAudio / sounddevice device query
+        import sounddevice as sd
+
+        devices = sd.query_devices()
+        default_dev = sd.default.device
+        logger.info(
+            "Self-test sounddevice OK (devices=%d, default=%s)",
+            len(devices),
+            default_dev,
+        )
+
+        # 2. CTranslate2 native C++ runtime check (exercises std::mutex ABI!)
+        import ctranslate2
+
+        compute_types = ctranslate2.get_supported_compute_types("cpu")
+        if not compute_types:
+            raise RuntimeError("ctranslate2 returned empty CPU compute types.")
+        logger.info("Self-test ctranslate2 OK (cpu=%s)", sorted(compute_types))
+
+        # 3. ONNX Runtime native C++ runtime check (used by faster-whisper Silero VAD)
+        import onnxruntime as ort
+
+        providers = ort.get_available_providers()
+        if not providers:
+            raise RuntimeError("onnxruntime returned empty execution providers.")
+        logger.info("Self-test onnxruntime OK (providers=%s)", providers)
+
+        # 4. faster-whisper import check
+        import faster_whisper
+        from faster_whisper import WhisperModel
+
+        if WhisperModel is None:
+            raise RuntimeError("faster_whisper.WhisperModel is None.")
+        logger.info(
+            "Self-test faster_whisper OK (version=%s)",
+            getattr(faster_whisper, "__version__", "unknown"),
+        )
+
+        # 5. Win32TextInjector UTF-16 event builder check
+        _injector = Win32TextInjector()
+        events = build_text_inputs("Xin chào Tiếng Việt có dấu ư ơ đ\n🎤")
+        if len(events) < 10:
+            raise RuntimeError(f"Unexpected UTF-16 event count: {len(events)}")
+        logger.info("Self-test Win32TextInjector OK (events=%d)", len(events))
+
+        # 6. Pillow tray icon renderer check
+        from pockethid_desktop.ui_tray import draw_tray_icon
+
+        icon_img = draw_tray_icon(AppState.IDLE, size=64)
+        if getattr(icon_img, "size", None) != (64, 64):
+            raise RuntimeError(f"Unexpected tray icon size: {getattr(icon_img, 'size', None)}")
+        logger.info("Self-test draw_tray_icon OK (size=%s)", icon_img.size)
+
+        # 7. DesktopLanServer & LanDiscoveryResponder loopback bind/health/stop check
+        test_token = generate_lan_token()
+        cfg = DesktopConfig(lan_enabled=True, lan_bind_host="127.0.0.1", lan_token=test_token)
+        controller = DesktopCompanionController(
+            config=cfg,
+            recorder=SoundDeviceRecorder(),
+            stt_engine=create_stt_engine(cfg),
+            injector=_injector,
+        )
+        with DesktopLanServer(
+            host="127.0.0.1", port=0, token=test_token, target=controller
+        ) as srv:
+            if not srv.is_running or srv.port <= 0:
+                raise RuntimeError("DesktopLanServer failed to start on loopback.")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{srv.port}/health",
+                headers={TOKEN_HEADER: test_token},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                if not body.get("ok"):
+                    raise RuntimeError(f"Unexpected /health response: {body}")
+
+            with LanDiscoveryResponder(
+                lan_port=srv.port, discovery_port=0, bind_host="127.0.0.1"
+            ) as disc:
+                if not disc.is_running or disc.port <= 0:
+                    raise RuntimeError("LanDiscoveryResponder failed to start.")
+        logger.info("Self-test DesktopLanServer + LanDiscoveryResponder OK")
+
+        logger.info("SELF_TEST_OK")
+        _safe_print("SELF_TEST_OK")
+        return 0
+    except Exception:
+        tb = traceback.format_exc()
+        logger.error("Self-test failed:\n%s", tb)
+        _safe_print(tb, err=True)
+        return 1
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -42,14 +293,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pockethid-desktop",
         description=(
-            "PocketHID Windows Desktop Companion: one-hand offline voice-to-text "
-            "triggered by global BT HID hotkey or optional authenticated LAN bridge."
+            "PocketHID Windows Desktop Companion: one-hand voice-to-text "
+            "(Android Phone Mic over LAN or offline faster-whisper on PC)."
         ),
     )
     parser.add_argument(
         "--version",
         action="version",
         version=f"pockethid-desktop {__version__}",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Verify native dependencies (sounddevice, ctranslate2, onnxruntime, LAN) and exit.",
     )
     parser.add_argument(
         "--headless",
@@ -60,7 +316,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     lan_group.add_argument(
         "--lan",
         action="store_true",
-        help="Enable the optional local Wi-Fi LAN HTTP bridge (binds 0.0.0.0).",
+        help="Enable the local Wi-Fi LAN HTTP bridge (binds 0.0.0.0).",
     )
     lan_group.add_argument(
         "--no-lan",
@@ -72,6 +328,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Override TCP port for the LAN HTTP bridge (1024..65535).",
+    )
+    parser.add_argument(
+        "--mic-source",
+        choices=sorted(VALID_MIC_SOURCES),
+        default=None,
+        help="Override microphone source preference (auto, phone, pc).",
     )
     parser.add_argument(
         "--lang",
@@ -119,6 +381,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def _apply_cli_overrides(config: DesktopConfig, args: argparse.Namespace) -> DesktopConfig:
     if args.lang is not None:
         config.language = args.lang
+    if args.mic_source is not None:
+        config.mic_source = args.mic_source
     if args.hotkey is not None:
         config.hotkey = args.hotkey.strip()
     if args.model is not None:
@@ -137,29 +401,28 @@ def _apply_cli_overrides(config: DesktopConfig, args: argparse.Namespace) -> Des
 
 def _print_lan_pairing_info(config: DesktopConfig, config_path: Path) -> None:
     lan_ip = get_local_lan_ip()
-    print("PocketHID Desktop Companion — LAN Bridge Info")
-    print("=" * 48)
-    print(f"Config File : {config_path}")
-    print(f"LAN Enabled : {config.lan_enabled}")
-    print(f"Bind Host   : {config.lan_bind_host}")
-    print(f"LAN URL     : http://{lan_ip}:{config.lan_port}")
-    print(f"Header Name : {TOKEN_HEADER}")
-    print(f"Auth Token  : {config.lan_token}")
-    print("=" * 48)
-    print("Enter the LAN IP, Port, and Auth Token in PocketHID Android Settings.")
+    lines = [
+        f"PocketHID Desktop Companion v{__version__} — LAN Bridge Info",
+        "=" * 52,
+        f"Config File : {config_path}",
+        f"LAN Enabled : {config.lan_enabled}",
+        f"Bind Host   : {config.lan_bind_host}",
+        f"LAN URL     : http://{lan_ip}:{config.lan_port}",
+        f"Discovery   : UDP port {config.discovery_port}",
+        f"Mic Source  : {config.mic_source}",
+        f"Header Name : {TOKEN_HEADER}",
+        f"Auth Token  : {config.lan_token}",
+        "=" * 52,
+        "Enter the LAN IP, Port, and Auth Token in PocketHID Android Settings.",
+    ]
+    _safe_print("\n".join(lines))
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the PocketHID Desktop Companion CLI."""
-    parser = build_arg_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
-
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
-
-    cfg_path = args.config if args.config is not None else default_config_path()
+def _run_companion(
+    args: argparse.Namespace,
+    cfg_path: Path,
+    log_path: Path,
+) -> int:
     try:
         config = load_config(config_path=cfg_path)
         if not cfg_path.exists() or not config.lan_token:
@@ -167,17 +430,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = _apply_cli_overrides(config, args)
     except ValueError as exc:
         logger.error("Invalid configuration: %s", exc)
+        if not args.headless:
+            show_windows_message_box(
+                "PocketHID Desktop — Lỗi cấu hình",
+                f"Cấu hình không hợp lệ:\n{exc}\n\nXem log tại:\n{log_path}",
+                flags=MB_OK | MB_ICONERROR,
+            )
         return 2
-
-    if args.show_token:
-        save_config(config, config_path=cfg_path)
-        _print_lan_pairing_info(config, cfg_path)
-        return 0
 
     try:
         stt_engine = create_stt_engine(config)
     except ValueError as exc:
         logger.error("Failed to initialize STT backend: %s", exc)
+        if not args.headless:
+            show_windows_message_box(
+                "PocketHID Desktop — Lỗi STT",
+                f"Không khởi tạo được STT backend:\n{exc}\n\nXem log tại:\n{log_path}",
+                flags=MB_OK | MB_ICONERROR,
+            )
         return 2
 
     recorder = SoundDeviceRecorder(
@@ -196,11 +466,25 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     lan_lock = threading.Lock()
     lan_server_holder: list[DesktopLanServer | None] = [None]
+    discovery_holder: list[LanDiscoveryResponder | None] = [None]
 
     def _is_lan_running() -> bool:
         with lan_lock:
             srv = lan_server_holder[0]
             return srv is not None and srv.is_running
+
+    def _stop_lan_locked() -> None:
+        disc = discovery_holder[0]
+        discovery_holder[0] = None
+        if disc is not None:
+            try:
+                disc.stop()
+            except Exception:
+                logger.debug("Error stopping UDP discovery responder", exc_info=True)
+        srv = lan_server_holder[0]
+        lan_server_holder[0] = None
+        if srv is not None:
+            srv.stop()
 
     def _set_lan_running(enabled: bool, *, persist: bool = True) -> bool:
         with lan_lock:
@@ -220,11 +504,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 server.start()
                 lan_server_holder[0] = server
+                try:
+                    responder = LanDiscoveryResponder(
+                        lan_port=server.port,
+                        discovery_port=config.discovery_port,
+                        bind_host=config.lan_bind_host,
+                    )
+                    responder.start()
+                    discovery_holder[0] = responder
+                except OSError as exc:
+                    logger.warning(
+                        "Could not bind UDP LAN discovery port %s (%s); "
+                        "HTTP LAN bridge remains active for manual IP pairing.",
+                        config.discovery_port,
+                        exc,
+                    )
                 return True
 
-            if current is not None:
-                current.stop()
-                lan_server_holder[0] = None
+            _stop_lan_locked()
             config.set_lan_enabled(False)
             if persist:
                 save_config(config, config_path=cfg_path)
@@ -244,19 +541,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.headless and not config.lan_enabled:
             return 1
 
+    lan_error: str | None = None
     if config.lan_enabled:
         try:
             _set_lan_running(True, persist=False)
             logger.info(
-                "LAN Bridge ready at http://%s:%s (run with --show-token to view secret).",
+                "LAN Bridge ready at http://%s:%s (UDP discovery %s; run --show-token to view secret).",
                 get_local_lan_ip(),
                 config.lan_port,
+                config.discovery_port,
             )
         except Exception as exc:
+            lan_error = str(exc)
             logger.error("Failed to start LAN bridge: %s", exc)
-            if hotkey_listener is not None:
-                hotkey_listener.stop()
-            return 1
+            if args.headless:
+                if hotkey_listener is not None:
+                    hotkey_listener.stop()
+                return 1
 
     try:
         if args.headless:
@@ -267,10 +568,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             signal.signal(signal.SIGINT, _handle_sigint)
             logger.info(
-                "PocketHID Desktop Companion running in headless mode "
-                "(hotkey=%s, lang=%s, backend=%s). Press Ctrl+C to exit.",
+                "PocketHID Desktop Companion v%s running in headless mode "
+                "(hotkey=%s, lang=%s, mic=%s, backend=%s). Press Ctrl+C to exit.",
+                __version__,
                 config.hotkey,
                 config.language,
+                config.mic_source,
                 stt_engine.name,
             )
             while not stop_event.is_set():
@@ -287,6 +590,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             recorder.on_level = tray_app.pill.post_audio_level
             if hotkey_error:
                 tray_app.pill.post_toast(f"Hotkey lỗi: {config.hotkey}")
+            elif lan_error:
+                tray_app.pill.post_toast(f"LAN lỗi cổng {config.lan_port}")
             tray_app.run()
     except KeyboardInterrupt:
         logger.info("Interrupted by user.")
@@ -294,12 +599,67 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hotkey_listener is not None:
             hotkey_listener.stop()
         with lan_lock:
-            if lan_server_holder[0] is not None:
-                lan_server_holder[0].stop()
-                lan_server_holder[0] = None
+            _stop_lan_locked()
         recorder.cancel()
 
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the PocketHID Desktop Companion CLI."""
+    parser = build_arg_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    log_path = configure_logging(verbose=bool(args.verbose))
+
+    if args.self_test:
+        return run_self_test()
+
+    cfg_path = args.config if args.config is not None else default_config_path()
+
+    if args.show_token:
+        try:
+            config = load_config(config_path=cfg_path)
+            if not cfg_path.exists() or not config.lan_token:
+                save_config(config, config_path=cfg_path)
+            config = _apply_cli_overrides(config, args)
+        except ValueError as exc:
+            logger.error("Invalid configuration: %s", exc)
+            return 2
+        save_config(config, config_path=cfg_path)
+        _print_lan_pairing_info(config, cfg_path)
+        return 0
+
+    is_gui_mode = not args.headless
+    instance_guard: _WindowsSingleInstanceGuard | None = None
+    if is_gui_mode:
+        instance_guard = _WindowsSingleInstanceGuard()
+        if not instance_guard.acquire():
+            logger.info("Another PocketHID Desktop instance is already running; exiting.")
+            show_windows_message_box(
+                "PocketHID Desktop",
+                "PocketHID Desktop đang chạy ở khay hệ thống / góc màn hình!",
+                flags=MB_OK | MB_ICONINFORMATION,
+            )
+            return 0
+
+    try:
+        return _run_companion(args, cfg_path, log_path)
+    except Exception as exc:
+        logger.exception("Unhandled fatal error in PocketHID Desktop Companion")
+        if is_gui_mode:
+            show_windows_message_box(
+                "PocketHID Desktop — Lỗi khởi chạy",
+                (
+                    f"PocketHID Desktop gặp lỗi không mong muốn:\n{exc}\n\n"
+                    f"Chi tiết đầy đủ đã được ghi vào:\n{log_path}"
+                ),
+                flags=MB_OK | MB_ICONERROR,
+            )
+        return 1
+    finally:
+        if instance_guard is not None:
+            instance_guard.release()
 
 
 if __name__ == "__main__":
