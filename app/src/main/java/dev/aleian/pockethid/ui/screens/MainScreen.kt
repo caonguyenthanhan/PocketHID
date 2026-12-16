@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Keyboard
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
@@ -55,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +69,8 @@ import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.ui.components.TopCommandBar
 import dev.aleian.pockethid.ui.components.pocketClickable
+import dev.aleian.pockethid.update.GitHubAppUpdater
+import dev.aleian.pockethid.update.UpdateUiState
 import dev.aleian.pockethid.ui.theme.AccentAmber
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
@@ -88,9 +93,19 @@ fun MainScreen(
     onToggleOrientation: () -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
+    val context = LocalContext.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val settings by SettingsRepository.settings.collectAsState()
     val drawingController = remember { dev.aleian.pockethid.drawing.DrawingController() }
+    val updateState by GitHubAppUpdater.state.collectAsState()
+    val updateBannerDismissed by GitHubAppUpdater.bannerDismissed.collectAsState()
+
+    LaunchedEffect(settings.autoCheckUpdates) {
+        GitHubAppUpdater.cleanupOldApks(context)
+        if (settings.autoCheckUpdates) {
+            GitHubAppUpdater.checkForUpdate(context, force = false)
+        }
+    }
 
     // When the phone is turned horizontally, launch the Landscape Command Deck
     if (isLandscape) {
@@ -234,6 +249,68 @@ fun MainScreen(
 
                 // Inline Contextual Alert Banners
                 val lang = settings.language
+                val availableRelease = (updateState as? UpdateUiState.Available)?.release
+                AnimatedVisibility(
+                    visible = availableRelease != null && !updateBannerDismissed,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    if (availableRelease != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CyanAccent.copy(alpha = 0.12f))
+                                .border(1.dp, CyanAccent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                .padding(start = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .pocketClickable(
+                                        onClickLabel = PocketStrings.bannerUpdateAvailable(lang, availableRelease.tagName)
+                                    ) {
+                                        showSettingsScreen = true
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = PocketStrings.bannerUpdateAvailable(lang, availableRelease.tagName),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .pocketClickable(onClickLabel = PocketStrings.a11yDismissUpdateBanner(lang)) {
+                                        GitHubAppUpdater.dismissBanner()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = PocketStrings.a11yDismissUpdateBanner(lang),
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 AnimatedVisibility(
                     visible = connectionState !is ConnectionState.Connected,
                     enter = fadeIn(),

@@ -59,7 +59,9 @@ data class AppSettings(
     val desktopBridgeEnabled: Boolean = false,
     val desktopBridgeHost: String = "",
     val desktopBridgePort: Int = 8765,
-    val desktopBridgeToken: String = ""
+    val desktopBridgeToken: String = "",
+    // In-App Auto-Update (GitHub Releases)
+    val autoCheckUpdates: Boolean = true
 )
 
 object SettingsRepository {
@@ -109,6 +111,7 @@ object SettingsRepository {
     private const val KEY_DESKTOP_BRIDGE_HOST = "desktop_bridge_host"
     private const val KEY_DESKTOP_BRIDGE_PORT = "desktop_bridge_port"
     private const val KEY_DESKTOP_BRIDGE_TOKEN = "desktop_bridge_token"
+    private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
 
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -167,7 +170,8 @@ object SettingsRepository {
             desktopBridgeEnabled = sp.getBoolean(KEY_DESKTOP_BRIDGE_ENABLED, false),
             desktopBridgeHost = sp.getString(KEY_DESKTOP_BRIDGE_HOST, "") ?: "",
             desktopBridgePort = sp.getInt(KEY_DESKTOP_BRIDGE_PORT, 8765),
-            desktopBridgeToken = sp.getString(KEY_DESKTOP_BRIDGE_TOKEN, "") ?: ""
+            desktopBridgeToken = sp.getString(KEY_DESKTOP_BRIDGE_TOKEN, "") ?: "",
+            autoCheckUpdates = sp.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
         )
     }
 
@@ -241,6 +245,7 @@ object SettingsRepository {
             putString(KEY_DESKTOP_BRIDGE_HOST, finalSettings.desktopBridgeHost)
             putInt(KEY_DESKTOP_BRIDGE_PORT, finalSettings.desktopBridgePort)
             putString(KEY_DESKTOP_BRIDGE_TOKEN, finalSettings.desktopBridgeToken)
+            putBoolean(KEY_AUTO_CHECK_UPDATES, finalSettings.autoCheckUpdates)
             apply()
         }
     }

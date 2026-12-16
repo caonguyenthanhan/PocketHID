@@ -599,4 +599,85 @@ object PocketStrings {
         AppLanguage.ENGLISH -> "Select language $target"
         AppLanguage.VIETNAMESE -> "Chọn ngôn ngữ $target"
     }
+
+    // --- In-App Auto-Update (GitHub Releases) ---
+    fun settingsUpdateTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "App Updates (GitHub)"
+        AppLanguage.VIETNAMESE -> "Cập nhật ứng dụng (GitHub)"
+    }
+
+    fun settingsUpdateSubtitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Downloads official APK releases from GitHub with SHA-256 and release-key signature verification."
+        AppLanguage.VIETNAMESE -> "Tải bản phát hành APK chính thức từ GitHub với xác minh SHA-256 và chữ ký phát hành."
+    }
+
+    fun settingsUpdateCurrentVersion(lang: AppLanguage, versionName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Installed version: v$versionName"
+        AppLanguage.VIETNAMESE -> "Phiên bản hiện tại: v$versionName"
+    }
+
+    fun settingsUpdateAutoCheck(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Auto-check updates on launch"
+        AppLanguage.VIETNAMESE -> "Tự kiểm tra cập nhật khi mở app"
+    }
+
+    fun settingsUpdateCheckButton(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Check for Updates"
+        AppLanguage.VIETNAMESE -> "Kiểm tra cập nhật"
+    }
+
+    fun settingsUpdateChecking(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Checking GitHub Releases..."
+        AppLanguage.VIETNAMESE -> "Đang kiểm tra GitHub Releases..."
+    }
+
+    fun settingsUpdateUpToDate(lang: AppLanguage, versionName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "You're up to date (v$versionName)"
+        AppLanguage.VIETNAMESE -> "Bạn đang dùng bản mới nhất (v$versionName)"
+    }
+
+    fun settingsUpdateAvailable(lang: AppLanguage, tagName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Update available: $tagName"
+        AppLanguage.VIETNAMESE -> "Có bản cập nhật mới: $tagName"
+    }
+
+    fun settingsUpdateDownloadInstall(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Download & Install"
+        AppLanguage.VIETNAMESE -> "Tải & Cài đặt"
+    }
+
+    fun settingsUpdateDownloading(lang: AppLanguage, percent: Int) = when (lang) {
+        AppLanguage.ENGLISH -> "Downloading update... $percent%"
+        AppLanguage.VIETNAMESE -> "Đang tải bản cập nhật... $percent%"
+    }
+
+    fun settingsUpdateVerifying(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Verifying SHA-256 & signature..."
+        AppLanguage.VIETNAMESE -> "Đang xác minh SHA-256 & chữ ký..."
+    }
+
+    fun settingsUpdateInstallNow(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Install Update Now"
+        AppLanguage.VIETNAMESE -> "Cài đặt ngay"
+    }
+
+    fun settingsUpdateNeedPermission(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Allow 'Install unknown apps' for PocketHID, then tap Install again."
+        AppLanguage.VIETNAMESE -> "Hãy bật quyền 'Cài đặt ứng dụng không xác định' cho PocketHID rồi bấm Cài đặt lại."
+    }
+
+    fun settingsUpdateError(lang: AppLanguage, reason: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Update failed: $reason"
+        AppLanguage.VIETNAMESE -> "Cập nhật thất bại: $reason"
+    }
+
+    fun bannerUpdateAvailable(lang: AppLanguage, tagName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "New version $tagName available — Tap to update"
+        AppLanguage.VIETNAMESE -> "Có bản mới $tagName — Chạm để cập nhật"
+    }
+
+    fun a11yDismissUpdateBanner(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Dismiss update notice"
+        AppLanguage.VIETNAMESE -> "Ẩn thông báo cập nhật"
+    }
 }

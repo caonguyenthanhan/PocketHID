@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Document
 import org.w3c.dom.Element
+import org.w3c.dom.Node
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -147,7 +148,8 @@ class PocketSecurityStaticTest {
             "android.permission.VIBRATE",
             "android.permission.RECORD_AUDIO",
             "android.permission.WAKE_LOCK",
-            "android.permission.INTERNET"
+            "android.permission.INTERNET",
+            "android.permission.REQUEST_INSTALL_PACKAGES"
         )
 
         val forbiddenPermissions = setOf(
@@ -155,8 +157,7 @@ class PocketSecurityStaticTest {
             "android.permission.BIND_ACCESSIBILITY_SERVICE",
             "android.permission.READ_CONTACTS",
             "android.permission.ACCESS_FINE_LOCATION",
-            "android.permission.READ_EXTERNAL_STORAGE",
-            "android.permission.REQUEST_INSTALL_PACKAGES"
+            "android.permission.READ_EXTERNAL_STORAGE"
         )
 
         for (forbidden in forbiddenPermissions) {
@@ -382,6 +383,115 @@ class PocketSecurityStaticTest {
         assertTrue(
             "DesktopLanBridgeClient must gate outbound requests through isAllowedLocalHost/normalizeAllowedHost",
             code.contains("isAllowedLocalHost") && code.contains("normalizeAllowedHost")
+        )
+    }
+
+    @Test
+    fun inAppUpdaterEnforcesThreeLayerTrustAndScopedFileProvider() {
+        val appDir = findAppDir()
+
+        // 1. Verify FileProvider declaration in AndroidManifest.xml is non-exported and scoped
+        val manifest = parseXml(File(appDir, "src/main/AndroidManifest.xml"))
+        val providers = manifest.getElementsByTagName("provider")
+        var fileProvider: Element? = null
+        for (i in 0 until providers.length) {
+            val provider = providers.item(i) as Element
+            if (provider.androidAttr("name") == "androidx.core.content.FileProvider") {
+                fileProvider = provider
+                break
+            }
+        }
+        assertNotNull("FileProvider must be declared in AndroidManifest.xml", fileProvider)
+        val resolvedProvider = fileProvider!!
+        assertEquals(
+            "FileProvider must set android:exported=\"false\"",
+            "false",
+            resolvedProvider.androidAttr("exported")
+        )
+        assertEquals(
+            "FileProvider must set android:grantUriPermissions=\"true\"",
+            "true",
+            resolvedProvider.androidAttr("grantUriPermissions")
+        )
+        assertEquals(
+            "FileProvider must scope authority to \${applicationId}.fileprovider",
+            "\${applicationId}.fileprovider",
+            resolvedProvider.androidAttr("authorities")
+        )
+
+        val metaNodes = resolvedProvider.getElementsByTagName("meta-data")
+        var hasFilePathsMeta = false
+        for (i in 0 until metaNodes.length) {
+            val meta = metaNodes.item(i) as Element
+            if (meta.androidAttr("name") == "android.support.FILE_PROVIDER_PATHS" &&
+                meta.androidAttr("resource") == "@xml/file_paths"
+            ) {
+                hasFilePathsMeta = true
+                break
+            }
+        }
+        assertTrue(
+            "FileProvider must reference @xml/file_paths via android.support.FILE_PROVIDER_PATHS",
+            hasFilePathsMeta
+        )
+
+        // 2. Verify file_paths.xml exposes ONLY cache-path updates/
+        val filePathsDoc = parseXml(File(appDir, "src/main/res/xml/file_paths.xml"))
+        val rootChildren = filePathsDoc.documentElement.childNodes
+        val pathElements = mutableListOf<Element>()
+        for (i in 0 until rootChildren.length) {
+            val child = rootChildren.item(i)
+            if (child.nodeType == Node.ELEMENT_NODE) {
+                pathElements.add(child as Element)
+            }
+        }
+        assertEquals(
+            "file_paths.xml must expose exactly one scoped path entry",
+            1,
+            pathElements.size
+        )
+        assertEquals(
+            "file_paths.xml must use <cache-path>",
+            "cache-path",
+            pathElements[0].tagName
+        )
+        assertEquals(
+            "file_paths.xml must expose ONLY updates/",
+            "updates/",
+            pathElements[0].getAttribute("path")
+        )
+
+        // 3. Verify GitHubAppUpdater enforces all 3 security layers
+        val updaterFile = File(appDir, "src/main/java/dev/aleian/pockethid/update/GitHubAppUpdater.kt")
+        assertTrue("Expected GitHubAppUpdater.kt to exist", updaterFile.isFile)
+        val updaterCode = stripKotlinComments(updaterFile.readText())
+        assertTrue(
+            "GitHubAppUpdater must disable automatic HTTP redirects",
+            updaterCode.contains("instanceFollowRedirects = false")
+        )
+        assertTrue(
+            "GitHubAppUpdater must validate every redirect with resolveAndValidateRedirect",
+            updaterCode.contains("resolveAndValidateRedirect")
+        )
+        assertTrue(
+            "GitHubAppUpdater must verify downloaded APK SHA-256 via verifySha256",
+            updaterCode.contains("verifySha256")
+        )
+        assertTrue(
+            "GitHubAppUpdater must verify package identity and signing cert via verifyPackageIdentity",
+            updaterCode.contains("verifyPackageIdentity")
+        )
+
+        // 4. Verify AppUpdateContract pins the exact release signing certificate SHA-256
+        val contractFile = File(appDir, "src/main/java/dev/aleian/pockethid/update/AppUpdateContract.kt")
+        assertTrue("Expected AppUpdateContract.kt to exist", contractFile.isFile)
+        val contractCode = stripKotlinComments(contractFile.readText())
+        val pinnedCertRegex = Regex(
+            """TRUSTED_RELEASE_CERT_SHA256\s*=\s*"21b4dd3c2919b844a5eb5c5de8c0d2a39ae9bec5b6042cabaf722e82d32961a9""""
+        )
+        assertTrue(
+            "AppUpdateContract must pin TRUSTED_RELEASE_CERT_SHA256 to the official release certificate",
+            pinnedCertRegex.containsMatchIn(contractCode)
         )
     }
 }

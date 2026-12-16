@@ -140,7 +140,24 @@ class PocketStringsTest {
             "a11yOpenSettings" to { PocketStrings.a11yOpenSettings(it) },
             "a11ySwitchMode" to { PocketStrings.a11ySwitchMode(it, "Mouse") },
             "a11yTriggerVoice" to { PocketStrings.a11yTriggerVoice(it) },
-            "a11ySelectLanguage" to { PocketStrings.a11ySelectLanguage(it, "English") }
+            "a11ySelectLanguage" to { PocketStrings.a11ySelectLanguage(it, "English") },
+            // In-App Auto-Update (GitHub Releases)
+            "settingsUpdateTitle" to { PocketStrings.settingsUpdateTitle(it) },
+            "settingsUpdateSubtitle" to { PocketStrings.settingsUpdateSubtitle(it) },
+            "settingsUpdateCurrentVersion" to { PocketStrings.settingsUpdateCurrentVersion(it, "1.3.0") },
+            "settingsUpdateAutoCheck" to { PocketStrings.settingsUpdateAutoCheck(it) },
+            "settingsUpdateCheckButton" to { PocketStrings.settingsUpdateCheckButton(it) },
+            "settingsUpdateChecking" to { PocketStrings.settingsUpdateChecking(it) },
+            "settingsUpdateUpToDate" to { PocketStrings.settingsUpdateUpToDate(it, "1.3.0") },
+            "settingsUpdateAvailable" to { PocketStrings.settingsUpdateAvailable(it, "v1.4.0") },
+            "settingsUpdateDownloadInstall" to { PocketStrings.settingsUpdateDownloadInstall(it) },
+            "settingsUpdateDownloading" to { PocketStrings.settingsUpdateDownloading(it, 65) },
+            "settingsUpdateVerifying" to { PocketStrings.settingsUpdateVerifying(it) },
+            "settingsUpdateInstallNow" to { PocketStrings.settingsUpdateInstallNow(it) },
+            "settingsUpdateNeedPermission" to { PocketStrings.settingsUpdateNeedPermission(it) },
+            "settingsUpdateError" to { PocketStrings.settingsUpdateError(it, "Timeout") },
+            "bannerUpdateAvailable" to { PocketStrings.bannerUpdateAvailable(it, "v1.4.0") },
+            "a11yDismissUpdateBanner" to { PocketStrings.a11yDismissUpdateBanner(it) }
         )
 
         for ((name, evaluator) in stringEvaluators) {
@@ -171,6 +188,12 @@ class PocketStringsTest {
             assertTrue(PocketStrings.settingsDiscoverPcFound(lang, "DeskPC", "192.168.1.50").contains("192.168.1.50"))
             assertTrue(PocketStrings.a11ySwitchMode(lang, "Presenter").contains("Presenter"))
             assertTrue(PocketStrings.a11ySelectLanguage(lang, "Tiếng Việt").contains("Tiếng Việt"))
+            assertTrue(PocketStrings.settingsUpdateCurrentVersion(lang, "1.3.0").contains("1.3.0"))
+            assertTrue(PocketStrings.settingsUpdateUpToDate(lang, "1.3.0").contains("1.3.0"))
+            assertTrue(PocketStrings.settingsUpdateAvailable(lang, "v1.4.0").contains("v1.4.0"))
+            assertTrue(PocketStrings.settingsUpdateDownloading(lang, 72).contains("72"))
+            assertTrue(PocketStrings.settingsUpdateError(lang, "SHA-256 mismatch").contains("SHA-256 mismatch"))
+            assertTrue(PocketStrings.bannerUpdateAvailable(lang, "v1.4.0").contains("v1.4.0"))
         }
     }
 }

@@ -25,9 +25,13 @@ import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -52,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,6 +68,8 @@ import dev.aleian.pockethid.bridge.DiscoveredDesktop
 import dev.aleian.pockethid.model.AppLanguage
 import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.ui.components.pocketClickable
+import dev.aleian.pockethid.update.GitHubAppUpdater
+import dev.aleian.pockethid.update.UpdateUiState
 import dev.aleian.pockethid.ui.theme.AccentAmber
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
@@ -1651,6 +1658,229 @@ fun DesktopBridgeSettingsSection(
                         color = if (testStatusOk == true) StatusConnected else Color(0xFFEF4444)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppUpdateSettingsSection(
+    autoCheckUpdates: Boolean,
+    onAutoCheckUpdatesChange: (Boolean) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val updateState by GitHubAppUpdater.state.collectAsState()
+    val (installedVersionName, _) = remember(context) {
+        GitHubAppUpdater.getInstalledVersionInfo(context)
+    }
+    var permissionHintVisible by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(
+            icon = Icons.Default.SystemUpdate,
+            title = PocketStrings.settingsUpdateTitle(language),
+            subtitle = "GITHUB • 3-LAYER VERIFIED"
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceContainerLow)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = PocketStrings.settingsUpdateSubtitle(language),
+                fontSize = 11.sp,
+                color = TextSecondary
+            )
+
+            Text(
+                text = PocketStrings.settingsUpdateCurrentVersion(language, installedVersionName),
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = PocketStrings.settingsUpdateAutoCheck(language),
+                    fontSize = 13.sp,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = autoCheckUpdates,
+                    onCheckedChange = onAutoCheckUpdatesChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = PrimaryBlue,
+                        checkedTrackColor = PrimaryContainer
+                    )
+                )
+            }
+
+            when (val current = updateState) {
+                is UpdateUiState.Checking -> {
+                    Text(
+                        text = PocketStrings.settingsUpdateChecking(language),
+                        fontSize = 12.sp,
+                        color = PrimaryBlue
+                    )
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = PrimaryBlue,
+                        trackColor = SurfaceContainerLowest
+                    )
+                }
+
+                is UpdateUiState.UpToDate -> {
+                    Text(
+                        text = PocketStrings.settingsUpdateUpToDate(language, current.currentVersion),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = StatusConnected
+                    )
+                }
+
+                is UpdateUiState.Available -> {
+                    Text(
+                        text = PocketStrings.settingsUpdateAvailable(language, current.release.tagName),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryBlue
+                    )
+                    Button(
+                        onClick = {
+                            permissionHintVisible = false
+                            scope.launch {
+                                val result = GitHubAppUpdater.downloadAndVerifyUpdate(context, current.release)
+                                if (result is UpdateUiState.ReadyToInstall) {
+                                    val launched = GitHubAppUpdater.launchInstaller(context, result.apkFile)
+                                    permissionHintVisible = !launched
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PrimaryContainer,
+                            contentColor = OnPrimaryContainer
+                        )
+                    ) {
+                        Text(
+                            text = PocketStrings.settingsUpdateDownloadInstall(language),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                is UpdateUiState.Downloading -> {
+                    Text(
+                        text = PocketStrings.settingsUpdateDownloading(language, current.progressPercent),
+                        fontSize = 12.sp,
+                        color = PrimaryBlue
+                    )
+                    LinearProgressIndicator(
+                        progress = { (current.progressPercent.coerceIn(0, 100)) / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = PrimaryBlue,
+                        trackColor = SurfaceContainerLowest
+                    )
+                }
+
+                is UpdateUiState.Verifying -> {
+                    Text(
+                        text = PocketStrings.settingsUpdateVerifying(language),
+                        fontSize = 12.sp,
+                        color = AccentAmber
+                    )
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = AccentAmber,
+                        trackColor = SurfaceContainerLowest
+                    )
+                }
+
+                is UpdateUiState.ReadyToInstall -> {
+                    Text(
+                        text = PocketStrings.settingsUpdateAvailable(language, current.release.tagName),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = StatusConnected
+                    )
+                    Button(
+                        onClick = {
+                            val launched = GitHubAppUpdater.launchInstaller(context, current.apkFile)
+                            permissionHintVisible = !launched
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PrimaryContainer,
+                            contentColor = OnPrimaryContainer
+                        )
+                    ) {
+                        Text(
+                            text = PocketStrings.settingsUpdateInstallNow(language),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                is UpdateUiState.Error -> {
+                    Text(
+                        text = PocketStrings.settingsUpdateError(language, current.reason),
+                        fontSize = 12.sp,
+                        color = Color(0xFFEF4444)
+                    )
+                }
+
+                is UpdateUiState.Idle -> Unit
+            }
+
+            if (permissionHintVisible) {
+                Text(
+                    text = PocketStrings.settingsUpdateNeedPermission(language),
+                    fontSize = 11.sp,
+                    color = AccentAmber
+                )
+            }
+
+            val canCheck = updateState !is UpdateUiState.Checking &&
+                updateState !is UpdateUiState.Downloading &&
+                updateState !is UpdateUiState.Verifying
+
+            OutlinedButton(
+                onClick = {
+                    permissionHintVisible = false
+                    scope.launch {
+                        GitHubAppUpdater.checkForUpdate(context, force = true)
+                    }
+                },
+                enabled = canCheck,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(
+                    text = PocketStrings.settingsUpdateCheckButton(language),
+                    fontWeight = FontWeight.SemiBold,
+                    color = PrimaryBlue
+                )
             }
         }
     }

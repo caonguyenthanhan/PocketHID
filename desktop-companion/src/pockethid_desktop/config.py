@@ -280,7 +280,7 @@ def load_config(
     raw_data: dict[str, Any] = {}
     if path.exists():
         try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
+            loaded = json.loads(path.read_text(encoding="utf-8-sig"))
         except json.JSONDecodeError as exc:
             raise ValueError(f"Failed to parse config file {path}: {exc}") from exc
         if not isinstance(loaded, dict):

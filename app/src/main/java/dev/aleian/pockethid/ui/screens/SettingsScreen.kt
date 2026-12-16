@@ -122,6 +122,7 @@ fun SettingsScreen(
     var desktopBridgeHost by remember(currentSettings) { mutableStateOf(currentSettings.desktopBridgeHost) }
     var desktopBridgePortText by remember(currentSettings) { mutableStateOf(currentSettings.desktopBridgePort.toString()) }
     var desktopBridgeToken by remember(currentSettings) { mutableStateOf(currentSettings.desktopBridgeToken) }
+    var autoCheckUpdates by remember(currentSettings) { mutableStateOf(currentSettings.autoCheckUpdates) }
 
     val visibleModesCount = listOf(
         modeKeyboardVisible, modeMouseVisible, modeGamepadVisible,
@@ -479,6 +480,13 @@ fun SettingsScreen(
                 language = appLanguage
             )
 
+            // In-App GitHub Auto-Update Section
+            AppUpdateSettingsSection(
+                autoCheckUpdates = autoCheckUpdates,
+                onAutoCheckUpdatesChange = { autoCheckUpdates = it },
+                language = appLanguage
+            )
+
             // Quick Diagnostics Summary Box
             DiagnosticsSummarySection(
                 hostName = hostName,
@@ -535,7 +543,8 @@ fun SettingsScreen(
                             desktopBridgeEnabled = desktopBridgeEnabled,
                             desktopBridgeHost = desktopBridgeHost.trim(),
                             desktopBridgePort = resolvedBridgePort,
-                            desktopBridgeToken = desktopBridgeToken.trim()
+                            desktopBridgeToken = desktopBridgeToken.trim(),
+                            autoCheckUpdates = autoCheckUpdates
                         )
                         SettingsRepository.updateSettings(updated)
                         val msg = if (appLanguage == AppLanguage.VIETNAMESE) "Đã lưu cài đặt!" else "Settings saved successfully!"
@@ -600,6 +609,7 @@ fun SettingsScreen(
                         desktopBridgeHost = ""
                         desktopBridgePortText = DesktopLanBridgeClient.DEFAULT_PORT.toString()
                         desktopBridgeToken = ""
+                        autoCheckUpdates = true
                         val resetMsg = if (appLanguage == AppLanguage.VIETNAMESE) "Đã khôi phục cài đặt mặc định." else "Reset to default settings."
                         Toast.makeText(context, resetMsg, Toast.LENGTH_SHORT).show()
                     },
