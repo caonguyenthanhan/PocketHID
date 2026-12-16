@@ -20,11 +20,17 @@ from pockethid_desktop.app import (
     PHONE_SESSION_TTL_SECONDS,
     PhoneBridgeSession,
 )
-from pockethid_desktop.audio_recorder import encode_pcm16_wav
+from pockethid_desktop.audio_recorder import (
+    encode_pcm16_wav,
+    list_input_devices,
+    normalize_quiet_audio,
+)
 from pockethid_desktop.config import DesktopConfig
 from pockethid_desktop.stt_engine import (
+    DEFAULT_VAD_PARAMETERS,
     FasterWhisperEngine,
     OpenAICompatibleSTTEngine,
+    VIETNAMESE_INITIAL_PROMPT,
     build_multipart_form_data,
 )
 from pockethid_desktop.voice_commands import VoiceCommand
@@ -74,7 +80,10 @@ def test_controller_dictation_lifecycle(base_config: DesktopConfig) -> None:
 
 
 def test_controller_trailing_space_toggle_and_pill_labels(tmp_path: Path) -> None:
-    from pockethid_desktop.ui_tray import format_pill_ready_label
+    from pockethid_desktop.ui_tray import (
+        format_pill_ready_label,
+        format_pill_source_badge,
+    )
 
     injector = FakeTextInjector()
     controller = DesktopCompanionController(
@@ -101,19 +110,38 @@ def test_controller_trailing_space_toggle_and_pill_labels(tmp_path: Path) -> Non
     assert controller.wait_until_idle(timeout=3.0)
     assert injector.texts[-1] == "câu một"
 
+    # Floating pill 1-click source badge across all 4 distinct visual states
+    bt_badge = format_pill_source_badge(
+        active_source="phone", phone_connected=True, phone_transport="bluetooth"
+    )
+    lan_badge = format_pill_source_badge(
+        active_source="phone", phone_connected=True, phone_transport="lan"
+    )
+    wait_badge = format_pill_source_badge(
+        active_source="phone", phone_connected=False, phone_transport=""
+    )
+    pc_badge = format_pill_source_badge(
+        active_source="pc", phone_connected=False, phone_transport=""
+    )
+    assert bt_badge == ("#0E7490", "#FFFFFF", "ĐT·BT")
+    assert lan_badge == ("#0E7490", "#FFFFFF", "ĐT·LAN")
+    assert wait_badge == ("#B45309", "#FFFFFF", "ĐT·chờ")
+    assert pc_badge == ("#6D28D9", "#FFFFFF", "PC")
+    assert len({bt_badge[0], wait_badge[0], pc_badge[0]}) == 3
+
     # Floating pill ready labels across all idle states
     assert format_pill_ready_label(
         active_source="phone", phone_connected=True, phone_transport="bluetooth"
-    )[1] == "📱 Ghi âm (BT)"
+    )[1] == "Ghi âm ĐT"
     assert format_pill_ready_label(
         active_source="phone", phone_connected=True, phone_transport="lan"
-    )[1] == "📱 Ghi âm (LAN)"
+    )[1] == "Ghi âm ĐT"
     assert format_pill_ready_label(
         active_source="pc", phone_connected=False, phone_transport=""
-    )[1] == "💻 Ghi âm (PC)"
+    )[1] == "Ghi âm PC"
     assert format_pill_ready_label(
         active_source="phone", phone_connected=False, phone_transport=""
-    )[1] == "📱 Chờ ĐT (⚙)"
+    )[1] == "Chờ ĐT"
 
 
 def test_controller_emits_whisper_loading_message_when_model_unloaded(
@@ -410,7 +438,7 @@ def test_controller_phone_status_transitions(base_config: DesktopConfig) -> None
 
     controller.update_phone_status("listening", partial_text="đang nói")
     assert controller.state == AppState.RECORDING
-    assert events[-1].message == "📱 đang nói"
+    assert events[-1].message == "ĐT: đang nói"
 
     controller.update_phone_status("processing")
     assert controller.state == AppState.TRANSCRIBING
@@ -503,10 +531,46 @@ def test_stt_engines_validation_and_multipart_builder(
     assert engine.transcribe(b"RIFFwav", language="vi") == "Xin chào Việt Nam"
     assert recorded_calls[-1]["language"] == "vi"
     assert recorded_calls[-1]["vad_filter"] is True
+    assert recorded_calls[-1]["vad_parameters"] == DEFAULT_VAD_PARAMETERS
     assert recorded_calls[-1]["beam_size"] == 5
+    assert recorded_calls[-1]["temperature"] == 0.0
+    assert recorded_calls[-1]["condition_on_previous_text"] is False
+    assert recorded_calls[-1]["initial_prompt"] == VIETNAMESE_INITIAL_PROMPT
+
+    assert engine.transcribe(b"RIFFwav", language="en") == "Xin chào Việt Nam"
+    assert recorded_calls[-1]["language"] == "en"
+    assert recorded_calls[-1]["initial_prompt"] is None
 
     assert engine.transcribe(b"RIFFwav", language="auto") == "Xin chào Việt Nam"
     assert recorded_calls[-1]["language"] is None
+    assert recorded_calls[-1]["initial_prompt"] is None
+
+    # Hot-reloading model_size resets _model cleanly when changed (no-op if identical)
+    engine.set_model_size("small")
+    assert engine.is_loaded is True
+    engine.set_model_size("large-v3-turbo")
+    assert engine.model_size == "large-v3-turbo"
+    assert engine.is_loaded is False
+    assert "large-v3-turbo" in engine.name
+    with pytest.raises(ValueError, match="new_model_size"):
+        engine.set_model_size("   ")
+
+    # Verify _get_model() passes cpu_threads (1..8) when device in ("auto", "cpu")
+    init_calls: list[tuple[str, dict[str, object]]] = []
+
+    class _FakeFasterWhisperModule:
+        class WhisperModel:
+            def __init__(self, model_size: str, **kwargs: object) -> None:
+                init_calls.append((model_size, kwargs))
+
+    import sys
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", _FakeFasterWhisperModule)
+    loaded_model = engine._get_model()
+    assert isinstance(loaded_model, _FakeFasterWhisperModule.WhisperModel)
+    assert init_calls[-1][0] == "large-v3-turbo"
+    cpu_threads = init_calls[-1][1]["cpu_threads"]
+    assert isinstance(cpu_threads, int) and 1 <= cpu_threads <= 8
 
     with pytest.raises(ValueError, match="POCKETHID_API_KEY"):
         OpenAICompatibleSTTEngine(api_key="")
@@ -602,4 +666,170 @@ def test_single_instance_mutex_and_rotating_log(tmp_path: Path) -> None:
             assert third.acquire() is True
         finally:
             third.release()
+
+
+def test_switching_mic_source_while_phone_listening_never_errors(
+    tmp_path: Path,
+) -> None:
+    """Regression test for v1.4.0 01:48:51 bug: switching source mid-phone-capture
+    must NEVER call PC recorder.stop() or raise 'Recorder is not currently recording'."""
+    recorder = FakeAudioRecorder()
+    stt = FakeSTTEngine(transcript="Nói bằng PC")
+    injector = FakeTextInjector()
+    pushed: list[tuple[str, str]] = []
+    controller = DesktopCompanionController(
+        config=DesktopConfig(lan_token="a" * 32, mic_source="auto"),
+        recorder=recorder,
+        stt_engine=stt,
+        injector=injector,
+        config_path=tmp_path / "cfg.json",
+    )
+    controller.register_phone(
+        "Samsung S24",
+        transport="bluetooth",
+        send_command_fn=lambda cmd, lang: (pushed.append((cmd, lang)), True)[1],
+    )
+
+    # Path A: Phone starts listening, then user switches mic_source -> "pc" cleanly
+    assert controller.toggle_recording() == "recording"
+    assert pushed == [("start_voice", "vi")]
+    assert recorder.start_calls == 0
+
+    controller.set_mic_source("pc", persist=True)
+    assert controller.state == AppState.IDLE
+    assert pushed[-1] == ("stop_voice", "vi")
+    assert recorder.stop_calls == 0
+
+    # Next toggle starts PC mic cleanly without any Recorder error
+    assert controller.toggle_recording() == "recording"
+    assert recorder.start_calls == 1
+    # Switching back to "phone" while PC is recording cancels PC capture cleanly
+    controller.set_mic_source("phone", persist=True)
+    assert controller.state == AppState.IDLE
+    assert recorder.cancel_calls == 1
+    assert recorder.stop_calls == 0
+
+    # Path B: Even if config.mic_source changed while state==RECORDING & source=="phone",
+    # toggle_recording() Step 1 handles active phone recording FIRST (never calls recorder.stop!)
+    assert controller.toggle_recording() == "recording"
+    assert pushed[-1] == ("start_voice", "vi")
+    controller.config.mic_source = "pc"  # simulate direct race
+    assert controller.toggle_recording() == "idle"
+    assert pushed[-1] == ("stop_voice", "vi")
+    assert recorder.stop_calls == 0
+    assert controller.last_error == ""
+
+
+def test_cycle_quick_mic_source_and_live_model_device_updates(
+    tmp_path: Path,
+) -> None:
+    recorder = FakeAudioRecorder()
+    engine = FasterWhisperEngine(model_size="small")
+    engine._model = object()  # simulate loaded model
+    injector = FakeTextInjector()
+    cfg_path = tmp_path / "cfg.json"
+    controller = DesktopCompanionController(
+        config=DesktopConfig(lan_token="a" * 32, mic_source="auto", whisper_model="small"),
+        recorder=recorder,
+        stt_engine=engine,
+        injector=injector,
+        config_path=cfg_path,
+    )
+
+    # Disconnected in auto -> effective "pc" -> quick switch flips to "phone" -> "pc"
+    assert controller.resolve_active_source() == "pc"
+    assert controller.cycle_quick_mic_source(persist=True) == "phone"
+    assert controller.config.mic_source == "phone"
+    assert controller.resolve_active_source() == "phone"
+    assert controller.cycle_quick_mic_source(persist=True) == "pc"
+    assert controller.config.mic_source == "pc"
+    assert controller.resolve_active_source() == "pc"
+
+    # Connected in auto -> effective "phone" -> quick switch flips immediately to "pc" -> "phone"
+    controller.set_mic_source("auto", persist=False)
+    controller.register_phone("Pixel 9", transport="bluetooth", send_command_fn=lambda _c, _l: True)
+    assert controller.resolve_active_source() == "phone"
+    assert controller.cycle_quick_mic_source(persist=True) == "pc"
+    assert controller.config.mic_source == "pc"
+    assert controller.resolve_active_source() == "pc"
+    assert controller.cycle_quick_mic_source(persist=True) == "phone"
+    assert controller.config.mic_source == "phone"
+
+    # Hot-reloading Whisper model resets loaded engine cleanly
+    assert engine.is_loaded is True
+    controller.set_whisper_model("large-v3-turbo", persist=True)
+    assert controller.config.whisper_model == "large-v3-turbo"
+    assert engine.model_size == "large-v3-turbo"
+    assert engine.is_loaded is False
+    assert controller.get_status()["whisper_model"] == "large-v3-turbo"
+
+    # Updating audio input device updates both config and recorder live
+    controller.set_audio_device("Microphone Array [Windows WASAPI]", persist=True)
+    assert controller.config.audio_input_device == "Microphone Array [Windows WASAPI]"
+    assert recorder.device == "Microphone Array [Windows WASAPI]"
+    assert controller.get_status()["audio_input_device"] == "Microphone Array [Windows WASAPI]"
+
+    controller.set_audio_device(None, persist=True)
+    assert controller.config.audio_input_device == ""
+    assert recorder.device is None
+
+
+def test_normalize_quiet_audio_and_list_input_devices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import numpy as np
+
+    # 1. Pure silence (< 0.005 peak) stays completely untouched
+    silence = np.array([0.0, 0.001, -0.002, 0.0005], dtype=np.float32)
+    out_silence = normalize_quiet_audio(silence)
+    assert np.allclose(out_silence, silence)
+
+    # 2. Very quiet laptop speech (peak 0.05) boosted by capped 6.0x -> peak 0.30 (no clipping)
+    quiet = np.array([0.0, 0.05, -0.025, 0.01], dtype=np.float32)
+    out_quiet = normalize_quiet_audio(quiet)
+    assert pytest.approx(float(np.max(np.abs(out_quiet))), rel=1e-4) == 0.30
+    assert float(np.max(np.abs(out_quiet))) <= 1.0
+
+    # 3. Moderately quiet speech (peak 0.20) boosted toward target peak 0.70 (3.5x)
+    mid_quiet = [0.0, 0.20, -0.10]
+    out_mid = normalize_quiet_audio(mid_quiet)
+    assert pytest.approx(max(abs(x) for x in out_mid), rel=1e-4) == 0.70
+
+    # 4. Already-normal speech (peak 0.50 > 0.25) left untouched
+    normal = np.array([0.0, 0.50, -0.40], dtype=np.float32)
+    out_normal = normalize_quiet_audio(normal)
+    assert np.allclose(out_normal, normal)
+
+    # 5. list_input_devices() filters inputs, disambiguates duplicates, and handles errors
+    class _FakeSD:
+        @staticmethod
+        def query_devices() -> list[dict[str, object]]:
+            return [
+                {"name": "Speakers", "max_input_channels": 0, "hostapi": 0},
+                {"name": "Mic Array", "max_input_channels": 2, "hostapi": 0},
+                {"name": "Mic Array", "max_input_channels": 2, "hostapi": 1},
+                {"name": "USB\r\nPodcast Mic", "max_input_channels": 1, "hostapi": 1},
+            ]
+
+        @staticmethod
+        def query_hostapis() -> list[dict[str, object]]:
+            return [{"name": "Windows DirectSound"}, {"name": "Windows WASAPI"}]
+
+    import sys
+
+    monkeypatch.setitem(sys.modules, "sounddevice", _FakeSD)
+    devs = list_input_devices()
+    assert devs == [
+        (1, "Mic Array [Windows DirectSound]"),
+        (2, "Mic Array [Windows WASAPI]"),
+        (3, "USB Podcast Mic"),
+    ]
+
+    class _BrokenSD:
+        @staticmethod
+        def query_devices() -> list[dict[str, object]]:
+            raise OSError("PortAudio unavailable")
+
+    monkeypatch.setitem(sys.modules, "sounddevice", _BrokenSD)
+    assert list_input_devices() == []
 

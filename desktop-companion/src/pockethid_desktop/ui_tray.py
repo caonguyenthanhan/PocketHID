@@ -27,7 +27,12 @@ from typing import Any, Callable
 
 from pockethid_desktop import __version__
 from pockethid_desktop.app import AppState, ControllerEvent, DesktopCompanionController
-from pockethid_desktop.config import get_local_lan_ip, save_config
+from pockethid_desktop.audio_recorder import list_input_devices
+from pockethid_desktop.config import (
+    RECOMMENDED_WHISPER_MODELS,
+    get_local_lan_ip,
+    save_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +60,25 @@ _PILL_BG_HOVER = "#27272A"
 _PILL_REC_BG = "#450A0A"
 _PILL_REC_HOVER = "#7F1D1D"
 _PILL_BORDER = "#3F3F46"
+_PILL_BORDER_REC_PHONE = "#06B6D4"
+_PILL_BORDER_REC_PC = "#F59E0B"
 _PILL_FG = "#F4F4F5"
+
+_SOURCE_BADGE_PHONE_BG = "#0E7490"
+_SOURCE_BADGE_PHONE_HOVER = "#0891B2"
+_SOURCE_BADGE_WAIT_BG = "#B45309"
+_SOURCE_BADGE_WAIT_HOVER = "#D97706"
+_SOURCE_BADGE_PC_BG = "#6D28D9"
+_SOURCE_BADGE_PC_HOVER = "#7C3AED"
+_SOURCE_BADGE_FG = "#FFFFFF"
+
+_DEFAULT_DEVICE_LABEL = "Mặc định hệ thống"
+_WHISPER_MODEL_LABELS: dict[str, str] = {
+    "large-v3-turbo": "large-v3-turbo (Khuyên dùng VI)",
+    "medium": "medium",
+    "small": "small",
+    "base": "base",
+}
 
 
 def apply_win32_noactivate(hwnd: int) -> bool:
@@ -174,26 +197,67 @@ def _truncate_preview(text: str, max_chars: int = 38, *, keep_tail: bool = False
     return clean[: max_chars - 1] + "…"
 
 
+def format_pill_source_badge(
+    *,
+    active_source: str,
+    phone_connected: bool,
+    phone_transport: str = "",
+) -> tuple[str, str, str]:
+    """Return ``(bg_color, fg_color, badge_text)`` for the 1-click ``[ ĐT | PC ]`` badge.
+
+    Visual states:
+    - Phone connected (Bluetooth): Teal ``#0E7490`` + white text ``ĐT·BT``
+    - Phone connected (Wi-Fi LAN): Teal ``#0E7490`` + white text ``ĐT·LAN``
+    - Phone selected (disconnected/waiting): Amber ``#B45309`` + white text ``ĐT·chờ``
+    - PC microphone active: Violet ``#6D28D9`` + white text ``PC``
+    """
+    if active_source == "phone":
+        if phone_connected:
+            tag = "BT" if phone_transport == "bluetooth" else "LAN"
+            return _SOURCE_BADGE_PHONE_BG, _SOURCE_BADGE_FG, f"ĐT·{tag}"
+        return _SOURCE_BADGE_WAIT_BG, _SOURCE_BADGE_FG, "ĐT·chờ"
+    return _SOURCE_BADGE_PC_BG, _SOURCE_BADGE_FG, "PC"
+
+
+def _source_badge_hover_bg(
+    *, active_source: str, phone_connected: bool
+) -> str:
+    if active_source == "phone":
+        return _SOURCE_BADGE_PHONE_HOVER if phone_connected else _SOURCE_BADGE_WAIT_HOVER
+    return _SOURCE_BADGE_PC_HOVER
+
+
 def format_pill_ready_label(
     *,
     active_source: str,
     phone_connected: bool,
     phone_transport: str = "",
 ) -> tuple[str, str]:
-    """Return ``(dot_color, label_text)`` for the idle floating mic button.
+    """Return ``(dot_color, label_text)`` for the idle floating mic record button.
 
     Visual states:
-    - Idle (BT Phone connected): Green dot + ``📱 Ghi âm (BT)``
-    - Idle (LAN Phone connected): Green dot + ``📱 Ghi âm (LAN)``
-    - Idle (Phone-only mode, disconnected): Orange dot + ``📱 Chờ ĐT (⚙)``
-    - Idle (PC Mic fallback): Cyan dot + ``💻 Ghi âm (PC)``
+    - Idle (Phone ready via BT/LAN): Green dot + ``Ghi âm ĐT``
+    - Idle (Phone selected, waiting): Orange dot + ``Chờ ĐT``
+    - Idle (PC Mic ready): Cyan dot + ``Ghi âm PC``
     """
+    _ = phone_transport
     if active_source == "phone":
         if phone_connected:
-            tag = "BT" if phone_transport == "bluetooth" else "LAN"
-            return _STATE_COLORS[AppState.IDLE], f"📱 Ghi âm ({tag})"
-        return _STATE_COLORS[AppState.ERROR], "📱 Chờ ĐT (⚙)"
-    return _PC_IDLE_DOT_COLOR, "💻 Ghi âm (PC)"
+            return _STATE_COLORS[AppState.IDLE], "Ghi âm ĐT"
+        return _STATE_COLORS[AppState.ERROR], "Chờ ĐT"
+    return _PC_IDLE_DOT_COLOR, "Ghi âm PC"
+
+
+def _format_whisper_model_display(model_size: str) -> str:
+    return _WHISPER_MODEL_LABELS.get(model_size, model_size)
+
+
+def _parse_whisper_model_display(display_text: str) -> str:
+    text = display_text.strip()
+    for key, label in _WHISPER_MODEL_LABELS.items():
+        if text == label:
+            return key
+    return text.split(" ", 1)[0].strip() if " (" in text else text
 
 
 class FloatingMicPill:
@@ -210,14 +274,18 @@ class FloatingMicPill:
         on_click_toggle: Callable[[], None],
         hotkey_label: str,
         visible: bool = True,
+        on_click_switch_source: Callable[[], None] | None = None,
         on_click_settings: Callable[[], None] | None = None,
         get_status: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         """Create the Tkinter floating pill window on the main thread."""
         import tkinter as tk
+        from tkinter import ttk
 
         self._tk = tk
+        self._ttk = ttk
         self._on_click_toggle = on_click_toggle
+        self._on_click_switch_source = on_click_switch_source
         self._on_click_settings = on_click_settings
         self._get_status = get_status
         self._hotkey_label = hotkey_label
@@ -228,6 +296,7 @@ class FloatingMicPill:
         self._destroyed = False
         self._poll_tick = 0
         self._is_hovered = False
+        self._source_hovered = False
 
         self._last_state: AppState = AppState.IDLE
         self._active_source: str = "pc"
@@ -256,7 +325,7 @@ class FloatingMicPill:
 
         self.root.configure(bg=_PILL_BORDER)
         self._frame = tk.Frame(self.root, bg=_PILL_BG, padx=6, pady=4)
-        self._frame.pack(padx=1, pady=1)
+        self._frame.pack(padx=2, pady=2)
 
         # 1. Dedicated left drag grip (⋮⋮) — ONLY this widget drags the window!
         self._drag_grip = tk.Label(
@@ -280,7 +349,28 @@ class FloatingMicPill:
             "<Leave>", lambda _e: self._drag_grip.configure(fg="#71717A")
         )
 
-        # 2. Pure 1-click Record/Stop button area (ZERO drag eating clicks!)
+        # 2. High-contrast 1-click Quick Source Switch badge ([ ĐT·BT | ĐT·LAN | ĐT·chờ | PC ])
+        init_badge_bg, init_badge_fg, init_badge_text = format_pill_source_badge(
+            active_source=self._active_source,
+            phone_connected=self._phone_connected,
+            phone_transport=self._phone_transport,
+        )
+        self._source_btn = tk.Label(
+            self._frame,
+            text=init_badge_text,
+            bg=init_badge_bg,
+            fg=init_badge_fg,
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        )
+        self._source_btn.pack(side=tk.LEFT, padx=(0, 5))
+        self._source_btn.bind("<ButtonPress-1>", self._on_source_click)
+        self._source_btn.bind("<Enter>", self._on_source_enter)
+        self._source_btn.bind("<Leave>", self._on_source_leave)
+
+        # 3. Pure 1-click Record/Stop button area (ZERO drag eating clicks!)
         self._toggle_frame = tk.Frame(
             self._frame, bg=_PILL_BG, padx=6, pady=3, cursor="hand2"
         )
@@ -380,6 +470,30 @@ class FloatingMicPill:
         """Return whether the floating pill is currently visible."""
         return self._visible
 
+    def _apply_source_badge_visuals(self) -> None:
+        badge_bg, badge_fg, badge_text = format_pill_source_badge(
+            active_source=self._active_source,
+            phone_connected=self._phone_connected,
+            phone_transport=self._phone_transport,
+        )
+        if self._source_hovered:
+            badge_bg = _source_badge_hover_bg(
+                active_source=self._active_source,
+                phone_connected=self._phone_connected,
+            )
+        self._source_btn.configure(text=badge_text, bg=badge_bg, fg=badge_fg)
+
+    def _apply_outer_border(self) -> None:
+        if self._last_state == AppState.RECORDING:
+            border = (
+                _PILL_BORDER_REC_PHONE
+                if self._active_source == "phone"
+                else _PILL_BORDER_REC_PC
+            )
+        else:
+            border = _PILL_BORDER
+        self.root.configure(bg=border)
+
     def _apply_toggle_surface_bg(self) -> None:
         if self._last_state == AppState.RECORDING:
             bg = _PILL_REC_HOVER if self._is_hovered else _PILL_REC_BG
@@ -415,6 +529,9 @@ class FloatingMicPill:
         self._phone_device = phone_device
         self._phone_transport = phone_transport
 
+        self._apply_source_badge_visuals()
+        self._apply_outer_border()
+
         if (
             changed
             and self._last_state == AppState.IDLE
@@ -427,8 +544,8 @@ class FloatingMicPill:
     def _position_bottom_right(self) -> None:
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
-        pill_w = max(220, self.root.winfo_reqwidth())
-        pill_h = max(36, self.root.winfo_reqheight())
+        pill_w = max(280, self.root.winfo_reqwidth())
+        pill_h = max(38, self.root.winfo_reqheight())
         x = max(16, screen_w - pill_w - 24)
         y = max(16, screen_h - pill_h - 72)
         self.root.geometry(f"+{x}+{y}")
@@ -451,6 +568,19 @@ class FloatingMicPill:
     def _on_grip_up(self, _event: Any) -> str:
         self._drag_origin = None
         return "break"
+
+    def _on_source_click(self, _event: Any) -> str:
+        if self._on_click_switch_source is not None:
+            self._on_click_switch_source()
+        return "break"
+
+    def _on_source_enter(self, _event: Any) -> None:
+        self._source_hovered = True
+        self._apply_source_badge_visuals()
+
+    def _on_source_leave(self, _event: Any) -> None:
+        self._source_hovered = False
+        self._apply_source_badge_visuals()
 
     def _on_record_click(self, _event: Any) -> str:
         self._on_click_toggle()
@@ -526,7 +656,9 @@ class FloatingMicPill:
             self._dot_canvas.itemconfig(self._dot_id, fill=dot_color)
             self._label_var.set(ready_label)
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
+            self._apply_outer_border()
             self._apply_toggle_surface_bg()
+            self._apply_source_badge_visuals()
 
         self._toast_reset_after_id = self.root.after(delay_ms, _reset)
 
@@ -539,6 +671,7 @@ class FloatingMicPill:
             phone_device=event.phone_device,
             phone_transport=event.phone_transport,
         )
+        self._apply_outer_border()
         self._apply_toggle_surface_bg()
 
         if event.state == AppState.RECORDING:
@@ -546,6 +679,12 @@ class FloatingMicPill:
             self._dot_canvas.itemconfig(
                 self._dot_id, fill=_STATE_COLORS[AppState.RECORDING]
             )
+            bar_color = (
+                _PILL_BORDER_REC_PHONE
+                if event.active_source == "phone"
+                else _PILL_BORDER_REC_PC
+            )
+            self._level_canvas.itemconfig(self._level_bar_id, fill=bar_color)
             if event.message:
                 # Show latest tail of live partial Vietnamese dictation
                 self._label_var.set(
@@ -553,20 +692,20 @@ class FloatingMicPill:
                 )
             else:
                 default_rec = (
-                    "⏹ Đang nghe (ĐT)..."
+                    "⏹ ĐT đang nghe..."
                     if event.active_source == "phone"
-                    else "⏹ Đang nghe (PC)..."
+                    else "⏹ PC đang nghe..."
                 )
                 self._label_var.set(default_rec)
             if event.active_source == "phone":
-                # Subtle live indicator bar when Android mic is streaming
+                # Subtle live cyan bar when Android mic is streaming
                 self._level_canvas.coords(self._level_bar_id, 0, 0, 22, 8)
         elif event.state == AppState.TRANSCRIBING:
             self._cancel_toast_timer()
             self._dot_canvas.itemconfig(
                 self._dot_id, fill=_STATE_COLORS[AppState.TRANSCRIBING]
             )
-            msg = event.message or "⏳ Đang xử lý..."
+            msg = event.message or "⏳ PC đang dịch..."
             self._label_var.set(_truncate_preview(msg, max_chars=40))
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
         elif event.state == AppState.ERROR:
@@ -584,7 +723,11 @@ class FloatingMicPill:
             dot_color, ready_label = self._ready_visuals()
             self._dot_canvas.itemconfig(self._dot_id, fill=dot_color)
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
-            if event.message:
+            if event.message and event.message.startswith("Mic: "):
+                # Quick source switch updates badge + ready button instantaneously
+                self._cancel_toast_timer()
+                self._label_var.set(ready_label)
+            elif event.message:
                 self._cancel_toast_timer()
                 self._label_var.set(_truncate_preview(event.message, max_chars=40))
                 self._schedule_ready_reset(3000)
@@ -685,8 +828,10 @@ class PairingSettingsDialog:
         on_close: Callable[[], None],
     ) -> None:
         import tkinter as tk
+        from tkinter import ttk
 
         self._tk = tk
+        self._ttk = ttk
         self._controller = controller
         self._on_toggle_lan = on_toggle_lan
         self._is_lan_running = is_lan_running
@@ -859,7 +1004,88 @@ class PairingSettingsDialog:
                 cursor="hand2",
             ).pack(fill=tk.X)
 
-        # 4. Optional Wi-Fi LAN Bridge card (Advanced fallback)
+        # 4. PC Whisper Model & Microphone selectors (offline PC mic)
+        pc_card = tk.Frame(container, bg=card, padx=12, pady=8)
+        pc_card.pack(fill=tk.X, pady=(0, 10))
+        tk.Label(
+            pc_card,
+            text="Micro & Model Whisper PC (Khi dùng Mic PC)",
+            bg=card,
+            fg="#C4B5FD",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        # Row: Model Whisper PC
+        model_row = tk.Frame(pc_card, bg=card)
+        model_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(
+            model_row,
+            text="Model Whisper PC:",
+            bg=card,
+            fg=muted,
+            font=("Segoe UI", 9),
+            width=15,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        model_values = [
+            _format_whisper_model_display(m) for m in RECOMMENDED_WHISPER_MODELS
+        ]
+        current_model_display = _format_whisper_model_display(
+            controller.config.whisper_model
+        )
+        if current_model_display not in model_values:
+            model_values.append(current_model_display)
+        self._model_var = tk.StringVar(value=current_model_display)
+        self._model_combo = ttk.Combobox(
+            model_row,
+            textvariable=self._model_var,
+            values=model_values,
+            state="readonly",
+            width=36,
+        )
+        self._model_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._model_combo.bind("<<ComboboxSelected>>", self._handle_model_change)
+
+        # Row: Micro PC input device
+        dev_row = tk.Frame(pc_card, bg=card)
+        dev_row.pack(fill=tk.X)
+        tk.Label(
+            dev_row,
+            text="Micro PC:",
+            bg=card,
+            fg=muted,
+            font=("Segoe UI", 9),
+            width=15,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        self._device_var = tk.StringVar(value=_DEFAULT_DEVICE_LABEL)
+        self._device_combo = ttk.Combobox(
+            dev_row,
+            textvariable=self._device_var,
+            state="readonly",
+            width=32,
+        )
+        self._device_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self._device_combo.bind("<<ComboboxSelected>>", self._handle_device_change)
+        self._refresh_dev_btn = tk.Button(
+            dev_row,
+            text="↻",
+            command=self._populate_audio_devices,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9, "bold"),
+            padx=6,
+            pady=0,
+            cursor="hand2",
+        )
+        self._refresh_dev_btn.pack(side=tk.RIGHT)
+        self._populate_audio_devices()
+
+        # 5. Optional Wi-Fi LAN Bridge card (Advanced fallback)
         lan_card = tk.Frame(container, bg=card, padx=12, pady=10)
         lan_card.pack(fill=tk.X, pady=(0, 10))
 
@@ -988,8 +1214,8 @@ class PairingSettingsDialog:
         ).pack(fill=tk.X, pady=(0, 4))
         guide_lines = (
             "1. Mở PocketHID Android và kết nối Bluetooth tới PC này — không cần nhập IP hay Token!\n"
-            "2. Di chuột PC bấm vào ô nhập liệu bất kỳ (Zalo, trình duyệt, Word, VS Code...).\n"
-            "3. Bấm 1 chạm vào nút Ghi âm trên thanh nổi (hoặc Ctrl+Alt+Space) rồi nói — chữ Tiếng Việt có dấu tự gõ đúng con trỏ!"
+            "2. Bấm nhanh nút [ĐT·BT / PC] trên thanh nổi để chọn ghi âm từ Điện thoại hoặc Micro PC.\n"
+            "3. Bấm Ghi âm (hoặc Ctrl+Alt+Space) rồi nói — viền xanh dương = ĐT đang nghe, viền vàng cam = PC đang nghe!"
         )
         tk.Label(
             guide_card,
@@ -1058,6 +1284,25 @@ class PairingSettingsDialog:
     def _handle_lang_change(self) -> None:
         self._controller.set_language(self._lang_var.get(), persist=True)
 
+    def _populate_audio_devices(self) -> None:
+        devices = list_input_devices()
+        values = [_DEFAULT_DEVICE_LABEL] + [name for _idx, name in devices]
+        saved = self._controller.config.audio_input_device.strip()
+        if saved and saved not in values:
+            values.append(saved)
+        self._device_combo.configure(values=values)
+        self._device_var.set(saved if saved else _DEFAULT_DEVICE_LABEL)
+
+    def _handle_model_change(self, _event: Any = None) -> None:
+        selected = _parse_whisper_model_display(self._model_var.get())
+        if selected:
+            self._controller.set_whisper_model(selected, persist=True)
+
+    def _handle_device_change(self, _event: Any = None) -> None:
+        selected = self._device_var.get().strip()
+        device_val = None if (not selected or selected == _DEFAULT_DEVICE_LABEL) else selected
+        self._controller.set_audio_device(device_val, persist=True)
+
     def _refresh_live_state(self) -> None:
         if self._closed:
             return
@@ -1098,6 +1343,18 @@ class PairingSettingsDialog:
             self._lan_var.set(self._is_lan_running())
             self._mic_var.set(self._controller.config.mic_source)
             self._lang_var.set(self._controller.config.language)
+            if self.window.focus_get() is not self._model_combo:
+                expected_model = _format_whisper_model_display(
+                    self._controller.config.whisper_model
+                )
+                if self._model_var.get() != expected_model:
+                    self._model_var.set(expected_model)
+            if self.window.focus_get() is not self._device_combo:
+                expected_dev = (
+                    self._controller.config.audio_input_device or _DEFAULT_DEVICE_LABEL
+                )
+                if self._device_var.get() != expected_dev:
+                    self._device_var.set(expected_dev)
         except Exception:
             logger.debug("Settings dialog live refresh failed", exc_info=True)
 
@@ -1163,6 +1420,7 @@ class TrayApp:
             on_click_toggle=self._handle_toggle_recording,
             hotkey_label=controller.config.hotkey,
             visible=controller.config.show_floating_pill,
+            on_click_switch_source=self._handle_quick_switch_source,
             on_click_settings=self.open_settings,
             get_status=controller.get_status,
         )
@@ -1170,6 +1428,9 @@ class TrayApp:
 
     def _handle_toggle_recording(self) -> None:
         self.controller.toggle_recording()
+
+    def _handle_quick_switch_source(self) -> None:
+        self.controller.cycle_quick_mic_source(persist=True)
 
     def open_settings(self) -> None:
         """Open or focus the 'Kết nối điện thoại & Cài đặt' dialog on the Tk thread."""
@@ -1216,6 +1477,12 @@ class TrayApp:
         def _make_mic_handler(source: str) -> Callable[[Any, Any], None]:
             def _handler(_icon: Any, _item: Any) -> None:
                 self.controller.set_mic_source(source, persist=True)
+
+            return _handler
+
+        def _make_model_handler(model_name: str) -> Callable[[Any, Any], None]:
+            def _handler(_icon: Any, _item: Any) -> None:
+                self.controller.set_whisper_model(model_name, persist=True)
 
             return _handler
 
@@ -1267,6 +1534,10 @@ class TrayApp:
                 default=True,
             ),
             pystray.MenuItem(
+                "Đổi nhanh Mic (ĐT ↔ PC)",
+                lambda _i, _it: self._handle_quick_switch_source(),
+            ),
+            pystray.MenuItem(
                 "Mở cài đặt & ghép đôi ĐT",
                 lambda _i, _it: self.open_settings(),
             ),
@@ -1301,6 +1572,22 @@ class TrayApp:
                         radio=True,
                         checked=lambda _item: self.controller.config.mic_source == "pc",
                     ),
+                ),
+            ),
+            pystray.MenuItem(
+                "Model Whisper PC",
+                pystray.Menu(
+                    *(
+                        pystray.MenuItem(
+                            _format_whisper_model_display(model_name),
+                            _make_model_handler(model_name),
+                            radio=True,
+                            checked=lambda _item, m=model_name: (
+                                self.controller.config.whisper_model == m
+                            ),
+                        )
+                        for model_name in RECOMMENDED_WHISPER_MODELS
+                    )
                 ),
             ),
             pystray.MenuItem(

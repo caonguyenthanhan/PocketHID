@@ -33,6 +33,7 @@ class FakeAudioRecorder:
         self.start_calls = 0
         self.stop_calls = 0
         self.cancel_calls = 0
+        self.device: int | str | None = None
 
     @property
     def is_recording(self) -> bool:

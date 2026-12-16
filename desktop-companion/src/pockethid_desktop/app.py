@@ -26,7 +26,7 @@ from pockethid_desktop.config import (
     VALID_MIC_SOURCES,
     save_config,
 )
-from pockethid_desktop.stt_engine import SpeechToTextEngine
+from pockethid_desktop.stt_engine import FasterWhisperEngine, SpeechToTextEngine
 from pockethid_desktop.voice_commands import (
     CommandAction,
     DictationText,
@@ -523,12 +523,13 @@ class DesktopCompanionController:
         phone_connected = self.is_phone_connected()
         phone_device = self.phone_device_name
         phone_transport = self.phone_transport
-        active_source = self.resolve_active_source()
         with self._lock:
             listeners = list(self._listeners)
             transcript = (
                 self._last_transcript if last_transcript is None else last_transcript
             )
+            active_capture = self._active_capture_source
+        active_source = active_capture or self.resolve_active_source()
 
         event = ControllerEvent(
             state=state,
@@ -572,6 +573,9 @@ class DesktopCompanionController:
                 "bluetooth_bridge_running": bt_running,
                 "mic_source": mic_source,
                 "active_source": active_source,
+                "active_capture_source": self._active_capture_source or "",
+                "whisper_model": self.config.whisper_model,
+                "audio_input_device": self.config.audio_input_device,
                 "append_trailing_space": self.config.append_trailing_space,
             }
 
@@ -590,12 +594,19 @@ class DesktopCompanionController:
         self._emit(current_state, message=f"Ngôn ngữ: {normalized.upper()}")
 
     def set_mic_source(self, source: str, *, persist: bool = True) -> None:
-        """Update microphone source preference (``auto``, ``phone``, or ``pc``)."""
+        """Update microphone source preference (``auto``, ``phone``, or ``pc``).
+
+        If a recording session (Phone or PC) is currently active, cleanly cancels it
+        first so ``_active_capture_source`` can never desynchronize from
+        ``config.mic_source``.
+        """
         normalized = source.strip().lower()
         if normalized not in VALID_MIC_SOURCES:
             raise ValueError(
                 f"mic_source must be one of {sorted(VALID_MIC_SOURCES)}, got {source!r}."
             )
+        if self.state == AppState.RECORDING:
+            self.cancel_recording()
         with self._lock:
             self.config.mic_source = normalized
             current_state = self._state
@@ -603,6 +614,49 @@ class DesktopCompanionController:
             save_config(self.config, config_path=self.config_path)
         label = _MIC_SOURCE_LABELS.get(normalized, normalized)
         self._emit(current_state, message=f"Mic: {label}")
+
+    def cycle_quick_mic_source(self, persist: bool = True) -> str:
+        """1-click toggle between explicit Phone Mic (``"phone"``) and PC Mic (``"pc"``).
+
+        - If the effective active source is currently ``"phone"``, switches to ``"pc"``.
+        - Otherwise (currently ``"pc"``), switches to ``"phone"``.
+
+        Returns:
+            The newly selected ``mic_source`` (``"phone"`` or ``"pc"``).
+        """
+        current_effective = self.resolve_active_source()
+        target = "pc" if current_effective == "phone" else "phone"
+        self.set_mic_source(target, persist=persist)
+        return target
+
+    def set_whisper_model(self, model_size: str, *, persist: bool = True) -> None:
+        """Update local ``faster-whisper`` model size and hot-reload on next PC dictation."""
+        clean = model_size.strip() if isinstance(model_size, str) else ""
+        if not clean:
+            raise ValueError("model_size must not be empty.")
+        with self._lock:
+            self.config.whisper_model = clean
+            current_state = self._state
+        if isinstance(self.stt_engine, FasterWhisperEngine):
+            self.stt_engine.set_model_size(clean)
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(current_state, message=f"Model PC: {clean}")
+
+    def set_audio_device(
+        self, device: str | None, *, persist: bool = True
+    ) -> None:
+        """Update the PC microphone input device live (``None`` or ``""`` = default)."""
+        clean = "" if device is None else str(device).strip()
+        with self._lock:
+            self.config.audio_input_device = clean
+            current_state = self._state
+        if hasattr(self.recorder, "device"):
+            setattr(self.recorder, "device", clean or None)
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        label = clean if clean else "Mặc định"
+        self._emit(current_state, message=f"Micro PC: {label}")
 
     def set_append_trailing_space(
         self, enabled: bool, *, persist: bool = True
@@ -703,14 +757,14 @@ class DesktopCompanionController:
                     self._last_error = ""
                     self._idle_event.clear()
             clean_partial = partial_text.strip()
-            msg = f"📱 {clean_partial}" if clean_partial else "⏹ Đang nghe (ĐT)..."
+            msg = f"ĐT: {clean_partial}" if clean_partial else "⏹ ĐT đang nghe..."
             self._emit(AppState.RECORDING, message=msg)
         elif phone_state == "processing":
             with self._lock:
                 if self._active_capture_source != "pc":
                     self._state = AppState.TRANSCRIBING
                     self._active_capture_source = "phone"
-            self._emit(AppState.TRANSCRIBING, message="⏳ Đang xử lý...")
+            self._emit(AppState.TRANSCRIBING, message="⏳ ĐT đang xử lý...")
         elif phone_state == "error":
             err_msg = error.strip() or "Lỗi Mic ĐT"
             with self._lock:
@@ -767,7 +821,7 @@ class DesktopCompanionController:
             self._emit(AppState.ERROR, message="Mic error", error=str(exc))
             return AppState.ERROR.value
 
-        self._emit(AppState.RECORDING, message="⏹ Đang nghe (PC)...")
+        self._emit(AppState.RECORDING, message="⏹ PC đang nghe...")
         return AppState.RECORDING.value
 
     def stop_recording(self) -> str:
@@ -779,16 +833,16 @@ class DesktopCompanionController:
         with self._lock:
             if self._state != AppState.RECORDING:
                 return self._state.value
-            if self._active_capture_source == "phone":
+            if self._active_capture_source == "pc":
+                self._state = AppState.TRANSCRIBING
+                language = self.config.language
+                stop_phone = False
+            else:
                 self._state = AppState.IDLE
                 self._active_capture_source = None
                 self._idle_event.set()
                 language = self.config.language
                 stop_phone = True
-            else:
-                self._state = AppState.TRANSCRIBING
-                language = self.config.language
-                stop_phone = False
 
         if stop_phone:
             self._phone_session.send_command("stop_voice", language=language)
@@ -800,7 +854,7 @@ class DesktopCompanionController:
     def _finish_capture_and_spawn_stt(self, language: str) -> str:
         model_not_loaded = getattr(self.stt_engine, "is_loaded", True) is False
         status_msg = (
-            "⏳ Đang tải model Whisper..." if model_not_loaded else "⏳ Đang xử lý..."
+            "⏳ Đang tải model Whisper..." if model_not_loaded else "⏳ PC đang dịch..."
         )
         self._emit(AppState.TRANSCRIBING, message=status_msg)
 
@@ -830,31 +884,37 @@ class DesktopCompanionController:
     def toggle_recording(self) -> str:
         """Atomically toggle dictation using the active mic source (Phone or PC).
 
-        - If an active PC recording is in progress, stops it and transcribes.
-        - If ``mic_source == "phone"`` or (``mic_source == "auto"`` and phone is connected),
-          dispatches ``start_voice`` / ``stop_voice`` directly to the armed Android phone.
-        - Otherwise falls back seamlessly to the local PC microphone + ``faster-whisper``.
+        - Step 1 checks any in-flight ``RECORDING`` (BOTH ``"pc"`` and ``"phone"``)
+          or ``TRANSCRIBING`` state FIRST before consulting ``config.mic_source``,
+          eliminating state-machine desync when switching sources mid-session.
+        - Step 2 dispatches ``start_voice`` to the connected Android phone when
+          Phone Mic is active.
+        - Step 3 falls back seamlessly to the local PC microphone + ``faster-whisper``.
         """
-        # 1. Preserve in-flight PC recording/transcribing transitions safely.
+        # 1. Handle ANY active recording/transcribing state FIRST (both PC and Phone).
         with self._lock:
-            if (
-                self._state == AppState.RECORDING
-                and self._active_capture_source == "pc"
-            ):
-                self._state = AppState.TRANSCRIBING
+            if self._state == AppState.RECORDING:
                 language = self.config.language
-                pc_action = "stop"
-            elif (
-                self._state == AppState.TRANSCRIBING
-                and self._active_capture_source == "pc"
-            ):
+                if self._active_capture_source == "pc":
+                    self._state = AppState.TRANSCRIBING
+                    active_action = "stop_pc"
+                else:
+                    self._state = AppState.IDLE
+                    self._active_capture_source = None
+                    self._idle_event.set()
+                    active_action = "stop_phone"
+            elif self._state == AppState.TRANSCRIBING:
                 return self._state.value
             else:
-                pc_action = ""
+                active_action = ""
                 mic_source = self.config.mic_source
 
-        if pc_action == "stop":
+        if active_action == "stop_pc":
             return self._finish_capture_and_spawn_stt(language)
+        if active_action == "stop_phone":
+            self._phone_session.send_command("stop_voice", language=language)
+            self._emit(AppState.IDLE, message="Đang dừng Mic ĐT...")
+            return AppState.IDLE.value
 
         # 2. Resolve target source (Phone vs PC).
         phone_connected = self.is_phone_connected()
@@ -892,7 +952,7 @@ class DesktopCompanionController:
                     self._active_capture_source = "phone"
                     self._last_error = ""
                     self._idle_event.clear()
-                self._emit(AppState.RECORDING, message="⏹ Đang nghe (ĐT)...")
+                self._emit(AppState.RECORDING, message="⏹ ĐT đang nghe...")
                 return AppState.RECORDING.value
 
             # Push failed (e.g. Bluetooth socket closed remotely): session is already
@@ -917,16 +977,26 @@ class DesktopCompanionController:
                 self._active_capture_source = "pc"
                 self._last_error = ""
                 self._idle_event.clear()
-                action = "start"
+                action = "start_pc"
             elif self._state == AppState.RECORDING:
-                self._state = AppState.TRANSCRIBING
                 language = self.config.language
-                action = "stop"
+                if self._active_capture_source == "pc":
+                    self._state = AppState.TRANSCRIBING
+                    action = "stop_pc"
+                else:
+                    self._state = AppState.IDLE
+                    self._active_capture_source = None
+                    self._idle_event.set()
+                    action = "stop_phone"
             else:
                 return self._state.value
 
-        if action == "start":
+        if action == "start_pc":
             return self._begin_recorder_capture()
+        if action == "stop_phone":
+            self._phone_session.send_command("stop_voice", language=language)
+            self._emit(AppState.IDLE, message="Đang dừng Mic ĐT...")
+            return AppState.IDLE.value
         return self._finish_capture_and_spawn_stt(language)
 
     def cancel_recording(self) -> str:

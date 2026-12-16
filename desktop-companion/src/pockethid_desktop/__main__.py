@@ -396,7 +396,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--model",
         type=str,
         default=None,
-        help="Override faster-whisper model size (e.g. tiny, base, small, medium).",
+        help="Override faster-whisper model size (e.g. large-v3-turbo, medium, small, base).",
     )
     parser.add_argument(
         "--backend",
@@ -501,6 +501,7 @@ def _run_companion(
     recorder = SoundDeviceRecorder(
         sample_rate=config.sample_rate,
         max_record_seconds=config.max_record_seconds,
+        device=config.audio_input_device or None,
     )
     injector = Win32TextInjector()
     controller = DesktopCompanionController(

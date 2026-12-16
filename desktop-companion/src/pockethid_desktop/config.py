@@ -17,6 +17,12 @@ from typing import Any, Mapping
 VALID_STT_BACKENDS: frozenset[str] = frozenset({"faster_whisper", "openai_compatible"})
 VALID_LANGUAGES: frozenset[str] = frozenset({"vi", "en", "auto"})
 VALID_MIC_SOURCES: frozenset[str] = frozenset({"auto", "phone", "pc"})
+RECOMMENDED_WHISPER_MODELS: tuple[str, ...] = (
+    "large-v3-turbo",
+    "medium",
+    "small",
+    "base",
+)
 
 MIN_PORT: int = 1024
 MAX_PORT: int = 65535
@@ -29,7 +35,7 @@ DEFAULT_HOTKEY: str = "ctrl+alt+space"
 DEFAULT_LANGUAGE: str = "vi"
 DEFAULT_MIC_SOURCE: str = "auto"
 DEFAULT_STT_BACKEND: str = "faster_whisper"
-DEFAULT_WHISPER_MODEL: str = "small"
+DEFAULT_WHISPER_MODEL: str = "large-v3-turbo"
 DEFAULT_WHISPER_DEVICE: str = "auto"
 DEFAULT_WHISPER_COMPUTE_TYPE: str = "int8"
 DEFAULT_MAX_RECORD_SECONDS: int = 45
@@ -112,9 +118,11 @@ class DesktopConfig:
             ``"auto"`` automatically uses the connected Android Phone Mic if armed,
             falling back seamlessly to the PC microphone.
         stt_backend: Speech-to-text backend (``"faster_whisper"`` or ``"openai_compatible"``).
-        whisper_model: Model name/size passed to ``faster-whisper`` (e.g. ``"small"``).
+        whisper_model: Model name/size passed to ``faster-whisper`` (default ``"large-v3-turbo"``).
         whisper_device: Compute device for ``faster-whisper`` (``"auto"``, ``"cpu"``, ``"cuda"``).
         whisper_compute_type: Quantization mode for ``faster-whisper`` (e.g. ``"int8"``).
+        audio_input_device: Optional PC microphone device name or index (empty string
+            uses the Windows default input microphone).
         max_record_seconds: Hard upper limit per recording session in seconds (5..120).
         sample_rate: Microphone capture sample rate in Hz (default 16000).
         auto_voice_commands: Whether to interpret recognized VI/EN voice commands.
@@ -142,6 +150,7 @@ class DesktopConfig:
     whisper_model: str = DEFAULT_WHISPER_MODEL
     whisper_device: str = DEFAULT_WHISPER_DEVICE
     whisper_compute_type: str = DEFAULT_WHISPER_COMPUTE_TYPE
+    audio_input_device: str = ""
     max_record_seconds: int = DEFAULT_MAX_RECORD_SECONDS
     sample_rate: int = DEFAULT_SAMPLE_RATE
     auto_voice_commands: bool = True
@@ -165,6 +174,11 @@ class DesktopConfig:
         self.whisper_model = self.whisper_model.strip()
         self.whisper_device = self.whisper_device.strip()
         self.whisper_compute_type = self.whisper_compute_type.strip()
+        if not isinstance(self.audio_input_device, str):
+            raise ValueError(
+                f"audio_input_device must be a string, got {type(self.audio_input_device).__name__}."
+            )
+        self.audio_input_device = self.audio_input_device.strip()
         self.lan_bind_host = self.lan_bind_host.strip()
         self.lan_token = self.lan_token.strip()
         self.api_base_url = self.api_base_url.strip().rstrip("/")
@@ -200,6 +214,10 @@ class DesktopConfig:
             raise ValueError("whisper_device must not be empty.")
         if not self.whisper_compute_type:
             raise ValueError("whisper_compute_type must not be empty.")
+        if not isinstance(self.audio_input_device, str):
+            raise ValueError(
+                f"audio_input_device must be a string, got {type(self.audio_input_device).__name__}."
+            )
         _validate_strict_int(
             self.max_record_seconds,
             "max_record_seconds",
@@ -310,6 +328,7 @@ def load_config(
         "POCKETHID_WHISPER_MODEL": "whisper_model",
         "POCKETHID_WHISPER_DEVICE": "whisper_device",
         "POCKETHID_WHISPER_COMPUTE_TYPE": "whisper_compute_type",
+        "POCKETHID_AUDIO_INPUT_DEVICE": "audio_input_device",
         "POCKETHID_LAN_BIND_HOST": "lan_bind_host",
         "POCKETHID_LAN_TOKEN": "lan_token",
         "POCKETHID_API_KEY": "api_key",

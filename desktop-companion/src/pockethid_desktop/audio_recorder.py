@@ -25,6 +25,126 @@ from pockethid_desktop.config import (
 
 logger = logging.getLogger(__name__)
 
+QUIET_PEAK_MIN: float = 0.005
+QUIET_PEAK_MAX: float = 0.25
+NORMALIZE_TARGET_PEAK: float = 0.7
+NORMALIZE_MAX_GAIN: float = 6.0
+
+
+def list_input_devices() -> list[tuple[int, str]]:
+    """Return available ``(device_index, display_name)`` microphone input devices.
+
+    Safely queries ``sounddevice.query_devices()`` and keeps only devices with
+    ``max_input_channels > 0``. Duplicate device names across host APIs (e.g.
+    DirectSound vs WASAPI) are disambiguated with ``[<HostAPI>]`` suffixes.
+    Returns ``[]`` gracefully if ``sounddevice`` is unavailable or fails.
+    """
+    try:
+        import sounddevice as sd
+
+        devices = sd.query_devices()
+    except Exception:
+        logger.debug("Could not query audio input devices", exc_info=True)
+        return []
+
+    hostapis: list[Any] = []
+    try:
+        hostapis = list(sd.query_hostapis())
+    except Exception:
+        hostapis = []
+
+    raw_entries: list[tuple[int, str, str]] = []
+    name_counts: dict[str, int] = {}
+    for idx, dev in enumerate(devices):
+        try:
+            max_in = int(dev.get("max_input_channels", 0))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if max_in <= 0:
+            continue
+        clean_name = " ".join(str(dev.get("name", f"Input {idx}")).split())
+        if not clean_name:
+            clean_name = f"Input {idx}"
+        api_label = ""
+        api_idx = dev.get("hostapi")
+        if isinstance(api_idx, int) and 0 <= api_idx < len(hostapis):
+            api_label = " ".join(str(hostapis[api_idx].get("name", "")).split())
+        raw_entries.append((idx, clean_name, api_label))
+        name_counts[clean_name] = name_counts.get(clean_name, 0) + 1
+
+    result: list[tuple[int, str]] = []
+    for idx, clean_name, api_label in raw_entries:
+        if name_counts[clean_name] > 1 and api_label:
+            result.append((idx, f"{clean_name} [{api_label}]"))
+        else:
+            result.append((idx, clean_name))
+    return result
+
+
+def _resolve_input_device(device: int | str | None) -> int | str | None:
+    """Resolve configured audio input device specifier into a PortAudio device id/name."""
+    if device is None:
+        return None
+    if isinstance(device, int) and not isinstance(device, bool):
+        return device
+    text = str(device).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+
+    # Match exact display label returned by list_input_devices() first so duplicate
+    # device names across DirectSound/WASAPI always open the chosen device index.
+    available = list_input_devices()
+    for idx, display_name in available:
+        if display_name == text:
+            return idx
+
+    # Match prefix "<idx>: ..." if provided in indexed display form
+    colon_pos = text.find(":")
+    if colon_pos > 0 and text[:colon_pos].strip().isdigit():
+        candidate_idx = int(text[:colon_pos].strip())
+        if any(idx == candidate_idx for idx, _ in available):
+            return candidate_idx
+
+    # Case-insensitive fallback match against detected input devices
+    lowered = text.lower()
+    for idx, display_name in available:
+        if lowered in display_name.lower():
+            return idx
+
+    return text
+
+
+def normalize_quiet_audio(samples: Sequence[float] | Any) -> Any:
+    """Gently boost quiet laptop microphone audio without amplifying silence or clipping.
+
+    If peak absolute amplitude lies in ``[0.005, 0.25]``, scales samples toward a
+    target peak of ``0.7`` capped at ``6.0x`` maximum gain. Pure silence
+    (``peak < 0.005``) and already-loud speech (``peak > 0.25``) are returned
+    unchanged.
+    """
+    if hasattr(samples, "dtype") and hasattr(samples, "size"):
+        import numpy as np
+
+        arr = np.asarray(samples, dtype=np.float32)
+        if arr.size == 0:
+            return arr
+        peak = float(np.max(np.abs(arr)))
+        if QUIET_PEAK_MIN <= peak <= QUIET_PEAK_MAX:
+            gain = min(NORMALIZE_MAX_GAIN, NORMALIZE_TARGET_PEAK / peak)
+            return np.clip(arr * gain, -1.0, 1.0).astype(np.float32, copy=False)
+        return arr
+
+    sample_list = [float(s) for s in samples]
+    if not sample_list:
+        return sample_list
+    peak = max(abs(s) for s in sample_list)
+    if QUIET_PEAK_MIN <= peak <= QUIET_PEAK_MAX:
+        gain = min(NORMALIZE_MAX_GAIN, NORMALIZE_TARGET_PEAK / peak)
+        return [max(-1.0, min(1.0, s * gain)) for s in sample_list]
+    return sample_list
+
 
 @runtime_checkable
 class AudioRecorder(Protocol):
@@ -216,11 +336,12 @@ class SoundDeviceRecorder:
                         daemon=True,
                     ).start()
 
+            resolved_device = _resolve_input_device(self.device)
             stream = sd.InputStream(
                 samplerate=self.sample_rate,
                 channels=self.channels,
                 dtype="float32",
-                device=self.device,
+                device=resolved_device,
                 callback=_audio_callback,
             )
             stream.start()
@@ -280,7 +401,8 @@ class SoundDeviceRecorder:
         import numpy as np
 
         combined = np.concatenate(chunks)
-        return encode_pcm16_wav(combined, sample_rate=self.sample_rate)
+        normalized = normalize_quiet_audio(combined)
+        return encode_pcm16_wav(normalized, sample_rate=self.sample_rate)
 
     def cancel(self) -> None:
         """Stop capturing and discard all buffered audio (idempotent)."""

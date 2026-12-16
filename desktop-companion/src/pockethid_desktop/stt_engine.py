@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import secrets
 import threading
 from typing import Any, Protocol, runtime_checkable
@@ -24,6 +25,12 @@ from pockethid_desktop.config import (
     DesktopConfig,
     VALID_LANGUAGES,
 )
+
+VIETNAMESE_INITIAL_PROMPT: str = "Tiếng Việt có dấu chuẩn xác, tự nhiên."
+DEFAULT_VAD_PARAMETERS: dict[str, int] = {
+    "min_silence_duration_ms": 450,
+    "speech_pad_ms": 300,
+}
 
 
 @runtime_checkable
@@ -105,11 +112,20 @@ class FasterWhisperEngine:
     @property
     def is_loaded(self) -> bool:
         """Return whether the Whisper model has been loaded into memory."""
-        return self._model is not None
+        with self._load_lock:
+            return self._model is not None
+
+    def set_model_size(self, new_model_size: str) -> None:
+        """Switch Whisper model size thread-safely and invalidate any loaded model."""
+        clean = new_model_size.strip() if isinstance(new_model_size, str) else ""
+        if not clean:
+            raise ValueError("new_model_size must not be empty.")
+        with self._load_lock:
+            if clean != self.model_size:
+                self.model_size = clean
+                self._model = None
 
     def _get_model(self) -> Any:
-        if self._model is not None:
-            return self._model
         with self._load_lock:
             if self._model is not None:
                 return self._model
@@ -121,15 +137,26 @@ class FasterWhisperEngine:
                     "Install it with: pip install faster-whisper"
                 ) from exc
 
+            model_kwargs: dict[str, Any] = {
+                "device": self.device,
+                "compute_type": self.compute_type,
+            }
+            if self.device.lower() in ("auto", "cpu"):
+                model_kwargs["cpu_threads"] = min(8, os.cpu_count() or 4)
+
             self._model = WhisperModel(
                 self.model_size,
-                device=self.device,
-                compute_type=self.compute_type,
+                **model_kwargs,
             )
             return self._model
 
     def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
         """Transcribe WAV bytes locally using ``faster-whisper``.
+
+        Uses deterministic decoding (``temperature=0.0``), anti-hallucination
+        conditioning (``condition_on_previous_text=False``), tuned Silero VAD
+        padding so initial Vietnamese consonants are not clipped, and a concise
+        Vietnamese diacritic prompt when ``language == "vi"``.
 
         Args:
             wav_bytes: Valid WAV audio bytes.
@@ -147,7 +174,11 @@ class FasterWhisperEngine:
             buffer,
             language=None if lang == "auto" else lang,
             vad_filter=self.vad_filter,
+            vad_parameters=dict(DEFAULT_VAD_PARAMETERS),
             beam_size=self.beam_size,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            initial_prompt=VIETNAMESE_INITIAL_PROMPT if lang == "vi" else None,
         )
         parts = [seg.text.strip() for seg in segments if getattr(seg, "text", "").strip()]
         return " ".join(parts).strip()

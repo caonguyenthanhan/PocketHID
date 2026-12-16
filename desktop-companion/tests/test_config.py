@@ -8,7 +8,13 @@ import re
 
 import pytest
 
-from pockethid_desktop.config import DesktopConfig, load_config, save_config
+from pockethid_desktop.config import (
+    DEFAULT_WHISPER_MODEL,
+    DesktopConfig,
+    RECOMMENDED_WHISPER_MODELS,
+    load_config,
+    save_config,
+)
 
 
 def test_default_config_values_and_bind_host() -> None:
@@ -17,6 +23,10 @@ def test_default_config_values_and_bind_host() -> None:
     assert cfg.language == "vi"
     assert cfg.mic_source == "auto"
     assert cfg.stt_backend == "faster_whisper"
+    assert cfg.whisper_model == "large-v3-turbo"
+    assert DEFAULT_WHISPER_MODEL == "large-v3-turbo"
+    assert RECOMMENDED_WHISPER_MODELS == ("large-v3-turbo", "medium", "small", "base")
+    assert cfg.audio_input_device == ""
     assert cfg.append_trailing_space is True
     assert cfg.bluetooth_bridge_enabled is True
     assert cfg.lan_enabled is True
@@ -43,7 +53,12 @@ def test_lan_enabled_defaults_bind_host_to_all_interfaces() -> None:
 
 def test_save_and_load_generates_strong_hex_token(tmp_path: Path) -> None:
     cfg_path = tmp_path / "nested" / "desktop_config.json"
-    cfg = DesktopConfig(language="en", whisper_model="base", mic_source="phone")
+    cfg = DesktopConfig(
+        language="en",
+        whisper_model="base",
+        mic_source="phone",
+        audio_input_device="Microphone Array [Windows WASAPI]",
+    )
     assert cfg.lan_token == ""
 
     saved = save_config(cfg, config_path=cfg_path)
@@ -54,6 +69,7 @@ def test_save_and_load_generates_strong_hex_token(tmp_path: Path) -> None:
     assert reloaded.language == "en"
     assert reloaded.whisper_model == "base"
     assert reloaded.mic_source == "phone"
+    assert reloaded.audio_input_device == "Microphone Array [Windows WASAPI]"
     assert reloaded.discovery_port == 8766
     assert reloaded.lan_token == saved.lan_token
 
@@ -108,6 +124,7 @@ def test_env_overrides_take_precedence(tmp_path: Path) -> None:
         "POCKETHID_MIC_SOURCE": "pc",
         "POCKETHID_STT_BACKEND": "openai_compatible",
         "POCKETHID_WHISPER_MODEL": "medium",
+        "POCKETHID_AUDIO_INPUT_DEVICE": "USB Mic",
         "POCKETHID_LAN_ENABLED": "true",
         "POCKETHID_BLUETOOTH_ENABLED": "false",
         "POCKETHID_APPEND_TRAILING_SPACE": "false",
@@ -122,6 +139,7 @@ def test_env_overrides_take_precedence(tmp_path: Path) -> None:
     assert loaded.mic_source == "pc"
     assert loaded.stt_backend == "openai_compatible"
     assert loaded.whisper_model == "medium"
+    assert loaded.audio_input_device == "USB Mic"
     assert loaded.lan_enabled is True
     assert loaded.bluetooth_bridge_enabled is False
     assert loaded.append_trailing_space is False
@@ -155,6 +173,7 @@ def test_env_overrides_take_precedence(tmp_path: Path) -> None:
         {"api_base_url": "ftp://invalid.example.com"},
         {"append_trailing_space": "yes"},
         {"bluetooth_bridge_enabled": 1},
+        {"audio_input_device": 123},
     ],
 )
 def test_invalid_config_raises_value_error(kwargs: dict[str, object]) -> None:
