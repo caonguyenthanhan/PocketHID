@@ -396,7 +396,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--model",
         type=str,
         default=None,
-        help="Override faster-whisper model size (e.g. large-v3-turbo, medium, small, base).",
+        help=(
+            "Override faster-whisper model or CTranslate2 repo "
+            "(e.g. mad1999/pho-whisper-small-ct2, mad1999/pho-whisper-medium-ct2, "
+            "large-v3-turbo, medium, small, base)."
+        ),
     )
     parser.add_argument(
         "--backend",

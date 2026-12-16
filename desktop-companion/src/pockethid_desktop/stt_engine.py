@@ -33,6 +33,12 @@ DEFAULT_VAD_PARAMETERS: dict[str, int] = {
 }
 
 
+def is_phowhisper_model(model_size: str) -> bool:
+    """Return True when ``model_size`` refers to a VinAI PhoWhisper checkpoint."""
+    lowered = model_size.strip().lower()
+    return "pho-whisper" in lowered or "phowhisper" in lowered
+
+
 @runtime_checkable
 class SpeechToTextEngine(Protocol):
     """Protocol implemented by speech-to-text backends."""
@@ -154,9 +160,12 @@ class FasterWhisperEngine:
         """Transcribe WAV bytes locally using ``faster-whisper``.
 
         Uses deterministic decoding (``temperature=0.0``), anti-hallucination
-        conditioning (``condition_on_previous_text=False``), tuned Silero VAD
-        padding so initial Vietnamese consonants are not clipped, and a concise
-        Vietnamese diacritic prompt when ``language == "vi"``.
+        conditioning (``condition_on_previous_text=False``), and tuned Silero VAD
+        padding so initial Vietnamese consonants are not clipped. For standard
+        multilingual Whisper models, injects a concise Vietnamese diacritic prompt
+        when ``language == "vi"``; for VinAI PhoWhisper models, passes
+        ``initial_prompt=None`` so prompt conditioning does not bias the
+        Vietnamese fine-tuned decoder.
 
         Args:
             wav_bytes: Valid WAV audio bytes.
@@ -170,6 +179,7 @@ class FasterWhisperEngine:
         buffer = io.BytesIO(bytes(wav_bytes))
         buffer.name = "recording.wav"
 
+        use_vi_prompt = lang == "vi" and not is_phowhisper_model(self.model_size)
         segments, _info = model.transcribe(
             buffer,
             language=None if lang == "auto" else lang,
@@ -178,7 +188,7 @@ class FasterWhisperEngine:
             beam_size=self.beam_size,
             temperature=0.0,
             condition_on_previous_text=False,
-            initial_prompt=VIETNAMESE_INITIAL_PROMPT if lang == "vi" else None,
+            initial_prompt=VIETNAMESE_INITIAL_PROMPT if use_vi_prompt else None,
         )
         parts = [seg.text.strip() for seg in segments if getattr(seg, "text", "").strip()]
         return " ".join(parts).strip()

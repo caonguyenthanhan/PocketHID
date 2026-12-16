@@ -25,13 +25,20 @@ from pockethid_desktop.audio_recorder import (
     list_input_devices,
     normalize_quiet_audio,
 )
-from pockethid_desktop.config import DesktopConfig
+from pockethid_desktop.config import (
+    DesktopConfig,
+    PHOWHISPER_LARGE_MODEL,
+    PHOWHISPER_MEDIUM_MODEL,
+    PHOWHISPER_SMALL_MODEL,
+    RECOMMENDED_WHISPER_MODELS,
+)
 from pockethid_desktop.stt_engine import (
     DEFAULT_VAD_PARAMETERS,
     FasterWhisperEngine,
     OpenAICompatibleSTTEngine,
     VIETNAMESE_INITIAL_PROMPT,
     build_multipart_form_data,
+    is_phowhisper_model,
 )
 from pockethid_desktop.voice_commands import VoiceCommand
 from pockethid_desktop.win32_injector import (
@@ -544,6 +551,37 @@ def test_stt_engines_validation_and_multipart_builder(
     assert engine.transcribe(b"RIFFwav", language="auto") == "Xin chào Việt Nam"
     assert recorded_calls[-1]["language"] is None
     assert recorded_calls[-1]["initial_prompt"] is None
+
+    # VinAI PhoWhisper models omit initial_prompt so Vietnamese decoder isn't biased
+    assert is_phowhisper_model(PHOWHISPER_SMALL_MODEL) is True
+    assert is_phowhisper_model(PHOWHISPER_MEDIUM_MODEL) is True
+    assert is_phowhisper_model("vinai/PhoWhisper-large") is True
+    assert is_phowhisper_model("large-v3-turbo") is False
+    assert is_phowhisper_model("small") is False
+
+    pho_engine = FasterWhisperEngine(model_size=PHOWHISPER_SMALL_MODEL)
+    pho_engine._model = _FakeModel()
+    assert pho_engine.transcribe(b"RIFFwav", language="vi") == "Xin chào Việt Nam"
+    assert recorded_calls[-1]["language"] == "vi"
+    assert recorded_calls[-1]["vad_filter"] is True
+    assert recorded_calls[-1]["vad_parameters"] == DEFAULT_VAD_PARAMETERS
+    assert recorded_calls[-1]["temperature"] == 0.0
+    assert recorded_calls[-1]["condition_on_previous_text"] is False
+    assert recorded_calls[-1]["initial_prompt"] is None
+
+    # UI display label round-trip for every recommended PhoWhisper & Whisper model
+    from pockethid_desktop.ui_tray import (
+        _format_whisper_model_display,
+        _parse_whisper_model_display,
+    )
+
+    for model_id in RECOMMENDED_WHISPER_MODELS:
+        display = _format_whisper_model_display(model_id)
+        assert _parse_whisper_model_display(display) == model_id
+    assert "PhoWhisper-small" in _format_whisper_model_display(PHOWHISPER_SMALL_MODEL)
+    assert "PhoWhisper-medium" in _format_whisper_model_display(PHOWHISPER_MEDIUM_MODEL)
+    assert "PhoWhisper-large" in _format_whisper_model_display(PHOWHISPER_LARGE_MODEL)
+    assert _parse_whisper_model_display("custom/my-ct2-model") == "custom/my-ct2-model"
 
     # Hot-reloading model_size resets _model cleanly when changed (no-op if identical)
     engine.set_model_size("small")

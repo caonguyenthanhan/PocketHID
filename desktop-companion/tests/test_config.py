@@ -11,6 +11,9 @@ import pytest
 from pockethid_desktop.config import (
     DEFAULT_WHISPER_MODEL,
     DesktopConfig,
+    PHOWHISPER_LARGE_MODEL,
+    PHOWHISPER_MEDIUM_MODEL,
+    PHOWHISPER_SMALL_MODEL,
     RECOMMENDED_WHISPER_MODELS,
     load_config,
     save_config,
@@ -23,9 +26,17 @@ def test_default_config_values_and_bind_host() -> None:
     assert cfg.language == "vi"
     assert cfg.mic_source == "auto"
     assert cfg.stt_backend == "faster_whisper"
-    assert cfg.whisper_model == "large-v3-turbo"
-    assert DEFAULT_WHISPER_MODEL == "large-v3-turbo"
-    assert RECOMMENDED_WHISPER_MODELS == ("large-v3-turbo", "medium", "small", "base")
+    assert cfg.whisper_model == PHOWHISPER_SMALL_MODEL
+    assert DEFAULT_WHISPER_MODEL == "mad1999/pho-whisper-small-ct2"
+    assert RECOMMENDED_WHISPER_MODELS == (
+        PHOWHISPER_SMALL_MODEL,
+        PHOWHISPER_MEDIUM_MODEL,
+        PHOWHISPER_LARGE_MODEL,
+        "large-v3-turbo",
+        "medium",
+        "small",
+        "base",
+    )
     assert cfg.audio_input_device == ""
     assert cfg.append_trailing_space is True
     assert cfg.bluetooth_bridge_enabled is True

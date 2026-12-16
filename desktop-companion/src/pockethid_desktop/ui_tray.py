@@ -29,6 +29,9 @@ from pockethid_desktop import __version__
 from pockethid_desktop.app import AppState, ControllerEvent, DesktopCompanionController
 from pockethid_desktop.audio_recorder import list_input_devices
 from pockethid_desktop.config import (
+    PHOWHISPER_LARGE_MODEL,
+    PHOWHISPER_MEDIUM_MODEL,
+    PHOWHISPER_SMALL_MODEL,
     RECOMMENDED_WHISPER_MODELS,
     get_local_lan_ip,
     save_config,
@@ -74,10 +77,13 @@ _SOURCE_BADGE_FG = "#FFFFFF"
 
 _DEFAULT_DEVICE_LABEL = "Mặc định hệ thống"
 _WHISPER_MODEL_LABELS: dict[str, str] = {
-    "large-v3-turbo": "large-v3-turbo (Khuyên dùng VI)",
-    "medium": "medium",
-    "small": "small",
-    "base": "base",
+    PHOWHISPER_SMALL_MODEL: "PhoWhisper-small (Chuyên Tiếng Việt - Nhanh)",
+    PHOWHISPER_MEDIUM_MODEL: "PhoWhisper-medium (Chuyên Tiếng Việt - Chuẩn)",
+    PHOWHISPER_LARGE_MODEL: "PhoWhisper-large (Chuyên Tiếng Việt - Nặng)",
+    "large-v3-turbo": "large-v3-turbo (Đa ngôn ngữ VI+EN)",
+    "medium": "medium (Đa ngôn ngữ)",
+    "small": "small (Đa ngôn ngữ)",
+    "base": "base (Đa ngôn ngữ - Nhẹ)",
 }
 
 
@@ -1004,24 +1010,24 @@ class PairingSettingsDialog:
                 cursor="hand2",
             ).pack(fill=tk.X)
 
-        # 4. PC Whisper Model & Microphone selectors (offline PC mic)
+        # 4. PC STT Model (PhoWhisper / Whisper) & Microphone selectors (offline PC mic)
         pc_card = tk.Frame(container, bg=card, padx=12, pady=8)
         pc_card.pack(fill=tk.X, pady=(0, 10))
         tk.Label(
             pc_card,
-            text="Micro & Model Whisper PC (Khi dùng Mic PC)",
+            text="Micro & Model STT PC (PhoWhisper Tiếng Việt / Whisper)",
             bg=card,
             fg="#C4B5FD",
             font=("Segoe UI", 9, "bold"),
             anchor="w",
         ).pack(fill=tk.X, pady=(0, 6))
 
-        # Row: Model Whisper PC
+        # Row: Model STT PC
         model_row = tk.Frame(pc_card, bg=card)
         model_row.pack(fill=tk.X, pady=(0, 6))
         tk.Label(
             model_row,
-            text="Model Whisper PC:",
+            text="Model STT PC:",
             bg=card,
             fg=muted,
             font=("Segoe UI", 9),
@@ -1042,7 +1048,7 @@ class PairingSettingsDialog:
             textvariable=self._model_var,
             values=model_values,
             state="readonly",
-            width=36,
+            width=44,
         )
         self._model_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._model_combo.bind("<<ComboboxSelected>>", self._handle_model_change)
@@ -1575,7 +1581,7 @@ class TrayApp:
                 ),
             ),
             pystray.MenuItem(
-                "Model Whisper PC",
+                "Model STT PC (PhoWhisper / Whisper)",
                 pystray.Menu(
                     *(
                         pystray.MenuItem(

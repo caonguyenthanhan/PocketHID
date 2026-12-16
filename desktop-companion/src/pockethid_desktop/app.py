@@ -26,7 +26,11 @@ from pockethid_desktop.config import (
     VALID_MIC_SOURCES,
     save_config,
 )
-from pockethid_desktop.stt_engine import FasterWhisperEngine, SpeechToTextEngine
+from pockethid_desktop.stt_engine import (
+    FasterWhisperEngine,
+    SpeechToTextEngine,
+    is_phowhisper_model,
+)
 from pockethid_desktop.voice_commands import (
     CommandAction,
     DictationText,
@@ -641,7 +645,8 @@ class DesktopCompanionController:
             self.stt_engine.set_model_size(clean)
         if persist:
             save_config(self.config, config_path=self.config_path)
-        self._emit(current_state, message=f"Model PC: {clean}")
+        short_label = clean.rsplit("/", 1)[-1]
+        self._emit(current_state, message=f"Model PC: {short_label}")
 
     def set_audio_device(
         self, device: str | None, *, persist: bool = True
@@ -853,9 +858,14 @@ class DesktopCompanionController:
 
     def _finish_capture_and_spawn_stt(self, language: str) -> str:
         model_not_loaded = getattr(self.stt_engine, "is_loaded", True) is False
-        status_msg = (
-            "⏳ Đang tải model Whisper..." if model_not_loaded else "⏳ PC đang dịch..."
-        )
+        if model_not_loaded:
+            status_msg = (
+                "⏳ Đang tải PhoWhisper..."
+                if is_phowhisper_model(self.config.whisper_model)
+                else "⏳ Đang tải model Whisper..."
+            )
+        else:
+            status_msg = "⏳ PC đang dịch..."
         self._emit(AppState.TRANSCRIBING, message=status_msg)
 
         try:
