@@ -31,6 +31,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.aleian.pockethid.model.PocketStrings
+import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.ui.theme.AccentGreen
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
@@ -53,6 +57,8 @@ fun PermissionScreen(
     onRequestPermission: () -> Unit
 ) {
     val context = LocalContext.current
+    val settings by SettingsRepository.settings.collectAsState()
+    val lang = settings.language
 
     Box(
         modifier = Modifier
@@ -91,7 +97,7 @@ fun PermissionScreen(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
-                    text = "Bluetooth Permissions",
+                    text = PocketStrings.permTitle(lang),
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
                     textAlign = TextAlign.Center
@@ -100,7 +106,7 @@ fun PermissionScreen(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "PocketHID emulates a physical Bluetooth Keyboard and Mouse. Android requires permissions to advertise as a device and connect to your PC, Mac, or TV.",
+                    text = PocketStrings.permDescription(lang),
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -108,9 +114,15 @@ fun PermissionScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                PermissionFeatureRow(title = "Bluetooth Advertise", desc = "Allows PC/Mac to discover this phone as HID")
+                PermissionFeatureRow(
+                    title = PocketStrings.permAdvertiseTitle(lang),
+                    desc = PocketStrings.permAdvertiseDesc(lang)
+                )
                 Spacer(modifier = Modifier.height(10.dp))
-                PermissionFeatureRow(title = "Bluetooth Connect", desc = "Sends keystrokes & mouse reports to host")
+                PermissionFeatureRow(
+                    title = PocketStrings.permConnectTitle(lang),
+                    desc = PocketStrings.permConnectDesc(lang)
+                )
 
                 Spacer(modifier = Modifier.height(28.dp))
 
@@ -120,7 +132,7 @@ fun PermissionScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Grant Permissions", fontWeight = FontWeight.SemiBold)
+                    Text(PocketStrings.permGrantButton(lang), fontWeight = FontWeight.SemiBold)
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -132,7 +144,7 @@ fun PermissionScreen(
                 ) {
                     Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open System Settings")
+                    Text(PocketStrings.permOpenSettingsButton(lang))
                 }
             }
         }

@@ -21,3 +21,9 @@ stitch_new_build_project.zip
 stitch_new_build_project/
 .kotlin/
 
+# Signing secrets (never commit keystores or credentials)
+*.jks
+*.keystore
+*.p12
+release-signing.properties
+

@@ -54,7 +54,12 @@ data class AppSettings(
     val modeGamepadVisible: Boolean = false,
     val modePresenterVisible: Boolean = true,
     val modeOneHandVisible: Boolean = true,
-    val modeDrawVisible: Boolean = false
+    val modeDrawVisible: Boolean = false,
+    // Desktop Voice Companion Bridge (Opt-in LAN-only, disabled by default)
+    val desktopBridgeEnabled: Boolean = false,
+    val desktopBridgeHost: String = "",
+    val desktopBridgePort: Int = 8765,
+    val desktopBridgeToken: String = ""
 )
 
 object SettingsRepository {
@@ -100,6 +105,10 @@ object SettingsRepository {
     private const val KEY_MODE_PRESENTER = "mode_presenter_visible"
     private const val KEY_MODE_ONE_HAND = "mode_one_hand_visible"
     private const val KEY_MODE_DRAW = "mode_draw_visible"
+    private const val KEY_DESKTOP_BRIDGE_ENABLED = "desktop_bridge_enabled"
+    private const val KEY_DESKTOP_BRIDGE_HOST = "desktop_bridge_host"
+    private const val KEY_DESKTOP_BRIDGE_PORT = "desktop_bridge_port"
+    private const val KEY_DESKTOP_BRIDGE_TOKEN = "desktop_bridge_token"
 
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -154,7 +163,11 @@ object SettingsRepository {
             modeGamepadVisible = sp.getBoolean(KEY_MODE_GAMEPAD, false),
             modePresenterVisible = sp.getBoolean(KEY_MODE_PRESENTER, true),
             modeOneHandVisible = sp.getBoolean(KEY_MODE_ONE_HAND, true),
-            modeDrawVisible = sp.getBoolean(KEY_MODE_DRAW, false)
+            modeDrawVisible = sp.getBoolean(KEY_MODE_DRAW, false),
+            desktopBridgeEnabled = sp.getBoolean(KEY_DESKTOP_BRIDGE_ENABLED, false),
+            desktopBridgeHost = sp.getString(KEY_DESKTOP_BRIDGE_HOST, "") ?: "",
+            desktopBridgePort = sp.getInt(KEY_DESKTOP_BRIDGE_PORT, 8765),
+            desktopBridgeToken = sp.getString(KEY_DESKTOP_BRIDGE_TOKEN, "") ?: ""
         )
     }
 
@@ -224,6 +237,10 @@ object SettingsRepository {
             putBoolean(KEY_MODE_PRESENTER, finalSettings.modePresenterVisible)
             putBoolean(KEY_MODE_ONE_HAND, finalSettings.modeOneHandVisible)
             putBoolean(KEY_MODE_DRAW, finalSettings.modeDrawVisible)
+            putBoolean(KEY_DESKTOP_BRIDGE_ENABLED, finalSettings.desktopBridgeEnabled)
+            putString(KEY_DESKTOP_BRIDGE_HOST, finalSettings.desktopBridgeHost)
+            putInt(KEY_DESKTOP_BRIDGE_PORT, finalSettings.desktopBridgePort)
+            putString(KEY_DESKTOP_BRIDGE_TOKEN, finalSettings.desktopBridgeToken)
             apply()
         }
     }

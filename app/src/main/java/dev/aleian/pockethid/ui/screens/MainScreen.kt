@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +65,7 @@ import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.ui.components.TopCommandBar
+import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.AccentAmber
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
@@ -118,17 +118,18 @@ fun MainScreen(
         previousState = connectionState
 
         if (prev != null && prev != connectionState) {
+            val lang = SettingsRepository.settings.value.language
             when (val current = connectionState) {
                 is ConnectionState.Connected -> {
                     val name = current.device.name ?: current.device.address
                     dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.CONNECTED)
                     dev.aleian.pockethid.haptic.HapticFeedbackManager.play(dev.aleian.pockethid.haptic.HapticEvent.CONNECTED)
-                    snackbarHostState.showSnackbar("Connected to $name. Ready to control.")
+                    snackbarHostState.showSnackbar(PocketStrings.snackbarConnected(lang, name))
                 }
                 is ConnectionState.Error -> {
                     dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.ERROR)
                     dev.aleian.pockethid.haptic.HapticFeedbackManager.play(dev.aleian.pockethid.haptic.HapticEvent.ERROR)
-                    snackbarHostState.showSnackbar("Error: ${current.message}", duration = SnackbarDuration.Long)
+                    snackbarHostState.showSnackbar(PocketStrings.snackbarError(lang, current.message), duration = SnackbarDuration.Long)
                 }
                 is ConnectionState.Disconnected -> {
                     FocusLockController.reset()
@@ -136,16 +137,16 @@ fun MainScreen(
                         dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.DISCONNECTED)
                         dev.aleian.pockethid.haptic.HapticFeedbackManager.play(dev.aleian.pockethid.haptic.HapticEvent.DISCONNECTED)
                         val name = (prev as ConnectionState.Connected).device.name ?: "Host"
-                        snackbarHostState.showSnackbar("Disconnected from $name.")
+                        snackbarHostState.showSnackbar(PocketStrings.snackbarDisconnected(lang, name))
                     } else if (prev is ConnectionState.Connecting) {
                         dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.ERROR)
                         dev.aleian.pockethid.haptic.HapticFeedbackManager.play(dev.aleian.pockethid.haptic.HapticEvent.ERROR)
-                        snackbarHostState.showSnackbar("Could not connect. Please check host Bluetooth.")
+                        snackbarHostState.showSnackbar(PocketStrings.snackbarConnectFailed(lang))
                     }
                 }
                 is ConnectionState.Connecting -> {
                     val name = current.device?.name ?: "Host"
-                    snackbarHostState.showSnackbar("Connecting to $name…")
+                    snackbarHostState.showSnackbar(PocketStrings.snackbarConnecting(lang, name))
                 }
                 is ConnectionState.Disconnecting -> {}
             }
@@ -232,6 +233,7 @@ fun MainScreen(
                 )
 
                 // Inline Contextual Alert Banners
+                val lang = settings.language
                 AnimatedVisibility(
                     visible = connectionState !is ConnectionState.Connected,
                     enter = fadeIn(),
@@ -246,8 +248,11 @@ fun MainScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(DarkSurfaceVariant)
                                     .border(1.dp, DarkBorder, RoundedCornerShape(8.dp))
-                                    .clickable { showPairingSheet = true }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .pocketClickable(onClickLabel = PocketStrings.a11yOpenHostPairing(lang)) {
+                                        showPairingSheet = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -266,13 +271,13 @@ fun MainScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "No host connected. Tap to select a host.",
+                                            text = PocketStrings.noHostConnectedPrompt(lang),
                                             fontSize = 11.sp,
                                             color = TextSecondary
                                         )
                                     }
                                     Text(
-                                        text = "Connect",
+                                        text = PocketStrings.btnConnect(lang),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = PrimaryBlue
@@ -300,7 +305,7 @@ fun MainScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Connecting to ${state.device?.name ?: "Host"}…",
+                                        text = PocketStrings.bannerConnecting(lang, state.device?.name ?: "Host"),
                                         fontSize = 11.sp,
                                         color = PrimaryBlue
                                     )
@@ -316,8 +321,11 @@ fun MainScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(ErrorContainer.copy(alpha = 0.25f))
                                     .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                                    .clickable { showPairingSheet = true }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .pocketClickable(onClickLabel = PocketStrings.a11yOpenHostPairing(lang)) {
+                                        showPairingSheet = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -342,7 +350,7 @@ fun MainScreen(
                                         )
                                     }
                                     Text(
-                                        text = "Retry",
+                                        text = PocketStrings.btnRetry(lang),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
@@ -362,7 +370,13 @@ fun MainScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(30.dp)
-                        .clickable {
+                        .pocketClickable(
+                            onClickLabel = PocketStrings.a11ySwitchMode(
+                                settings.language,
+                                PocketStrings.navDraw(settings.language)
+                            ),
+                            enforceMinTouchTarget = false
+                        ) {
                             if (!isFocusLocked) {
                                 isDrawModesExpanded = true
                             }

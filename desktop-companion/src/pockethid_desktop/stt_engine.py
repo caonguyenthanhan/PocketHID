@@ -1,0 +1,347 @@
+"""Speech-to-text engine protocol and backends for PocketHID Desktop Companion.
+
+Defaults to 100% offline local transcription via ``faster-whisper`` with lazy model
+initialization. Also provides an optional stdlib-only OpenAI-compatible HTTP
+fallback (works with OpenAI, Groq Whisper, or self-hosted Whisper servers).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import secrets
+import threading
+from typing import Any, Protocol, runtime_checkable
+import urllib.error
+import urllib.request
+
+from pockethid_desktop.config import (
+    DEFAULT_API_BASE_URL,
+    DEFAULT_API_MODEL,
+    DEFAULT_WHISPER_COMPUTE_TYPE,
+    DEFAULT_WHISPER_DEVICE,
+    DEFAULT_WHISPER_MODEL,
+    DesktopConfig,
+    VALID_LANGUAGES,
+)
+
+
+@runtime_checkable
+class SpeechToTextEngine(Protocol):
+    """Protocol implemented by speech-to-text backends."""
+
+    @property
+    def name(self) -> str:
+        """Human-readable backend identifier."""
+        ...
+
+    def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
+        """Transcribe 16-bit PCM WAV audio bytes into text.
+
+        Args:
+            wav_bytes: Raw WAV file bytes.
+            language: Target language code (``"vi"``, ``"en"``, or ``"auto"``).
+
+        Returns:
+            Recognized UTF-8 text (empty string if no speech was recognized).
+        """
+        ...
+
+
+def _validate_transcribe_inputs(wav_bytes: bytes, language: str) -> str:
+    if not isinstance(wav_bytes, (bytes, bytearray)) or len(wav_bytes) == 0:
+        raise ValueError("wav_bytes must be non-empty bytes.")
+    normalized_lang = language.strip().lower()
+    if normalized_lang not in VALID_LANGUAGES:
+        raise ValueError(
+            f"language must be one of {sorted(VALID_LANGUAGES)}, got {language!r}."
+        )
+    return normalized_lang
+
+
+class FasterWhisperEngine:
+    """Offline local Whisper engine backed by ``faster-whisper``.
+
+    The underlying CTranslate2 model is loaded lazily on the first transcription
+    call so desktop companion startup stays instantaneous.
+    """
+
+    def __init__(
+        self,
+        model_size: str = DEFAULT_WHISPER_MODEL,
+        device: str = DEFAULT_WHISPER_DEVICE,
+        compute_type: str = DEFAULT_WHISPER_COMPUTE_TYPE,
+        *,
+        beam_size: int = 5,
+        vad_filter: bool = True,
+    ) -> None:
+        """Configure the lazy-loaded ``faster-whisper`` engine.
+
+        Args:
+            model_size: Whisper model name or local path (e.g. ``"small"``, ``"base"``).
+            device: Target device (``"auto"``, ``"cpu"``, ``"cuda"``).
+            compute_type: Quantization type (e.g. ``"int8"``, ``"float16"``).
+            beam_size: Beam search width (must be >= 1).
+            vad_filter: Enable built-in Silero VAD filtering to skip silence.
+        """
+        if not model_size.strip():
+            raise ValueError("model_size must not be empty.")
+        if beam_size < 1:
+            raise ValueError(f"beam_size must be >= 1, got {beam_size}.")
+
+        self.model_size = model_size.strip()
+        self.device = device.strip()
+        self.compute_type = compute_type.strip()
+        self.beam_size = beam_size
+        self.vad_filter = vad_filter
+        self._model: Any = None
+        self._load_lock = threading.Lock()
+
+    @property
+    def name(self) -> str:
+        """Return descriptive backend identifier."""
+        return f"faster-whisper ({self.model_size})"
+
+    @property
+    def is_loaded(self) -> bool:
+        """Return whether the Whisper model has been loaded into memory."""
+        return self._model is not None
+
+    def _get_model(self) -> Any:
+        if self._model is not None:
+            return self._model
+        with self._load_lock:
+            if self._model is not None:
+                return self._model
+            try:
+                from faster_whisper import WhisperModel
+            except ImportError as exc:
+                raise RuntimeError(
+                    "faster-whisper is not installed. "
+                    "Install it with: pip install faster-whisper"
+                ) from exc
+
+            self._model = WhisperModel(
+                self.model_size,
+                device=self.device,
+                compute_type=self.compute_type,
+            )
+            return self._model
+
+    def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
+        """Transcribe WAV bytes locally using ``faster-whisper``.
+
+        Args:
+            wav_bytes: Valid WAV audio bytes.
+            language: ``"vi"``, ``"en"``, or ``"auto"``.
+
+        Returns:
+            Joined transcript text stripped of leading/trailing whitespace.
+        """
+        lang = _validate_transcribe_inputs(wav_bytes, language)
+        model = self._get_model()
+        buffer = io.BytesIO(bytes(wav_bytes))
+        buffer.name = "recording.wav"
+
+        segments, _info = model.transcribe(
+            buffer,
+            language=None if lang == "auto" else lang,
+            vad_filter=self.vad_filter,
+            beam_size=self.beam_size,
+        )
+        parts = [seg.text.strip() for seg in segments if getattr(seg, "text", "").strip()]
+        return " ".join(parts).strip()
+
+
+def build_multipart_form_data(
+    fields: dict[str, str],
+    file_field: str,
+    filename: str,
+    file_bytes: bytes,
+    content_type: str = "audio/wav",
+    boundary: str | None = None,
+) -> tuple[bytes, str]:
+    """Encode form fields and one binary file as ``multipart/form-data``.
+
+    Args:
+        fields: Mapping of form field names to string values.
+        file_field: Multipart field name for the uploaded file (e.g. ``"file"``).
+        filename: Uploaded filename (e.g. ``"recording.wav"``).
+        file_bytes: Raw binary content of the file.
+        content_type: MIME type of the uploaded file.
+        boundary: Optional explicit boundary string for deterministic tests.
+
+    Returns:
+        Tuple of ``(body_bytes, content_type_header_value)``.
+    """
+    actual_boundary = boundary or f"----PocketHIDBoundary{secrets.token_hex(12)}"
+    crlf = b"\r\n"
+    chunks: list[bytes] = []
+
+    for key, value in fields.items():
+        chunks.extend(
+            [
+                f"--{actual_boundary}".encode("ascii"),
+                f'Content-Disposition: form-data; name="{key}"'.encode("utf-8"),
+                b"",
+                value.encode("utf-8"),
+            ]
+        )
+
+    chunks.extend(
+        [
+            f"--{actual_boundary}".encode("ascii"),
+            (
+                f'Content-Disposition: form-data; name="{file_field}"; '
+                f'filename="{filename}"'
+            ).encode("utf-8"),
+            f"Content-Type: {content_type}".encode("ascii"),
+            b"",
+            file_bytes,
+            f"--{actual_boundary}--".encode("ascii"),
+            b"",
+        ]
+    )
+
+    body = crlf.join(chunks)
+    header = f"multipart/form-data; boundary={actual_boundary}"
+    return body, header
+
+
+class OpenAICompatibleSTTEngine:
+    """Optional fallback STT engine for OpenAI / Groq / self-hosted Whisper APIs.
+
+    Uses only Python stdlib ``urllib.request`` and never hardcodes credentials.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str = DEFAULT_API_BASE_URL,
+        model: str = DEFAULT_API_MODEL,
+        *,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        """Initialize the OpenAI-compatible transcription client.
+
+        Args:
+            api_key: Bearer token from config or ``POCKETHID_API_KEY`` env var.
+            base_url: API root URL (e.g. ``https://api.openai.com/v1``).
+            model: Remote Whisper model identifier.
+            timeout_seconds: HTTP request timeout in seconds.
+        """
+        if not api_key or not api_key.strip():
+            raise ValueError(
+                "api_key is required for openai_compatible STT backend. "
+                "Set POCKETHID_API_KEY in the environment or config."
+            )
+        clean_base = base_url.strip().rstrip("/")
+        if not (clean_base.startswith("http://") or clean_base.startswith("https://")):
+            raise ValueError(
+                f"base_url must start with http:// or https://, got {base_url!r}."
+            )
+        if not model.strip():
+            raise ValueError("model must not be empty.")
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive.")
+
+        self._api_key = api_key.strip()
+        self.base_url = clean_base
+        self.model = model.strip()
+        self.timeout_seconds = timeout_seconds
+
+    @property
+    def name(self) -> str:
+        """Return descriptive backend identifier without exposing secrets."""
+        return f"openai-compatible ({self.model})"
+
+    def __repr__(self) -> str:
+        return (
+            f"OpenAICompatibleSTTEngine(base_url={self.base_url!r}, "
+            f"model={self.model!r}, api_key='***')"
+        )
+
+    def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
+        """Upload WAV bytes to ``/audio/transcriptions`` and return recognized text.
+
+        Args:
+            wav_bytes: Valid WAV audio bytes.
+            language: ``"vi"``, ``"en"``, or ``"auto"``.
+
+        Returns:
+            Recognized UTF-8 text.
+
+        Raises:
+            RuntimeError: If the remote API returns an HTTP error or invalid JSON.
+        """
+        lang = _validate_transcribe_inputs(wav_bytes, language)
+        fields: dict[str, str] = {
+            "model": self.model,
+            "response_format": "json",
+        }
+        if lang != "auto":
+            fields["language"] = lang
+
+        body, content_type = build_multipart_form_data(
+            fields=fields,
+            file_field="file",
+            filename="recording.wav",
+            file_bytes=bytes(wav_bytes),
+            content_type="audio/wav",
+        )
+        endpoint = f"{self.base_url}/audio/transcriptions"
+        request = urllib.request.Request(
+            endpoint,
+            data=body,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self._api_key}",
+                "Content-Type": content_type,
+                "Accept": "application/json",
+            },
+        )
+
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as resp:
+                raw = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:256]
+            raise RuntimeError(
+                f"STT API request failed with HTTP {exc.code}: {detail}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"STT API network error: {exc.reason}") from exc
+
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("STT API returned non-JSON response.") from exc
+
+        text = parsed.get("text", "")
+        if not isinstance(text, str):
+            raise RuntimeError("STT API response missing string 'text' field.")
+        return text.strip()
+
+
+def create_stt_engine(config: DesktopConfig) -> SpeechToTextEngine:
+    """Instantiate the configured speech-to-text backend from ``DesktopConfig``.
+
+    Args:
+        config: Validated desktop companion configuration.
+
+    Returns:
+        An object implementing ``SpeechToTextEngine``.
+    """
+    if config.stt_backend == "faster_whisper":
+        return FasterWhisperEngine(
+            model_size=config.whisper_model,
+            device=config.whisper_device,
+            compute_type=config.whisper_compute_type,
+        )
+    if config.stt_backend == "openai_compatible":
+        return OpenAICompatibleSTTEngine(
+            api_key=config.api_key,
+            base_url=config.api_base_url,
+            model=config.api_model,
+        )
+    raise ValueError(f"Unsupported stt_backend: {config.stt_backend!r}")

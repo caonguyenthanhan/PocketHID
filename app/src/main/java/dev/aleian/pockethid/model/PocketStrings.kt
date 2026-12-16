@@ -285,4 +285,272 @@ object PocketStrings {
         AppLanguage.ENGLISH -> "Reset Defaults"
         AppLanguage.VIETNAMESE -> "Khôi phục mặc định"
     }
+
+    // --- Service Notifications ---
+    fun notifInitializing(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Initializing PocketHID..."
+        AppLanguage.VIETNAMESE -> "Đang khởi tạo PocketHID..."
+    }
+
+    fun notifConnected(lang: AppLanguage, deviceName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Connected to $deviceName"
+        AppLanguage.VIETNAMESE -> "Đã kết nối tới $deviceName"
+    }
+
+    fun notifConnecting(lang: AppLanguage, target: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Connecting to $target..."
+        AppLanguage.VIETNAMESE -> "Đang kết nối tới $target..."
+    }
+
+    fun notifReady(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Ready for Bluetooth connection"
+        AppLanguage.VIETNAMESE -> "Sẵn sàng kết nối Bluetooth"
+    }
+
+    fun notifDisconnecting(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Disconnecting…"
+        AppLanguage.VIETNAMESE -> "Đang ngắt kết nối…"
+    }
+
+    fun notifError(lang: AppLanguage, message: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Error: $message"
+        AppLanguage.VIETNAMESE -> "Lỗi: $message"
+    }
+
+    // --- MainActivity Bluetooth Toasts ---
+    fun toastEnableBluetooth(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Please turn on Bluetooth on your phone!"
+        AppLanguage.VIETNAMESE -> "Vui lòng bật Bluetooth trên điện thoại!"
+    }
+
+    fun toastConnectRequestFailed(lang: AppLanguage, deviceName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Could not send connection request to $deviceName"
+        AppLanguage.VIETNAMESE -> "Không thể gửi yêu cầu kết nối tới $deviceName"
+    }
+
+    // --- MainScreen Snackbars & Banners ---
+    fun snackbarConnected(lang: AppLanguage, deviceName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Connected to $deviceName. Ready to control."
+        AppLanguage.VIETNAMESE -> "Đã kết nối tới $deviceName. Sẵn sàng điều khiển."
+    }
+
+    fun snackbarDisconnected(lang: AppLanguage, deviceName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Disconnected from $deviceName."
+        AppLanguage.VIETNAMESE -> "Đã ngắt kết nối khỏi $deviceName."
+    }
+
+    fun snackbarConnectFailed(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Could not connect. Please check host Bluetooth."
+        AppLanguage.VIETNAMESE -> "Không thể kết nối. Vui lòng kiểm tra Bluetooth máy tính."
+    }
+
+    fun snackbarConnecting(lang: AppLanguage, deviceName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Connecting to $deviceName…"
+        AppLanguage.VIETNAMESE -> "Đang kết nối tới $deviceName…"
+    }
+
+    fun snackbarError(lang: AppLanguage, message: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Error: $message"
+        AppLanguage.VIETNAMESE -> "Lỗi: $message"
+    }
+
+    fun bannerConnecting(lang: AppLanguage, deviceName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Connecting to $deviceName…"
+        AppLanguage.VIETNAMESE -> "Đang kết nối tới $deviceName…"
+    }
+
+    fun btnRetry(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Retry"
+        AppLanguage.VIETNAMESE -> "Thử lại"
+    }
+
+    // --- Common Screen Toasts ---
+    fun toastConnectHostFirst(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Connect to a host first."
+        AppLanguage.VIETNAMESE -> "Vui lòng kết nối với máy tính trước."
+    }
+
+    fun toastPingSent(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Sent Ping Keystroke (Space)"
+        AppLanguage.VIETNAMESE -> "Đã gửi tín hiệu kiểm tra (Space)"
+    }
+
+    fun toastActionTriggered(lang: AppLanguage, actionTitle: String) = when (lang) {
+        AppLanguage.ENGLISH -> "$actionTitle triggered"
+        AppLanguage.VIETNAMESE -> "Đã kích hoạt $actionTitle"
+    }
+
+    // --- Permission Screen ---
+    fun permTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Bluetooth Permissions"
+        AppLanguage.VIETNAMESE -> "Quyền Bluetooth"
+    }
+
+    fun permDescription(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "PocketHID emulates a physical Bluetooth Keyboard and Mouse. Android requires permissions to advertise as a device and connect to your PC, Mac, or TV."
+        AppLanguage.VIETNAMESE -> "PocketHID giả lập Bàn phím và Chuột Bluetooth vật lý. Android yêu cầu quyền để phát tín hiệu thiết bị và kết nối với PC, Mac hoặc TV của bạn."
+    }
+
+    fun permAdvertiseTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Bluetooth Advertise"
+        AppLanguage.VIETNAMESE -> "Phát tín hiệu Bluetooth"
+    }
+
+    fun permAdvertiseDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Allows PC/Mac to discover this phone as HID"
+        AppLanguage.VIETNAMESE -> "Cho phép PC/Mac tìm thấy điện thoại như thiết bị HID"
+    }
+
+    fun permConnectTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Bluetooth Connect"
+        AppLanguage.VIETNAMESE -> "Kết nối Bluetooth"
+    }
+
+    fun permConnectDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Sends keystrokes & mouse reports to host"
+        AppLanguage.VIETNAMESE -> "Gửi tín hiệu bàn phím và chuột tới máy tính"
+    }
+
+    fun permGrantButton(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Grant Permissions"
+        AppLanguage.VIETNAMESE -> "Cấp quyền"
+    }
+
+    fun permOpenSettingsButton(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Open System Settings"
+        AppLanguage.VIETNAMESE -> "Mở Cài đặt hệ thống"
+    }
+
+    // --- Unsupported Device Screen ---
+    fun unsupportedTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "HID Device Role Not Supported"
+        AppLanguage.VIETNAMESE -> "Không hỗ trợ chế độ thiết bị HID"
+    }
+
+    fun unsupportedDefaultReason(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Your device firmware does not support the Bluetooth HID Device role."
+        AppLanguage.VIETNAMESE -> "Firmware thiết bị của bạn không hỗ trợ vai trò Bluetooth HID Device."
+    }
+
+    fun unsupportedDetail(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "PocketHID requires the Android Bluetooth HID Device profile (API 28+). The manufacturer's firmware must have this profile enabled."
+        AppLanguage.VIETNAMESE -> "PocketHID yêu cầu cấu hình Android Bluetooth HID Device (API 28+). Firmware của nhà sản xuất cần bật cấu hình này."
+    }
+
+    fun unsupportedRetryButton(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Check Again"
+        AppLanguage.VIETNAMESE -> "Kiểm tra lại"
+    }
+
+    // --- One-Hand Voice & Desktop Companion Bridge ---
+    fun oneHandVoiceMic(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "PC Mic"
+        AppLanguage.VIETNAMESE -> "Mic PC"
+    }
+
+    fun oneHandVoicePhone(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Phone Mic"
+        AppLanguage.VIETNAMESE -> "Mic ĐT"
+    }
+
+    fun oneHandVoiceTriggered(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "PC Recording Toggled 🎙️"
+        AppLanguage.VIETNAMESE -> "Đã bật/tắt ghi âm PC 🎙️"
+    }
+
+    fun oneHandVoiceLanSent(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Sent Unicode to PC ✓"
+        AppLanguage.VIETNAMESE -> "Đã gửi chữ sang PC ✓"
+    }
+
+    fun oneHandVoiceLanFailed(lang: AppLanguage, reason: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Desktop bridge error: $reason"
+        AppLanguage.VIETNAMESE -> "Lỗi cầu nối Desktop: $reason"
+    }
+
+    fun settingsDesktopBridgeTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Desktop Voice Companion (LAN)"
+        AppLanguage.VIETNAMESE -> "App phụ Desktop (Giọng nói LAN)"
+    }
+
+    fun settingsDesktopBridgeSubtitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Optional local Wi-Fi bridge to inject Vietnamese Unicode text or toggle PC recording. Off by default (pure Bluetooth HID)."
+        AppLanguage.VIETNAMESE -> "Cầu nối Wi-Fi nội bộ tùy chọn để gửi chữ tiếng Việt có dấu hoặc bật/tắt ghi âm PC. Tắt mặc định (chỉ dùng Bluetooth HID)."
+    }
+
+    fun settingsDesktopBridgeEnable(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Enable Desktop LAN Bridge"
+        AppLanguage.VIETNAMESE -> "Bật cầu nối LAN Desktop"
+    }
+
+    fun settingsDesktopBridgeHost(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Desktop Local IP / .local Host"
+        AppLanguage.VIETNAMESE -> "IP nội bộ / tên miền .local của PC"
+    }
+
+    fun settingsDesktopBridgePort(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Bridge Port (1024–65535)"
+        AppLanguage.VIETNAMESE -> "Cổng kết nối (1024–65535)"
+    }
+
+    fun settingsDesktopBridgeToken(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Shared Pairing Token"
+        AppLanguage.VIETNAMESE -> "Mã ghép nối bảo mật"
+    }
+
+    fun settingsDesktopBridgeTest(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Test Connection"
+        AppLanguage.VIETNAMESE -> "Kiểm tra kết nối"
+    }
+
+    fun settingsDesktopBridgeTestOk(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Desktop companion connected ✓"
+        AppLanguage.VIETNAMESE -> "Đã kết nối App phụ Desktop ✓"
+    }
+
+    fun settingsDesktopBridgeTestFail(lang: AppLanguage, reason: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Connection failed: $reason"
+        AppLanguage.VIETNAMESE -> "Kết nối thất bại: $reason"
+    }
+
+    fun settingsDesktopBridgeHotkeyHint(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Without LAN bridge, PC Mic sends Ctrl+Alt+Space (Win/Linux) or Cmd+Option+Space (macOS) over Bluetooth HID."
+        AppLanguage.VIETNAMESE -> "Khi tắt cầu nối LAN, Mic PC gửi phím tắt Ctrl+Alt+Space (Win/Linux) hoặc Cmd+Option+Space (macOS) qua Bluetooth HID."
+    }
+
+    // --- Accessibility Labels ---
+    fun a11yOpenHostPairing(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Open host pairing"
+        AppLanguage.VIETNAMESE -> "Mở ghép nối máy tính"
+    }
+
+    fun a11yToggleFocusLock(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Toggle focus lock"
+        AppLanguage.VIETNAMESE -> "Bật hoặc tắt khóa tập trung"
+    }
+
+    fun a11yRotateScreen(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Rotate screen"
+        AppLanguage.VIETNAMESE -> "Xoay màn hình"
+    }
+
+    fun a11yOpenSettings(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Open settings"
+        AppLanguage.VIETNAMESE -> "Mở cài đặt"
+    }
+
+    fun a11ySwitchMode(lang: AppLanguage, modeLabel: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Switch to $modeLabel mode"
+        AppLanguage.VIETNAMESE -> "Chuyển sang chế độ $modeLabel"
+    }
+
+    fun a11yTriggerVoice(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Trigger voice input"
+        AppLanguage.VIETNAMESE -> "Kích hoạt nhập giọng nói"
+    }
+
+    fun a11ySelectLanguage(lang: AppLanguage, target: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Select language $target"
+        AppLanguage.VIETNAMESE -> "Chọn ngôn ngữ $target"
+    }
 }

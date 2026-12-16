@@ -1,6 +1,9 @@
 package dev.aleian.pockethid.haptic
 
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Test
 
 class HapticFeedbackManagerTest {
@@ -16,6 +19,17 @@ class HapticFeedbackManagerTest {
         }
     }
 
+    @Before
+    fun setup() {
+        HapticFeedbackManager.setDispatcher(Dispatchers.Unconfined)
+    }
+
+    @After
+    fun tearDown() {
+        HapticFeedbackManager.resetControllerForTest()
+        HapticFeedbackManager.resetDispatcher()
+    }
+
     @Test
     fun `HapticFeedbackManager delegates play to controller`() {
         val mockController = MockHapticController()
@@ -25,7 +39,6 @@ class HapticFeedbackManagerTest {
         HapticFeedbackManager.play(HapticEvent.MODE_CHANGED)
         HapticFeedbackManager.play(HapticEvent.CONNECTED)
 
-        Thread.sleep(100)
         assertEquals(3, mockController.playedEvents.size)
         assertEquals(HapticEvent.ACTION_ACCEPTED, mockController.playedEvents[0])
         assertEquals(HapticEvent.MODE_CHANGED, mockController.playedEvents[1])

@@ -2,6 +2,7 @@ package dev.aleian.pockethid.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,6 +65,100 @@ class PocketStringsTest {
             assertTrue(PocketStrings.gamepadLandscapeHint(lang).isNotBlank())
             assertTrue(PocketStrings.settingsSave(lang).isNotBlank())
             assertTrue(PocketStrings.settingsReset(lang).isNotBlank())
+        }
+    }
+
+    @Test
+    fun `all newly added localization strings are non-blank and distinct between EN and VI`() {
+        val stringEvaluators: List<Pair<String, (AppLanguage) -> String>> = listOf(
+            // Service notifications
+            "notifInitializing" to { PocketStrings.notifInitializing(it) },
+            "notifConnected" to { PocketStrings.notifConnected(it, "WorkPC") },
+            "notifConnecting" to { PocketStrings.notifConnecting(it, "WorkPC") },
+            "notifReady" to { PocketStrings.notifReady(it) },
+            "notifDisconnecting" to { PocketStrings.notifDisconnecting(it) },
+            "notifError" to { PocketStrings.notifError(it, "Timeout") },
+            // MainActivity Bluetooth toasts
+            "toastEnableBluetooth" to { PocketStrings.toastEnableBluetooth(it) },
+            "toastConnectRequestFailed" to { PocketStrings.toastConnectRequestFailed(it, "WorkPC") },
+            // MainScreen snackbars & banners
+            "snackbarConnected" to { PocketStrings.snackbarConnected(it, "WorkPC") },
+            "snackbarDisconnected" to { PocketStrings.snackbarDisconnected(it, "WorkPC") },
+            "snackbarConnectFailed" to { PocketStrings.snackbarConnectFailed(it) },
+            "snackbarConnecting" to { PocketStrings.snackbarConnecting(it, "WorkPC") },
+            "snackbarError" to { PocketStrings.snackbarError(it, "Timeout") },
+            "bannerConnecting" to { PocketStrings.bannerConnecting(it, "WorkPC") },
+            "btnRetry" to { PocketStrings.btnRetry(it) },
+            // Common screen toasts
+            "toastConnectHostFirst" to { PocketStrings.toastConnectHostFirst(it) },
+            "toastPingSent" to { PocketStrings.toastPingSent(it) },
+            "toastActionTriggered" to { PocketStrings.toastActionTriggered(it, "Lock PC") },
+            // PermissionScreen
+            "permTitle" to { PocketStrings.permTitle(it) },
+            "permDescription" to { PocketStrings.permDescription(it) },
+            "permAdvertiseTitle" to { PocketStrings.permAdvertiseTitle(it) },
+            "permAdvertiseDesc" to { PocketStrings.permAdvertiseDesc(it) },
+            "permConnectTitle" to { PocketStrings.permConnectTitle(it) },
+            "permConnectDesc" to { PocketStrings.permConnectDesc(it) },
+            "permGrantButton" to { PocketStrings.permGrantButton(it) },
+            "permOpenSettingsButton" to { PocketStrings.permOpenSettingsButton(it) },
+            // UnsupportedScreen
+            "unsupportedTitle" to { PocketStrings.unsupportedTitle(it) },
+            "unsupportedDefaultReason" to { PocketStrings.unsupportedDefaultReason(it) },
+            "unsupportedDetail" to { PocketStrings.unsupportedDetail(it) },
+            "unsupportedRetryButton" to { PocketStrings.unsupportedRetryButton(it) },
+            // One-Hand Voice & Desktop Companion Bridge
+            "oneHandVoiceMic" to { PocketStrings.oneHandVoiceMic(it) },
+            "oneHandVoicePhone" to { PocketStrings.oneHandVoicePhone(it) },
+            "oneHandVoiceTriggered" to { PocketStrings.oneHandVoiceTriggered(it) },
+            "oneHandVoiceLanSent" to { PocketStrings.oneHandVoiceLanSent(it) },
+            "oneHandVoiceLanFailed" to { PocketStrings.oneHandVoiceLanFailed(it, "Refused") },
+            "settingsDesktopBridgeTitle" to { PocketStrings.settingsDesktopBridgeTitle(it) },
+            "settingsDesktopBridgeSubtitle" to { PocketStrings.settingsDesktopBridgeSubtitle(it) },
+            "settingsDesktopBridgeEnable" to { PocketStrings.settingsDesktopBridgeEnable(it) },
+            "settingsDesktopBridgeHost" to { PocketStrings.settingsDesktopBridgeHost(it) },
+            "settingsDesktopBridgePort" to { PocketStrings.settingsDesktopBridgePort(it) },
+            "settingsDesktopBridgeToken" to { PocketStrings.settingsDesktopBridgeToken(it) },
+            "settingsDesktopBridgeTest" to { PocketStrings.settingsDesktopBridgeTest(it) },
+            "settingsDesktopBridgeTestOk" to { PocketStrings.settingsDesktopBridgeTestOk(it) },
+            "settingsDesktopBridgeTestFail" to { PocketStrings.settingsDesktopBridgeTestFail(it, "Refused") },
+            "settingsDesktopBridgeHotkeyHint" to { PocketStrings.settingsDesktopBridgeHotkeyHint(it) },
+            // Accessibility labels
+            "a11yOpenHostPairing" to { PocketStrings.a11yOpenHostPairing(it) },
+            "a11yToggleFocusLock" to { PocketStrings.a11yToggleFocusLock(it) },
+            "a11yRotateScreen" to { PocketStrings.a11yRotateScreen(it) },
+            "a11yOpenSettings" to { PocketStrings.a11yOpenSettings(it) },
+            "a11ySwitchMode" to { PocketStrings.a11ySwitchMode(it, "Mouse") },
+            "a11yTriggerVoice" to { PocketStrings.a11yTriggerVoice(it) },
+            "a11ySelectLanguage" to { PocketStrings.a11ySelectLanguage(it, "English") }
+        )
+
+        for ((name, evaluator) in stringEvaluators) {
+            val en = evaluator(AppLanguage.ENGLISH)
+            val vi = evaluator(AppLanguage.VIETNAMESE)
+            assertTrue("$name EN must not be blank", en.isNotBlank())
+            assertTrue("$name VI must not be blank", vi.isNotBlank())
+            assertNotEquals("$name EN and VI must be localized distinctly", en, vi)
+        }
+    }
+
+    @Test
+    fun `parameterized localization strings interpolate dynamic arguments`() {
+        for (lang in AppLanguage.entries) {
+            assertTrue(PocketStrings.notifConnected(lang, "Studio-Mac").contains("Studio-Mac"))
+            assertTrue(PocketStrings.notifConnecting(lang, "Studio-Mac").contains("Studio-Mac"))
+            assertTrue(PocketStrings.notifError(lang, "BT_ERR").contains("BT_ERR"))
+            assertTrue(PocketStrings.toastConnectRequestFailed(lang, "DeskPC").contains("DeskPC"))
+            assertTrue(PocketStrings.snackbarConnected(lang, "DeskPC").contains("DeskPC"))
+            assertTrue(PocketStrings.snackbarDisconnected(lang, "DeskPC").contains("DeskPC"))
+            assertTrue(PocketStrings.snackbarConnecting(lang, "DeskPC").contains("DeskPC"))
+            assertTrue(PocketStrings.snackbarError(lang, "ERR_42").contains("ERR_42"))
+            assertTrue(PocketStrings.bannerConnecting(lang, "DeskPC").contains("DeskPC"))
+            assertTrue(PocketStrings.toastActionTriggered(lang, "Show Desktop").contains("Show Desktop"))
+            assertTrue(PocketStrings.oneHandVoiceLanFailed(lang, "HTTP 401").contains("HTTP 401"))
+            assertTrue(PocketStrings.settingsDesktopBridgeTestFail(lang, "Timeout").contains("Timeout"))
+            assertTrue(PocketStrings.a11ySwitchMode(lang, "Presenter").contains("Presenter"))
+            assertTrue(PocketStrings.a11ySelectLanguage(lang, "Tiếng Việt").contains("Tiếng Việt"))
         }
     }
 }

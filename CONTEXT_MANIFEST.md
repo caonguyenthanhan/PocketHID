@@ -1,5 +1,5 @@
 # CONTEXT_MANIFEST.md
-Cập nhật lần cuối: 2026-09-29T21:48:55.576800
+Cập nhật lần cuối: 2026-12-16T19:55:19.513794
 
 ## Core (luôn nạp vào context)
 - .agent
@@ -7,6 +7,7 @@ Cập nhật lần cuối: 2026-09-29T21:48:55.576800
 
 ## Vendored / operational (KHÔNG nạp vào context, KHÔNG di chuyển)
 - .git
+- .vscode
 - build
 
 ## Đã archive (xem chi tiết trong Archived/<ngày>/ARCHIVE_NOTE.md)

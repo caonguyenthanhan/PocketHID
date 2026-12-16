@@ -1,5 +1,7 @@
 package dev.aleian.pockethid.mapping
 
+import dev.aleian.pockethid.time.MonotonicClock
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -22,7 +24,8 @@ class FastScrollController(
     val minHitWidthDp: Float = 32f,
     val maxHitWidthDp: Float = 64f,
     val maxWheelPerReport: Int = 15,
-    val stepThresholdPx: Float = 14f
+    val stepThresholdPx: Float = 14f,
+    private val clock: MonotonicClock = SystemMonotonicClock
 ) {
     var isFastScrolling: Boolean = false
         private set
@@ -72,7 +75,7 @@ class FastScrollController(
             isFastScrolling = true
             startY = y
             lastY = y
-            lastTimeMs = System.currentTimeMillis()
+            lastTimeMs = clock.elapsedRealtimeMs()
             accumulatedScrollY = 0f
             lastVelocity = 0f
             return true
@@ -91,7 +94,7 @@ class FastScrollController(
         currentY: Float,
         pointerCount: Int = 1,
         naturalScroll: Boolean = false,
-        currentTimeMs: Long = System.currentTimeMillis()
+        currentTimeMs: Long = clock.elapsedRealtimeMs()
     ): Int? {
         if (!isFastScrolling) return null
 

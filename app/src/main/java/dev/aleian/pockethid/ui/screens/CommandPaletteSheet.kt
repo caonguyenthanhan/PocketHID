@@ -5,7 +5,6 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,7 +61,10 @@ import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.action.ActionDispatcher
 import dev.aleian.pockethid.action.PocketAction
 import dev.aleian.pockethid.model.HidConstants
+import dev.aleian.pockethid.model.PocketStrings
+import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.transport.InputTransport
+import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
@@ -93,6 +96,7 @@ fun CommandPaletteSheet(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val settings by SettingsRepository.settings.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var searchQuery by remember { mutableStateOf("") }
@@ -646,8 +650,9 @@ fun CommandPaletteSheet(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) PrimaryBlue else DarkSurfaceVariant)
                             .border(1.dp, if (isSelected) PrimaryBlue else DarkBorder, RoundedCornerShape(8.dp))
-                            .clickable { selectedCategory = cat }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .pocketClickable(onClickLabel = cat) { selectedCategory = cat }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = cat,
@@ -672,12 +677,19 @@ fun CommandPaletteSheet(
                         .clip(RoundedCornerShape(6.dp))
                         .background(DarkSurfaceVariant)
                         .border(1.dp, PrimaryBlue.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                        .clickable {
+                        .pocketClickable(onClickLabel = PocketAction.SystemAction.ShowDesktop.displayName) {
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             scope.launch {
                                 if (transport != null) {
                                     ActionDispatcher.dispatch(PocketAction.SystemAction.ShowDesktop, transport)
-                                    Toast.makeText(context, "Show Desktop triggered", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        PocketStrings.toastActionTriggered(
+                                            settings.language,
+                                            PocketAction.SystemAction.ShowDesktop.displayName
+                                        ),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                                 onDismiss()
                             }
@@ -700,12 +712,19 @@ fun CommandPaletteSheet(
                         .clip(RoundedCornerShape(6.dp))
                         .background(DarkSurfaceVariant)
                         .border(1.dp, DarkBorder, RoundedCornerShape(6.dp))
-                        .clickable {
+                        .pocketClickable(onClickLabel = PocketAction.SystemAction.LockPC.displayName) {
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             scope.launch {
                                 if (transport != null) {
                                     ActionDispatcher.dispatch(PocketAction.SystemAction.LockPC, transport)
-                                    Toast.makeText(context, "Lock PC triggered", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        PocketStrings.toastActionTriggered(
+                                            settings.language,
+                                            PocketAction.SystemAction.LockPC.displayName
+                                        ),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                                 onDismiss()
                             }
@@ -755,7 +774,11 @@ fun CommandPaletteSheet(
                                     if (transport != null) {
                                         cmd.action(transport)
                                     }
-                                    Toast.makeText(context, "${cmd.title} triggered", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        PocketStrings.toastActionTriggered(settings.language, cmd.title),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                     onDismiss()
                                 }
                             }
@@ -778,7 +801,7 @@ fun CommandItemRow(
             .clip(RoundedCornerShape(8.dp))
             .background(DarkSurface)
             .border(1.dp, DarkBorder, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .pocketClickable(onClickLabel = command.title, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween

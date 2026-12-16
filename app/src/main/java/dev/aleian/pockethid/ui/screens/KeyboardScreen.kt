@@ -8,13 +8,17 @@ import android.view.inputmethod.InputMethodManager
 import dev.aleian.pockethid.action.ActionDispatcher
 import dev.aleian.pockethid.action.ActionExecutionPlan
 import dev.aleian.pockethid.action.PocketAction
+import dev.aleian.pockethid.bridge.BridgeResult
+import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
 import dev.aleian.pockethid.mapping.TextInputResolver
 import dev.aleian.pockethid.mapping.TextInjector
+import dev.aleian.pockethid.model.PocketStrings
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import dev.aleian.pockethid.ui.components.ImeDiagnosticsHub
 import dev.aleian.pockethid.ui.components.PocketImeInputView
+import dev.aleian.pockethid.ui.components.pocketClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -166,12 +170,42 @@ fun KeyboardScreen(
             VoiceState.RESULT -> {
                 dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.VOICE_RESULT)
                 dev.aleian.pockethid.haptic.HapticFeedbackManager.play(dev.aleian.pockethid.haptic.HapticEvent.ACTION_ACCEPTED)
-                val text = voiceController.transcript.value
+                val text = voiceController.transcript.value.trim()
                 terminalStreamText = text
-                if (isConnected && transport != null) {
-                    TextInjector.injectText(text, transport, settings.pasteDelayMs)
-                }
                 voiceController.cancel()
+                if (text.isNotEmpty()) {
+                    scope.launch {
+                        val currentSettings = dev.aleian.pockethid.model.SettingsRepository.settings.value
+                        val currentLang = currentSettings.language
+                        val lanValid = currentSettings.desktopBridgeEnabled &&
+                            DesktopLanBridgeClient.validateConfig(
+                                currentSettings.desktopBridgeHost,
+                                currentSettings.desktopBridgePort,
+                                currentSettings.desktopBridgeToken
+                            ) == null
+                        var sentViaLan = false
+                        if (lanValid) {
+                            when (val res = DesktopLanBridgeClient.sendUnicodeText(
+                                host = currentSettings.desktopBridgeHost,
+                                port = currentSettings.desktopBridgePort,
+                                token = currentSettings.desktopBridgeToken,
+                                text = text
+                            )) {
+                                is BridgeResult.Success -> {
+                                    sentViaLan = true
+                                    lastSentCharInfo = PocketStrings.oneHandVoiceLanSent(currentLang)
+                                }
+                                is BridgeResult.Failure -> {
+                                    lastSentCharInfo = PocketStrings.oneHandVoiceLanFailed(currentLang, res.reason)
+                                }
+                            }
+                        }
+                        if (!sentViaLan && isConnected && transport != null) {
+                            TextInjector.injectText(text, transport, currentSettings.pasteDelayMs)
+                            lastSentCharInfo = "Voice: '$text'"
+                        }
+                    }
+                }
             }
             VoiceState.ERROR -> {
                 dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.VOICE_ERROR)
@@ -207,8 +241,15 @@ fun KeyboardScreen(
         }
     }
 
-    LaunchedEffect(isConnected) {
-        if (!isConnected && voiceState == VoiceState.LISTENING) {
+    val canUseLanBridge = settings.desktopBridgeEnabled &&
+        DesktopLanBridgeClient.validateConfig(
+            settings.desktopBridgeHost,
+            settings.desktopBridgePort,
+            settings.desktopBridgeToken
+        ) == null
+
+    LaunchedEffect(isConnected, canUseLanBridge) {
+        if (!isConnected && !canUseLanBridge && voiceState == VoiceState.LISTENING) {
             voiceController.cancel()
         }
     }
@@ -220,10 +261,14 @@ fun KeyboardScreen(
         if (connectionState is dev.aleian.pockethid.model.ConnectionState.Connecting) {
             return false
         }
-        val now = System.currentTimeMillis()
+        val now = SystemMonotonicClock.elapsedRealtimeMs()
         if (now - lastWarnTime > 3000) {
             lastWarnTime = now
-            android.widget.Toast.makeText(context, "Connect to a host first.", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(
+                context,
+                PocketStrings.toastConnectHostFirst(settings.language),
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
         return false
     }
@@ -232,7 +277,7 @@ fun KeyboardScreen(
         if (settings.keyboardHaptics) {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
-        val now = System.currentTimeMillis()
+        val now = SystemMonotonicClock.elapsedRealtimeMs()
         if (now - lastAudioTime > 40) {
             dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.ACTION_ACCEPTED)
             lastAudioTime = now
@@ -491,7 +536,10 @@ fun KeyboardScreen(
                                             .size(26.dp)
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(DarkSurfaceVariant)
-                                            .clickable { terminalStreamText = "ready>" },
+                                            .pocketClickable(
+                                                onClickLabel = "Clear terminal",
+                                                enforceMinTouchTarget = false
+                                            ) { terminalStreamText = "ready>" },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text("✕", fontSize = 10.sp, color = TextMuted)
@@ -502,7 +550,10 @@ fun KeyboardScreen(
                                             .height(26.dp)
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(PrimaryBlue.copy(alpha = 0.2f))
-                                            .clickable {
+                                            .pocketClickable(
+                                                onClickLabel = "Paste clipboard to host",
+                                                enforceMinTouchTarget = false
+                                            ) {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                                 val clip = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()
                                                 if (!clip.isNullOrEmpty()) {
@@ -536,7 +587,10 @@ fun KeyboardScreen(
                                                 .size(26.dp)
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(PrimaryBlue.copy(alpha = 0.2f))
-                                                .clickable {
+                                                .pocketClickable(
+                                                    onClickLabel = PocketStrings.a11yTriggerVoice(settings.language),
+                                                    enforceMinTouchTarget = false
+                                                ) {
                                                     val langCode = if (settings.voiceLanguage == dev.aleian.pockethid.model.AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
                                                     voiceController.startListening(langCode)
                                                 },
@@ -554,7 +608,10 @@ fun KeyboardScreen(
                                                 .size(26.dp)
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(DarkSurfaceVariant)
-                                                .clickable { voiceController.cancel() },
+                                                .pocketClickable(
+                                                    onClickLabel = "Cancel voice input",
+                                                    enforceMinTouchTarget = false
+                                                ) { voiceController.cancel() },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text("✕", fontSize = 10.sp, color = TextMuted)
@@ -565,7 +622,10 @@ fun KeyboardScreen(
                                                 .size(26.dp)
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(if (voiceState == VoiceState.LISTENING || voiceState == VoiceState.PROCESSING) Color(0xFFEF4444).copy(alpha = 0.2f) else DarkSurfaceVariant)
-                                                .clickable {
+                                                .pocketClickable(
+                                                    onClickLabel = PocketStrings.a11yTriggerVoice(settings.language),
+                                                    enforceMinTouchTarget = false
+                                                ) {
                                                     if (voiceState == VoiceState.LISTENING || voiceState == VoiceState.PROCESSING) {
                                                         voiceController.cancel()
                                                     } else {
@@ -609,7 +669,7 @@ fun KeyboardScreen(
                                 if (isConnected) PrimaryBlue.copy(alpha = 0.5f) else DarkBorder,
                                 RoundedCornerShape(16.dp)
                             )
-                            .clickable { focusHiddenInput() }
+                            .pocketClickable(onClickLabel = "Open phone keyboard") { focusHiddenInput() }
                             .padding(16.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1119,7 +1179,11 @@ private fun ModifierButton(
             .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
             .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
+            .pocketClickable(
+                onClickLabel = label,
+                enforceMinTouchTarget = false,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1142,7 +1206,11 @@ private fun SpecialKeyButton(
             .clip(RoundedCornerShape(8.dp))
             .background(DarkSurfaceVariant)
             .border(1.dp, DarkBorder, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .pocketClickable(
+                onClickLabel = label,
+                enforceMinTouchTarget = false,
+                onClick = onClick
+            )
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1167,7 +1235,11 @@ private fun QuickShortcutButton(
             .clip(RoundedCornerShape(8.dp))
             .background(DarkSurfaceVariant.copy(alpha = 0.7f))
             .border(1.dp, DarkBorder, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .pocketClickable(
+                onClickLabel = label,
+                enforceMinTouchTarget = false,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(

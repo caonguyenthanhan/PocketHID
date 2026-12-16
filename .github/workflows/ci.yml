@@ -60,5 +60,36 @@ jobs:
     - name: Upload Android Debug APK Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: PocketHID-Android-1.0.1-Physical-Test
+        name: PocketHID-Android-1.1.0-Debug
         path: app/build/outputs/apk/debug/app-debug.apk
+
+    - name: Build Signed Release APK (if secrets configured)
+      env:
+        POCKETHID_RELEASE_KEYSTORE_BASE64: ${{ secrets.POCKETHID_RELEASE_KEYSTORE_BASE64 }}
+        POCKETHID_RELEASE_STORE_PASSWORD: ${{ secrets.POCKETHID_RELEASE_STORE_PASSWORD }}
+        POCKETHID_RELEASE_KEY_ALIAS: ${{ secrets.POCKETHID_RELEASE_KEY_ALIAS }}
+        POCKETHID_RELEASE_KEY_PASSWORD: ${{ secrets.POCKETHID_RELEASE_KEY_PASSWORD }}
+      run: |
+        set -euo pipefail
+        if [ -n "${POCKETHID_RELEASE_KEYSTORE_BASE64:-}" ]; then
+          export KEYSTORE_PATH="$RUNNER_TEMP/pockethid-release.jks"
+          python3 -c 'import base64, os, pathlib; pathlib.Path(os.environ["KEYSTORE_PATH"]).write_bytes(base64.b64decode("".join(os.environ["POCKETHID_RELEASE_KEYSTORE_BASE64"].split())))'
+          POCKETHID_RELEASE_STORE_FILE="$KEYSTORE_PATH" ./gradlew assembleRelease
+          shasum -a 256 app/build/outputs/apk/release/app-release.apk > app/build/outputs/apk/release/app-release.apk.sha256
+          echo "RELEASE_BUILT=true" >> "$GITHUB_ENV"
+        else
+          echo "POCKETHID_RELEASE_KEYSTORE_BASE64 not configured; skipping signed Release APK build."
+        fi
+
+    - name: Clean Up Temporary Release Keystore
+      if: always()
+      run: rm -f "$RUNNER_TEMP/pockethid-release.jks"
+
+    - name: Upload Android Signed Release APK Artifact
+      if: env.RELEASE_BUILT == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: PocketHID-Android-Release-Signed
+        path: |
+          app/build/outputs/apk/release/app-release.apk
+          app/build/outputs/apk/release/app-release.apk.sha256

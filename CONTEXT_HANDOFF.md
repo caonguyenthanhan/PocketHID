@@ -4,6 +4,19 @@ This document preserves the precise technical context for the next AI session to
 
 ## Current Session Scope
 
+### 5. Comprehensive Hardening Wave (P0 + P1 + P2) & Hybrid Desktop Voice Companion
+- **Fail-Closed Release Signing & CI:** Added `release` signing config + fail-closed `GradleException` guard in `app/build.gradle.kts` (`POCKETHID_RELEASE_*` properties/env) and optional signed release APK + `.sha256` packaging in `.github/workflows/ci.yml`.
+- **FGS, WakeLock, Permissions & Backup Hardening:** Added missing `WAKE_LOCK` permission so `HidDeviceService`'s `PARTIAL_WAKE_LOCK` works as intended; switched `HidDeviceService` to `START_NOT_STICKY` with Android 14–16 permission/FGS start guards; separated optional `POST_NOTIFICATIONS` from blocking `PermissionScreen` in `MainActivity.kt`; set `allowBackup="false"` and excluded `sharedpref` + `datastore` in backup/extraction rules.
+- **Runtime `VI ↔ EN` Localization Sync:** Expanded `PocketStrings.kt` (+52 helpers), synced `HidDeviceService` ongoing notification live with `SettingsRepository.settings` language changes, and localized `MainActivity`, `MainScreen`, `PermissionScreen`, `UnsupportedScreen`, and screen Toasts/Snackbars.
+- **Zero-Sleep Feedback Tests:** Made `HapticFeedbackManager` and `AudioFeedbackManager` accept injectable `CoroutineDispatcher` (runtime default `Dispatchers.IO`), removing all 5 `Thread.sleep(100)` calls from unit tests.
+- **Monotonic Clock Migration:** Introduced `dev.aleian.pockethid.time.MonotonicClock` (`SystemClock.elapsedRealtime()` with monotonic JVM fallback) across `ScreenWakeManager`, `FastScrollController`, `GestureInterpreter`, `PresenterSafeExitButton`, `PocketImeInputView`, `OneHandScreen`, `KeyboardScreen`, `LandscapeDeckScreen`, and `MouseScreen`.
+- **Accessibility & Static Contracts:** Migrated all raw `.clickable` UI usages to `.pocketClickable(onClickLabel = ...)` enforcing `48dp` targets on Settings/controls, and added `PocketSecurityStaticTest` + `PocketUiContractTest`.
+- **Hybrid One-Hand Voice & Optional Python Desktop Companion (`desktop-companion/`):**
+  - Priority 1 (offline BT HID): Added `PocketAction.SystemAction.DesktopVoiceToggle` (`Ctrl+Alt+Space` / `Cmd+Opt+Space`) + ergonomic **PC Mic** & **Phone Mic** buttons in `OneHandScreen`.
+  - Priority 2 (opt-in local LAN Unicode bridge): Added `DesktopLanBridgeClient` (strictly local/private LAN host allowlist, `instanceFollowRedirects = false`, `X-PocketHID-Token`, `network_security_config.xml`) + Settings section in `SettingsScreen`/`SettingsSections`.
+  - Built optional Windows Python companion in `desktop-companion/` (Win32 `RegisterHotKey`, local offline `faster-whisper` STT + optional OpenAI-compatible API fallback, Win32 `SendInput` UTF-16 Unicode injector without clobbering clipboard, VI/EN voice commands, non-focus-stealing `WS_EX_NOACTIVATE` floating mic pill + system tray, token-authenticated LAN HTTP server, `scripts/build_exe.ps1`).
+- **Status:** Android `v1.1.0` (`versionCode = 3`), Android unit tests: **202/202 PASS (27 suites)**, signed `assembleRelease`: **PASS** (`apksigner verify` SHA-256 `21b4dd3c2919b844a5eb5c5de8c0d2a39ae9bec5b6042cabaf722e82d32961a9`), fail-closed `assembleRelease` guard: **VERIFIED**, Desktop Companion `pytest`: **73/73 PASS**, `PocketHID-Desktop-v1.1.0-win64.exe` smoke test: **PASS**. Physical device + PC validation: **PENDING**.
+
 ### 1. Keyboard Audio Feedback
 - **Root cause:** `KeyboardScreen` used direct `ActionDispatcher.execute()`, bypassing `AudioFeedbackManager`.
 - **Fix:** Restored centralized audio feedback for discrete keyboard actions. Added audio throttle to avoid rapid-repeat spam.

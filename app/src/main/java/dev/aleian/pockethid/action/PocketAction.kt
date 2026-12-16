@@ -19,6 +19,7 @@ sealed interface PocketAction {
         data object RunDialog : SystemAction("sys.run_dialog", "Run Command / Spotlight")
         data object ZoomIn : SystemAction("sys.zoom_in", "Zoom In (Pinch Out)")
         data object ZoomOut : SystemAction("sys.zoom_out", "Zoom Out (Pinch In)")
+        data object DesktopVoiceToggle : SystemAction("sys.desktop_voice_toggle", "Toggle Desktop Voice Recording")
     }
 
     // --- Navigation & Virtual Desktops ---

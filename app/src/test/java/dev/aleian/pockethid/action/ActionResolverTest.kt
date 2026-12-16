@@ -248,4 +248,31 @@ class ActionResolverTest {
         assertEquals(HidConstants.KEY_F11, macKeyStroke.keyCode)
         assertEquals(0.toByte(), macKeyStroke.modifiers)
     }
+
+    @Test
+    fun testDesktopVoiceToggleResolution() {
+        assertEquals("sys.desktop_voice_toggle", PocketAction.SystemAction.DesktopVoiceToggle.id)
+        assertEquals("Toggle Desktop Voice Recording", PocketAction.SystemAction.DesktopVoiceToggle.displayName)
+
+        val winLinuxExpectedMods = (HidConstants.MOD_LEFT_CTRL.toInt() or HidConstants.MOD_LEFT_ALT.toInt()).toByte()
+        val macExpectedMods = (HidConstants.MOD_LEFT_GUI.toInt() or HidConstants.MOD_LEFT_ALT.toInt()).toByte()
+
+        // Windows: Ctrl+Alt+Space
+        val winPlan = ActionResolver.resolve(PocketAction.SystemAction.DesktopVoiceToggle, HostOs.WINDOWS)
+        assertTrue(winPlan is ActionExecutionPlan.KeyStroke)
+        assertEquals(HidConstants.KEY_SPACE, (winPlan as ActionExecutionPlan.KeyStroke).keyCode)
+        assertEquals(winLinuxExpectedMods, winPlan.modifiers)
+
+        // Linux: Ctrl+Alt+Space
+        val linuxPlan = ActionResolver.resolve(PocketAction.SystemAction.DesktopVoiceToggle, HostOs.LINUX)
+        assertTrue(linuxPlan is ActionExecutionPlan.KeyStroke)
+        assertEquals(HidConstants.KEY_SPACE, (linuxPlan as ActionExecutionPlan.KeyStroke).keyCode)
+        assertEquals(winLinuxExpectedMods, linuxPlan.modifiers)
+
+        // macOS: Cmd+Option+Space
+        val macPlan = ActionResolver.resolve(PocketAction.SystemAction.DesktopVoiceToggle, HostOs.MACOS)
+        assertTrue(macPlan is ActionExecutionPlan.KeyStroke)
+        assertEquals(HidConstants.KEY_SPACE, (macPlan as ActionExecutionPlan.KeyStroke).keyCode)
+        assertEquals(macExpectedMods, macPlan.modifiers)
+    }
 }

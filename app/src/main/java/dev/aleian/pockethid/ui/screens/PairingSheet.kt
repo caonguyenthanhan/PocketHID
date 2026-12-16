@@ -5,7 +5,6 @@ import android.bluetooth.BluetoothDevice
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,8 +61,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.model.ConnectionState
 import dev.aleian.pockethid.model.HidConstants
+import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.transport.InputTransport
+import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.AccentGreen
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
@@ -239,7 +240,11 @@ fun PairingSheet(
                                 onClick = {
                                     scope.launch {
                                         transport?.sendKeyClick(HidConstants.KEY_SPACE, 0)
-                                        Toast.makeText(context, "Sent Ping Keystroke (Space)", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            PocketStrings.toastPingSent(settings.language),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 },
                                 modifier = Modifier.weight(1f).height(38.dp),
@@ -363,7 +368,11 @@ fun PairingSheet(
                     )
                 } else {
                     pairedDevices.forEach { device ->
-                        DeviceItem(device = device, onClick = { onSelectDevice(device) })
+                        DeviceItem(
+                            device = device,
+                            connectLabel = PocketStrings.btnConnect(settings.language),
+                            onClick = { onSelectDevice(device) }
+                        )
                     }
                 }
             }
@@ -445,14 +454,21 @@ private fun TelemetryMiniCell(label: String, value: String, modifier: Modifier =
 
 @SuppressLint("MissingPermission")
 @Composable
-private fun DeviceItem(device: BluetoothDevice, onClick: () -> Unit) {
+private fun DeviceItem(
+    device: BluetoothDevice,
+    connectLabel: String,
+    onClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(DarkBg)
             .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .pocketClickable(
+                onClickLabel = "$connectLabel ${device.name ?: device.address}",
+                onClick = onClick
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -479,7 +495,7 @@ private fun DeviceItem(device: BluetoothDevice, onClick: () -> Unit) {
             }
         }
         Text(
-            text = "Connect",
+            text = connectLabel,
             style = MaterialTheme.typography.labelMedium.copy(color = PrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         )
     }

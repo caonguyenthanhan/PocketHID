@@ -5,10 +5,47 @@ import android.util.Log
 import android.view.WindowManager
 import dev.aleian.pockethid.model.AppSettings
 import dev.aleian.pockethid.model.SettingsRepository
+import dev.aleian.pockethid.time.MonotonicClock
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Pure monotonic inactivity tracker used by [ScreenWakeManager] so inactivity deadlines
+ * are immune to wall-clock jumps (NTP sync, DST changes, or manual time adjustments)
+ * and can be unit-tested deterministically with a fake [MonotonicClock].
+ */
+internal class ScreenWakeInactivityTracker(
+    private val clock: MonotonicClock = SystemMonotonicClock
+) {
+    var lastInteractionElapsedMs: Long = clock.elapsedRealtimeMs()
+        private set
+
+    fun recordInteraction() {
+        lastInteractionElapsedMs = clock.elapsedRealtimeMs()
+    }
+
+    fun shouldKeepScreenOn(
+        settings: AppSettings,
+        nowElapsedMs: Long = clock.elapsedRealtimeMs()
+    ): Boolean = ScreenWakeManager.shouldKeepScreenOn(
+        nowElapsedMs = nowElapsedMs,
+        lastInteractionElapsedMs = lastInteractionElapsedMs,
+        settings = settings
+    )
+
+    fun remainingKeepAwakeMs(
+        settings: AppSettings,
+        nowElapsedMs: Long = clock.elapsedRealtimeMs()
+    ): Long {
+        if (settings.keepScreenAwake) return Long.MAX_VALUE
+        val timeoutMs = settings.screenSleepTimeoutMinutes * 60 * 1000L
+        val elapsed = nowElapsedMs - lastInteractionElapsedMs
+        return (timeoutMs - elapsed).coerceAtLeast(0L)
+    }
+}
 
 /**
  * Coordinates screen wakefulness and inactivity timeout for PocketHID.
@@ -22,22 +59,39 @@ import kotlinx.coroutines.launch
  */
 class ScreenWakeManager(
     private val activity: Activity,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val clock: MonotonicClock = SystemMonotonicClock
 ) {
     companion object {
         private const val TAG = "ScreenWakeManager"
+
+        internal fun shouldKeepScreenOn(
+            nowElapsedMs: Long,
+            lastInteractionElapsedMs: Long,
+            settings: AppSettings
+        ): Boolean {
+            if (settings.keepScreenAwake) return true
+            val timeoutMs = settings.screenSleepTimeoutMinutes * 60 * 1000L
+            val elapsed = nowElapsedMs - lastInteractionElapsedMs
+            return elapsed < timeoutMs
+        }
     }
 
-    private var lastInteractionTime = System.currentTimeMillis()
+    private val tracker = ScreenWakeInactivityTracker(clock)
     private var checkJob: Job? = null
     private var isFlagKeepScreenOnSet = false
     private var isResumed = false
+
+    internal fun shouldKeepScreenOn(
+        nowElapsedMs: Long = clock.elapsedRealtimeMs(),
+        settings: AppSettings = SettingsRepository.settings.value
+    ): Boolean = tracker.shouldKeepScreenOn(settings, nowElapsedMs)
 
     /**
      * Called by Activity.onUserInteraction() whenever any touch or key interaction occurs.
      */
     fun onUserInteraction() {
-        lastInteractionTime = System.currentTimeMillis()
+        tracker.recordInteraction()
         if (isResumed) {
             applyWakePolicy()
         }
@@ -45,7 +99,7 @@ class ScreenWakeManager(
 
     fun onResume() {
         isResumed = true
-        lastInteractionTime = System.currentTimeMillis()
+        tracker.recordInteraction()
         applyWakePolicy()
     }
 
@@ -73,15 +127,13 @@ class ScreenWakeManager(
             checkJob = null
         } else {
             // Option: Allow screen to sleep after inactivity timeout (default 10 minutes)
-            val now = System.currentTimeMillis()
-            val elapsed = now - lastInteractionTime
-            val timeoutMs = settings.screenSleepTimeoutMinutes * 60 * 1000L
+            val now = clock.elapsedRealtimeMs()
 
-            if (elapsed < timeoutMs) {
+            if (tracker.shouldKeepScreenOn(settings, now)) {
                 // Still active: maintain screen-on flag during interaction
                 setWindowKeepScreenOn(true)
 
-                val remainingMs = timeoutMs - elapsed
+                val remainingMs = tracker.remainingKeepAwakeMs(settings, now)
                 checkJob?.cancel()
                 checkJob = scope.launch {
                     delay(maxOf(500L, remainingMs))

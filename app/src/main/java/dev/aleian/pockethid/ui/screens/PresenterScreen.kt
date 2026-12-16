@@ -3,7 +3,6 @@ package dev.aleian.pockethid.ui.screens
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +47,7 @@ import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.ui.components.PresenterSafeExitButton
+import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
 import dev.aleian.pockethid.ui.theme.DarkSurfaceVariant
@@ -304,7 +304,8 @@ private fun PresenterSlideButton(
             .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
             .border(if (isPrimary) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
-            .clickable(
+            .pocketClickable(
+                onClickLabel = title,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
@@ -354,7 +355,7 @@ private fun PresenterUtilityButton(
             .clip(RoundedCornerShape(10.dp))
             .background(DarkSurfaceVariant)
             .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .pocketClickable(onClickLabel = label, onClick = onClick)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {

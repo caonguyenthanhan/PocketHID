@@ -5,7 +5,6 @@ import android.view.MotionEvent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -341,19 +340,29 @@ fun MultiTouchTrackpad(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .size(28.dp)
+                    .padding(4.dp)
                     .clip(CircleShape)
-                    .background(DarkSurfaceVariant.copy(alpha = 0.7f))
-                    .clickable { showGuideDialog = true },
+                    .pocketClickable(
+                        onClickLabel = "Open gesture guide",
+                        enforceMinTouchTarget = true,
+                        onClick = { showGuideDialog = true }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-                    contentDescription = "Gesture Guide",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(DarkSurfaceVariant.copy(alpha = 0.7f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                        contentDescription = "Gesture Guide",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
             // Real-time Gesture Feedback Banner (subtle popup)
@@ -466,10 +475,14 @@ fun MultiTouchTrackpad(
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isDragLocked) PrimaryBlue.copy(alpha = 0.25f) else DarkSurfaceVariant)
                     .border(1.dp, if (isDragLocked) PrimaryBlue else DarkBorder, RoundedCornerShape(8.dp))
-                    .clickable {
-                        isDragLocked = !isDragLocked
-                        triggerMediumHaptic()
-                    },
+                    .pocketClickable(
+                        onClickLabel = if (isDragLocked) "Disable drag lock" else "Enable drag lock",
+                        enforceMinTouchTarget = true,
+                        onClick = {
+                            isDragLocked = !isDragLocked
+                            triggerMediumHaptic()
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

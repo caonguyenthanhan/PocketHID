@@ -59,6 +59,12 @@ object ActionRegistry {
             "Win+R / Cmd+Space",
             "Opens run prompt or Spotlight search"
         ),
+        ActionDescriptor(
+            PocketAction.SystemAction.DesktopVoiceToggle,
+            "System",
+            "Ctrl+Alt+Space / Cmd+Option+Space",
+            "Toggles desktop voice recording shortcut"
+        ),
 
         // Navigation
         ActionDescriptor(

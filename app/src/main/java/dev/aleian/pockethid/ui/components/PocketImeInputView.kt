@@ -9,6 +9,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +19,7 @@ data class ImeDiagnostics(
     val committedText: String = "",
     val resolvedKeys: String = "None",
     val status: String = "Ready",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = SystemMonotonicClock.elapsedRealtimeMs()
 )
 
 object ImeDiagnosticsHub {
@@ -31,7 +32,7 @@ object ImeDiagnosticsHub {
             committedText = text,
             resolvedKeys = keys,
             status = status,
-            timestamp = System.currentTimeMillis()
+            timestamp = SystemMonotonicClock.elapsedRealtimeMs()
         )
     }
 }

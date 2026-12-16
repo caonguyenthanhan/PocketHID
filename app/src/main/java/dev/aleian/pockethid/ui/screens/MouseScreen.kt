@@ -5,7 +5,6 @@ import android.view.MotionEvent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -53,8 +52,11 @@ import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.mapping.GestureInterpreter
 import dev.aleian.pockethid.model.ConnectionState
 import dev.aleian.pockethid.model.HidConstants
+import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import dev.aleian.pockethid.transport.InputTransport
+import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
 import dev.aleian.pockethid.ui.theme.DarkSurfaceVariant
@@ -113,10 +115,10 @@ fun MouseScreen(
             // Subtle no-op, do not spam error toast
             return false
         }
-        val now = System.currentTimeMillis()
+        val now = SystemMonotonicClock.elapsedRealtimeMs()
         if (now - lastWarnTime > 3000) {
             lastWarnTime = now
-            Toast.makeText(context, "Connect to a host first.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, PocketStrings.toastConnectHostFirst(settings.language), Toast.LENGTH_SHORT).show()
         }
         return false
     }
@@ -183,7 +185,8 @@ private fun TouchMouseButton(
             .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-            .clickable(
+            .pocketClickable(
+                onClickLabel = label,
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick

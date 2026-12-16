@@ -14,7 +14,9 @@ import androidx.compose.ui.unit.dp
 import dev.aleian.pockethid.mapping.KeyMapper
 import dev.aleian.pockethid.model.ConnectionState
 import dev.aleian.pockethid.model.FocusLockController
+import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.ui.components.DeckModeSwitcher
 import dev.aleian.pockethid.ui.components.ModifierToggleState
@@ -137,10 +139,10 @@ fun LandscapeDeckScreen(
         if (connState is ConnectionState.Connecting) {
             return false
         }
-        val now = System.currentTimeMillis()
+        val now = SystemMonotonicClock.elapsedRealtimeMs()
         if (now - lastWarnTime > 3000) {
             lastWarnTime = now
-            Toast.makeText(context, "Connect to a host first.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, PocketStrings.toastConnectHostFirst(settings.language), Toast.LENGTH_SHORT).show()
         }
         return false
     }

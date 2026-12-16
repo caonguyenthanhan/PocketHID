@@ -3,7 +3,6 @@ package dev.aleian.pockethid.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Info
@@ -25,7 +25,10 @@ import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
@@ -33,21 +36,34 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.aleian.pockethid.bridge.BridgeResult
+import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
+import dev.aleian.pockethid.model.AppLanguage
+import dev.aleian.pockethid.model.PocketStrings
+import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.AccentAmber
 import dev.aleian.pockethid.ui.theme.DarkBorder
+import dev.aleian.pockethid.ui.theme.DarkSurface
 import dev.aleian.pockethid.ui.theme.DarkSurfaceVariant
 import dev.aleian.pockethid.ui.theme.ErrorContainer
 import dev.aleian.pockethid.ui.theme.OnPrimaryContainer
@@ -63,7 +79,7 @@ import dev.aleian.pockethid.ui.theme.SurfaceRaised
 import dev.aleian.pockethid.ui.theme.TextMuted
 import dev.aleian.pockethid.ui.theme.TextPrimary
 import dev.aleian.pockethid.ui.theme.TextSecondary
-import dev.aleian.pockethid.model.AppLanguage
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -113,7 +129,11 @@ fun SegmentButton(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(if (isSelected) PrimaryContainer else SurfaceContainerLowest)
-            .clickable(onClick = onClick)
+            .pocketClickable(
+                onClickLabel = "$label $subLabel",
+                enforceMinTouchTarget = true,
+                onClick = onClick
+            )
             .padding(vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1014,7 +1034,14 @@ fun ScreenBehaviorSettingsSection(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (!keepScreenAwake) SurfaceContainerLowest else SurfaceContainer)
-                        .clickable { onKeepScreenAwakeChange(false) }
+                        .pocketClickable(
+                            onClickLabel = if (language == AppLanguage.VIETNAMESE) {
+                                "Cho phép màn hình ngủ"
+                            } else {
+                                "Allow screen to sleep"
+                            },
+                            enforceMinTouchTarget = true
+                        ) { onKeepScreenAwakeChange(false) }
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1084,7 +1111,10 @@ fun ScreenBehaviorSettingsSection(
                                         .weight(1f)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(if (screenSleepTimeoutMinutes == timeout) PrimaryContainer else SurfaceContainerLowest)
-                                        .clickable { onScreenSleepTimeoutMinutesChange(timeout) }
+                                        .pocketClickable(
+                                            onClickLabel = label,
+                                            enforceMinTouchTarget = true
+                                        ) { onScreenSleepTimeoutMinutesChange(timeout) }
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1106,7 +1136,14 @@ fun ScreenBehaviorSettingsSection(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (keepScreenAwake) SurfaceContainerLowest else SurfaceContainer)
-                        .clickable { onKeepScreenAwakeChange(true) }
+                        .pocketClickable(
+                            onClickLabel = if (language == AppLanguage.VIETNAMESE) {
+                                "Luôn giữ màn hình sáng"
+                            } else {
+                                "Keep screen awake"
+                            },
+                            enforceMinTouchTarget = true
+                        ) { onKeepScreenAwakeChange(true) }
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1269,6 +1306,216 @@ fun VisibleModesSection(
             buildToggle(if (language == AppLanguage.VIETNAMESE) "Trình chiếu" else "Presenter", "Mode 3: Presentation", modePresenterVisible, onModePresenterVisibleChange)
             buildToggle(if (language == AppLanguage.VIETNAMESE) "1-Tay" else "One-Hand", "Mode 4: Remote Control", modeOneHandVisible, onModeOneHandVisibleChange)
             buildToggle(if (language == AppLanguage.VIETNAMESE) "Bảng vẽ" else "Draw / Tablet", "Mode 5: Graphics Tablet", modeDrawVisible, onModeDrawVisibleChange)
+        }
+    }
+}
+
+@Composable
+fun DesktopBridgeSettingsSection(
+    desktopBridgeEnabled: Boolean,
+    onDesktopBridgeEnabledChange: (Boolean) -> Unit,
+    desktopBridgeHost: String,
+    onDesktopBridgeHostChange: (String) -> Unit,
+    desktopBridgePortText: String,
+    onDesktopBridgePortTextChange: (String) -> Unit,
+    desktopBridgeToken: String,
+    onDesktopBridgeTokenChange: (String) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    val scope = rememberCoroutineScope()
+    var isTesting by remember { mutableStateOf(false) }
+    var testStatusOk by remember { mutableStateOf<Boolean?>(null) }
+    var testStatusText by remember { mutableStateOf("") }
+
+    val textFieldColors = TextFieldDefaults.colors(
+        focusedContainerColor = DarkSurface,
+        unfocusedContainerColor = DarkSurface,
+        focusedIndicatorColor = PrimaryBlue,
+        unfocusedIndicatorColor = DarkBorder,
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary,
+        focusedLabelColor = PrimaryBlue,
+        unfocusedLabelColor = TextSecondary
+    )
+
+    SectionHeader(
+        icon = Icons.Default.Wifi,
+        title = PocketStrings.settingsDesktopBridgeTitle(language),
+        subtitle = "LAN • Local Only"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceContainer)
+            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+            .padding(14.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = PocketStrings.settingsDesktopBridgeSubtitle(language),
+                fontSize = 11.sp,
+                color = TextSecondary,
+                lineHeight = 16.sp
+            )
+
+            // Offline BT HID Hotkey Hint
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(SurfaceContainerLowest)
+                    .padding(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = PrimaryBlue,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .padding(top = 2.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = PocketStrings.settingsDesktopBridgeHotkeyHint(language),
+                        fontSize = 11.sp,
+                        color = TextMuted,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
+            // Master Opt-In Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = PocketStrings.settingsDesktopBridgeEnable(language),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = desktopBridgeEnabled,
+                    onCheckedChange = { enabled ->
+                        onDesktopBridgeEnabledChange(enabled)
+                        testStatusText = ""
+                        testStatusOk = null
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = TextPrimary,
+                        checkedTrackColor = PrimaryContainer
+                    )
+                )
+            }
+
+            if (desktopBridgeEnabled) {
+                OutlinedTextField(
+                    value = desktopBridgeHost,
+                    onValueChange = {
+                        onDesktopBridgeHostChange(it)
+                        testStatusText = ""
+                        testStatusOk = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(PocketStrings.settingsDesktopBridgeHost(language), fontSize = 12.sp) },
+                    placeholder = { Text("192.168.1.50 / my-pc.local", fontSize = 12.sp, color = TextMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = textFieldColors
+                )
+
+                OutlinedTextField(
+                    value = desktopBridgePortText,
+                    onValueChange = { raw ->
+                        onDesktopBridgePortTextChange(raw.filter { it.isDigit() }.take(5))
+                        testStatusText = ""
+                        testStatusOk = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(PocketStrings.settingsDesktopBridgePort(language), fontSize = 12.sp) },
+                    placeholder = { Text(DesktopLanBridgeClient.DEFAULT_PORT.toString(), fontSize = 12.sp, color = TextMuted) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = textFieldColors
+                )
+
+                OutlinedTextField(
+                    value = desktopBridgeToken,
+                    onValueChange = {
+                        onDesktopBridgeTokenChange(it)
+                        testStatusText = ""
+                        testStatusOk = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(PocketStrings.settingsDesktopBridgeToken(language), fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = textFieldColors
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        val parsedPort = desktopBridgePortText.toIntOrNull() ?: -1
+                        val configErr = DesktopLanBridgeClient.validateConfig(
+                            desktopBridgeHost,
+                            parsedPort,
+                            desktopBridgeToken
+                        )
+                        if (configErr != null) {
+                            testStatusOk = false
+                            testStatusText = PocketStrings.settingsDesktopBridgeTestFail(language, configErr)
+                        } else {
+                            isTesting = true
+                            testStatusText = ""
+                            testStatusOk = null
+                            scope.launch {
+                                when (val res = DesktopLanBridgeClient.checkHealth(
+                                    host = desktopBridgeHost,
+                                    port = parsedPort,
+                                    token = desktopBridgeToken
+                                )) {
+                                    is BridgeResult.Success -> {
+                                        testStatusOk = true
+                                        testStatusText = PocketStrings.settingsDesktopBridgeTestOk(language)
+                                    }
+                                    is BridgeResult.Failure -> {
+                                        testStatusOk = false
+                                        testStatusText = PocketStrings.settingsDesktopBridgeTestFail(language, res.reason)
+                                    }
+                                }
+                                isTesting = false
+                            }
+                        }
+                    },
+                    enabled = !isTesting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = if (isTesting) "..." else PocketStrings.settingsDesktopBridgeTest(language),
+                        fontWeight = FontWeight.SemiBold,
+                        color = PrimaryBlue
+                    )
+                }
+
+                if (testStatusText.isNotEmpty()) {
+                    Text(
+                        text = testStatusText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (testStatusOk == true) StatusConnected else Color(0xFFEF4444)
+                    )
+                }
+            }
         }
     }
 }

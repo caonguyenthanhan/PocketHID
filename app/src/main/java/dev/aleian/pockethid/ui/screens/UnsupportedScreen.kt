@@ -22,6 +22,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.aleian.pockethid.model.PocketStrings
+import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.ui.theme.AccentRed
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
@@ -39,9 +43,14 @@ import dev.aleian.pockethid.ui.theme.TextSecondary
 
 @Composable
 fun UnsupportedScreen(
-    reason: String = "Your device firmware does not support the Bluetooth HID Device role.",
+    reason: String? = null,
     onRetry: () -> Unit
 ) {
+    val settings by SettingsRepository.settings.collectAsState()
+    val lang = settings.language
+    val displayReason = reason?.takeIf { it.isNotBlank() }
+        ?: PocketStrings.unsupportedDefaultReason(lang)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -79,7 +88,7 @@ fun UnsupportedScreen(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
-                    text = "HID Device Role Not Supported",
+                    text = PocketStrings.unsupportedTitle(lang),
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
                     textAlign = TextAlign.Center
@@ -88,7 +97,7 @@ fun UnsupportedScreen(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = reason,
+                    text = displayReason,
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -97,7 +106,7 @@ fun UnsupportedScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "PocketHID requires the Android Bluetooth HID Device profile (API 28+). The manufacturer's firmware must have this profile enabled.",
+                    text = PocketStrings.unsupportedDetail(lang),
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                     color = TextMuted,
                     textAlign = TextAlign.Center
@@ -111,7 +120,7 @@ fun UnsupportedScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Check Again", fontWeight = FontWeight.SemiBold)
+                    Text(PocketStrings.unsupportedRetryButton(lang), fontWeight = FontWeight.SemiBold)
                 }
             }
         }

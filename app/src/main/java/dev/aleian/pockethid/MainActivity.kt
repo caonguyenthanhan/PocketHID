@@ -16,19 +16,18 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
-import dev.aleian.pockethid.model.ConnectionState
+import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.power.ScreenWakeManager
 import dev.aleian.pockethid.service.HidDeviceService
@@ -58,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private var transport: InputTransport? by mutableStateOf(null)
     private var hasPermissions by mutableStateOf(false)
     private var isBound = false
+    private var notificationPermissionRequested = false
 
     private val bluetoothManager: BluetoothManager? by lazy {
         getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -69,11 +69,21 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val allGranted = permissions.entries.all { it.value }
+        val allGranted = getRequiredPermissions().all { perm ->
+            permissions[perm] == true ||
+                ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+        }
         hasPermissions = allGranted
         if (allGranted) {
             bindHidService()
+            requestOptionalNotificationPermissionIfNeeded()
         }
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        Log.d(TAG, "Optional POST_NOTIFICATIONS permission granted: $granted")
     }
 
     private val discoverableLauncher = registerForActivityResult(
@@ -130,18 +140,29 @@ class MainActivity : ComponentActivity() {
                                 transport = currentTransport,
                                 pairedDevices = getPairedDevices(),
                                 onConnectToDevice = { device ->
+                                    val lang = SettingsRepository.settings.value.language
                                     if (bluetoothAdapter?.isEnabled != true) {
                                         try {
                                             val enableBtIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
                                             startActivity(enableBtIntent)
                                         } catch (e: Exception) {
-                                            android.widget.Toast.makeText(this, "Vui lòng bật Bluetooth trên điện thoại!", android.widget.Toast.LENGTH_LONG).show()
+                                            Toast.makeText(
+                                                this,
+                                                PocketStrings.toastEnableBluetooth(lang),
+                                                Toast.LENGTH_LONG
+                                            ).show()
                                         }
                                     } else {
                                         saveLastConnectedDevice(device.address)
                                         val success = currentTransport?.connect(device) ?: false
                                         if (!success) {
-                                            android.widget.Toast.makeText(this, "Không thể gửi yêu cầu kết nối tới ${device.name ?: device.address}", android.widget.Toast.LENGTH_SHORT).show()
+                                            @SuppressLint("MissingPermission")
+                                            val deviceName = device.name ?: device.address
+                                            Toast.makeText(
+                                                this,
+                                                PocketStrings.toastConnectRequestFailed(lang, deviceName),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
                                     }
                                 },
@@ -163,6 +184,7 @@ class MainActivity : ComponentActivity() {
         hasPermissions = allGranted
         if (allGranted) {
             bindHidService()
+            requestOptionalNotificationPermissionIfNeeded()
         }
     }
 
@@ -175,14 +197,24 @@ class MainActivity : ComponentActivity() {
             list.add(Manifest.permission.BLUETOOTH)
             list.add(Manifest.permission.BLUETOOTH_ADMIN)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            list.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
         return list.toTypedArray()
     }
 
     private fun requestRequiredPermissions() {
         permissionLauncher.launch(getRequiredPermissions())
+    }
+
+    private fun requestOptionalNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (notificationPermissionRequested) return
+        val alreadyGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!alreadyGranted) {
+            notificationPermissionRequested = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     private fun bindHidService() {
@@ -256,6 +288,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!hasPermissions) {
+            checkAndRequestPermissions()
+        }
         screenWakeManager.onResume()
     }
 

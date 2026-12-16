@@ -2,7 +2,6 @@ package dev.aleian.pockethid.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.model.ConnectionState
 import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.transport.InputTransport
+import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.screens.diagnostics.EnumerationStatusCard
 import dev.aleian.pockethid.ui.screens.diagnostics.GamepadTestPanel
 import dev.aleian.pockethid.ui.screens.diagnostics.HostChecklistPanel
@@ -133,7 +133,7 @@ fun DiagnosticsSheet(
                             .weight(1f)
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (isSelected) PrimaryBlue else Color.Transparent)
-                            .clickable { selectedTab = index }
+                            .pocketClickable(onClickLabel = title) { selectedTab = index }
                             .padding(vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {

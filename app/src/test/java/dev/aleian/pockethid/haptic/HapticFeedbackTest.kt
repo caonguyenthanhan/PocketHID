@@ -1,7 +1,8 @@
 package dev.aleian.pockethid.haptic
 
-import dev.aleian.pockethid.model.AppSettings
 import dev.aleian.pockethid.model.SettingsRepository
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
@@ -13,8 +14,15 @@ class HapticFeedbackTest {
 
     @Before
     fun setup() {
+        HapticFeedbackManager.setDispatcher(Dispatchers.Unconfined)
         fakeVibrator = FakeVibrator()
         controller = FakeHapticFeedbackController(fakeVibrator)
+    }
+
+    @After
+    fun tearDown() {
+        HapticFeedbackManager.resetControllerForTest()
+        HapticFeedbackManager.resetDispatcher()
     }
 
     private fun setHapticsEnabled(enabled: Boolean) {
@@ -119,7 +127,6 @@ class HapticFeedbackTest {
             dev.aleian.pockethid.action.HostOs.WINDOWS, 
             playFeedback = true
         )
-        Thread.sleep(100)
         assertEquals(1, fakeVibrator.vibrateCount)
 
         // Continuous action with playFeedback = false should NOT play haptic
@@ -129,7 +136,6 @@ class HapticFeedbackTest {
             dev.aleian.pockethid.action.HostOs.WINDOWS, 
             playFeedback = false
         )
-        Thread.sleep(100)
         assertEquals(1, fakeVibrator.vibrateCount) // Count remains 1
     }
 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Allows local-LAN HTTP to the optional PocketHID Desktop Voice Companion on Android 9+ (API 28+).
+  All outbound requests are gated fail-closed by DesktopLanBridgeClient.isAllowedLocalHost(),
+  which strictly blocks public IPs, public domains, and HTTP redirects.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

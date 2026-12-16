@@ -1,11 +1,11 @@
 package dev.aleian.pockethid.audio
 
-import dev.aleian.pockethid.model.AppSettings
 import dev.aleian.pockethid.model.SettingsRepository
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
-import java.lang.reflect.Field
 
 class AudioFeedbackTest {
 
@@ -14,8 +14,15 @@ class AudioFeedbackTest {
 
     @Before
     fun setup() {
+        AudioFeedbackManager.setDispatcher(Dispatchers.Unconfined)
         fakeAudioManager = FakeAudioManager()
         controller = FakeAudioFeedbackController(fakeAudioManager)
+    }
+
+    @After
+    fun tearDown() {
+        AudioFeedbackManager.resetControllerForTest()
+        AudioFeedbackManager.resetDispatcher()
     }
 
     private fun setSoundEffectsEnabled(enabled: Boolean) {
@@ -134,7 +141,6 @@ class AudioFeedbackTest {
             dev.aleian.pockethid.action.HostOs.WINDOWS, 
             playFeedback = true
         )
-        Thread.sleep(100)
         assertEquals(1, fakeAudioManager.playCount)
 
         // Continuous action with playFeedback = false should NOT play audio
@@ -144,7 +150,6 @@ class AudioFeedbackTest {
             dev.aleian.pockethid.action.HostOs.WINDOWS, 
             playFeedback = false
         )
-        Thread.sleep(100)
         assertEquals(1, fakeAudioManager.playCount) // Count remains 1
     }
 }

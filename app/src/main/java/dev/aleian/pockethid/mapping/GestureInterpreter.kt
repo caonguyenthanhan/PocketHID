@@ -1,6 +1,8 @@
 package dev.aleian.pockethid.mapping
 
 import dev.aleian.pockethid.model.HidConstants
+import dev.aleian.pockethid.time.MonotonicClock
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,20 +69,26 @@ data class GestureDiagnostics(
     val pointerCount: Int = 0,
     val actionDescription: String = "IDLE",
     val outputShortcut: String = "None",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = SystemMonotonicClock.elapsedRealtimeMs()
 )
 
 object GestureDiagnosticsHub {
     private val _diagnostics = MutableStateFlow(GestureDiagnostics())
     val diagnostics: StateFlow<GestureDiagnostics> = _diagnostics.asStateFlow()
 
-    fun record(gestureType: GestureType, pointerCount: Int, actionDesc: String, output: String) {
+    fun record(
+        gestureType: GestureType,
+        pointerCount: Int,
+        actionDesc: String,
+        output: String,
+        timestamp: Long = SystemMonotonicClock.elapsedRealtimeMs()
+    ) {
         _diagnostics.value = GestureDiagnostics(
             gestureType = gestureType,
             pointerCount = pointerCount,
             actionDescription = actionDesc,
             outputShortcut = output,
-            timestamp = System.currentTimeMillis()
+            timestamp = timestamp
         )
     }
 }
@@ -99,7 +107,8 @@ class GestureInterpreter(
     var pinchZoomEnabled: Boolean = true,
     var pinchThresholdPx: Float = 35.0f,
     var pinchStepThresholdPx: Float = 36.0f,
-    var pinchRateLimitMs: Long = 85L
+    var pinchRateLimitMs: Long = 85L,
+    private val clock: MonotonicClock = SystemMonotonicClock
 ) {
     private var accumulatedScrollY = 0f
     private var accumulatedScrollX = 0f
@@ -107,7 +116,7 @@ class GestureInterpreter(
 
     // State machine tracking
     private var touchDownTime = 0L
-    private var lastTapTime = 0L
+    private var lastTapTime: Long? = null
     private var startX = 0f
     private var startY = 0f
     private var lastX = 0f
@@ -127,7 +136,7 @@ class GestureInterpreter(
     private var initialCenterY = 0f
     private var lastCenterX = 0f
     private var lastCenterY = 0f
-    private var lastZoomTime = 0L
+    private var lastZoomTime: Long? = null
 
     fun applyAcceleration(dx: Float, dy: Float): Pair<Int, Int> {
         val speed = hypot(dx, dy)
@@ -190,7 +199,8 @@ class GestureInterpreter(
         secondX: Float = 0f,
         secondY: Float = 0f
     ): GestureType {
-        touchDownTime = System.currentTimeMillis()
+        val now = clock.elapsedRealtimeMs()
+        touchDownTime = now
         startX = x
         startY = y
         lastX = x
@@ -216,13 +226,19 @@ class GestureInterpreter(
             accumulatedPinchDelta = 0f
         }
 
-        // Tap and hold detection: if user taps again within 250ms of a previous tap
-        val now = System.currentTimeMillis()
-        if (pointerCount == 1 && (now - lastTapTime) < 280) {
+        // Tap and hold detection: if user taps again within 280ms of a previous tap
+        val prevTapTime = lastTapTime
+        if (pointerCount == 1 && prevTapTime != null && (now - prevTapTime) < 280L) {
             val dist = hypot(x - startX, y - startY)
             if (dist < 30) {
                 isTapAndHoldActive = true
-                GestureDiagnosticsHub.record(GestureType.ONE_FINGER_DRAG, 1, "Tap + Hold Initiated", "MOUSE_LEFT DOWN")
+                GestureDiagnosticsHub.record(
+                    GestureType.ONE_FINGER_DRAG,
+                    1,
+                    "Tap + Hold Initiated",
+                    "MOUSE_LEFT DOWN",
+                    timestamp = now
+                )
                 return GestureType.ONE_FINGER_DRAG
             }
         }
@@ -298,7 +314,13 @@ class GestureInterpreter(
                         GestureType.FOUR_FINGER_SWIPE_DOWN -> "WIN + D (Show Desktop)"
                         else -> "None"
                     }
-                    GestureDiagnosticsHub.record(gesture, 4, "4-Finger Swipe", shortcutDesc)
+                    GestureDiagnosticsHub.record(
+                        gesture,
+                        4,
+                        "4-Finger Swipe",
+                        shortcutDesc,
+                        timestamp = clock.elapsedRealtimeMs()
+                    )
                     return Pair(gesture, null)
                 }
             }
@@ -324,7 +346,13 @@ class GestureInterpreter(
                         GestureType.THREE_FINGER_SWIPE_DOWN -> "WIN + D (Show Desktop)"
                         else -> "None"
                     }
-                    GestureDiagnosticsHub.record(gesture, 3, "3-Finger Swipe", shortcutDesc)
+                    GestureDiagnosticsHub.record(
+                        gesture,
+                        3,
+                        "3-Finger Swipe",
+                        shortcutDesc,
+                        timestamp = clock.elapsedRealtimeMs()
+                    )
                     return Pair(gesture, null)
                 }
             }
@@ -374,8 +402,9 @@ class GestureInterpreter(
                     lastSpan = curSpan
                     accumulatedPinchDelta += deltaSpan
 
-                    val now = System.currentTimeMillis()
-                    if (now - lastZoomTime >= pinchRateLimitMs) {
+                    val now = clock.elapsedRealtimeMs()
+                    val prevZoomTime = lastZoomTime
+                    if (prevZoomTime == null || (now - prevZoomTime) >= pinchRateLimitMs) {
                         if (accumulatedPinchDelta >= pinchStepThresholdPx) {
                             accumulatedPinchDelta = 0f
                             lastZoomTime = now
@@ -383,7 +412,8 @@ class GestureInterpreter(
                                 GestureType.TWO_FINGER_PINCH_OUT,
                                 2,
                                 "Pinch Out",
-                                "ZOOM_IN"
+                                "ZOOM_IN",
+                                timestamp = now
                             )
                             return Pair(GestureType.TWO_FINGER_PINCH_OUT, null)
                         } else if (accumulatedPinchDelta <= -pinchStepThresholdPx) {
@@ -393,7 +423,8 @@ class GestureInterpreter(
                                 GestureType.TWO_FINGER_PINCH_IN,
                                 2,
                                 "Pinch In",
-                                "ZOOM_OUT"
+                                "ZOOM_OUT",
+                                timestamp = now
                             )
                             return Pair(GestureType.TWO_FINGER_PINCH_IN, null)
                         }
@@ -455,7 +486,8 @@ class GestureInterpreter(
     }
 
     fun onTouchUp(endX: Float, endY: Float): GestureType {
-        val elapsed = System.currentTimeMillis() - touchDownTime
+        val now = clock.elapsedRealtimeMs()
+        val elapsed = now - touchDownTime
         val dist = hypot(endX - startX, endY - startY)
         val finalPointers = maxPointers
 
@@ -465,15 +497,27 @@ class GestureInterpreter(
             when (finalPointers) {
                 1 -> {
                     if (elapsed < 240 && dist < 25f && !hasMovedBeyondDeadzone) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastTapTime < 280) {
+                        val prevTapTime = lastTapTime
+                        if (prevTapTime != null && (now - prevTapTime) < 280L) {
                             recognizedGesture = GestureType.ONE_FINGER_DOUBLE_TAP
-                            lastTapTime = 0L
-                            GestureDiagnosticsHub.record(recognizedGesture, 1, "Double Tap", "DOUBLE_LEFT_CLICK")
+                            lastTapTime = null
+                            GestureDiagnosticsHub.record(
+                                recognizedGesture,
+                                1,
+                                "Double Tap",
+                                "DOUBLE_LEFT_CLICK",
+                                timestamp = now
+                            )
                         } else {
                             recognizedGesture = GestureType.ONE_FINGER_TAP
                             lastTapTime = now
-                            GestureDiagnosticsHub.record(recognizedGesture, 1, "Tap", "LEFT_CLICK")
+                            GestureDiagnosticsHub.record(
+                                recognizedGesture,
+                                1,
+                                "Tap",
+                                "LEFT_CLICK",
+                                timestamp = now
+                            )
                         }
                     }
                 }
@@ -481,19 +525,37 @@ class GestureInterpreter(
                     // Suppress right-click tap if touch was recognized as pinch
                     if (twoFingerMode != TwoFingerMode.PINCHING && elapsed < 260 && dist < 30f) {
                         recognizedGesture = GestureType.TWO_FINGER_TAP
-                        GestureDiagnosticsHub.record(recognizedGesture, 2, "2-Finger Tap", "RIGHT_CLICK")
+                        GestureDiagnosticsHub.record(
+                            recognizedGesture,
+                            2,
+                            "2-Finger Tap",
+                            "RIGHT_CLICK",
+                            timestamp = now
+                        )
                     }
                 }
                 3 -> {
                     if (elapsed < 320 && dist < 35f) {
                         recognizedGesture = GestureType.THREE_FINGER_TAP
-                        GestureDiagnosticsHub.record(recognizedGesture, 3, "3-Finger Tap", "MIDDLE_CLICK")
+                        GestureDiagnosticsHub.record(
+                            recognizedGesture,
+                            3,
+                            "3-Finger Tap",
+                            "MIDDLE_CLICK",
+                            timestamp = now
+                        )
                     }
                 }
                 4 -> {
                     if (elapsed < 320 && dist < 40f) {
                         recognizedGesture = GestureType.FOUR_FINGER_TAP
-                        GestureDiagnosticsHub.record(recognizedGesture, 4, "4-Finger Tap", "OPEN_COMMAND_DECK")
+                        GestureDiagnosticsHub.record(
+                            recognizedGesture,
+                            4,
+                            "4-Finger Tap",
+                            "OPEN_COMMAND_DECK",
+                            timestamp = now
+                        )
                     }
                 }
             }

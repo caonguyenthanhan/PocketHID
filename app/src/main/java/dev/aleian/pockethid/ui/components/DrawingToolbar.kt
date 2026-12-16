@@ -8,8 +8,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -196,10 +194,14 @@ fun FloatingTabletToolbar(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(DarkSurfaceVariant)
-                            .clickable {
-                                performHaptic()
-                                tabletController.cycleStrokeWidth()
-                            }
+                            .pocketClickable(
+                                onClickLabel = "Select stroke width ${state.strokeWidth.toInt()}dp",
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    performHaptic()
+                                    tabletController.cycleStrokeWidth()
+                                }
+                            )
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -258,10 +260,14 @@ fun FloatingTabletToolbar(
                                             color = if (isSelected) CyanAccent else Color(0x33FFFFFF),
                                             shape = CircleShape
                                         )
-                                        .clickable {
-                                            performHaptic()
-                                            tabletController.setColor(color)
-                                        }
+                                        .pocketClickable(
+                                            onClickLabel = "Select color ${color.displayName}",
+                                            enforceMinTouchTarget = false,
+                                            onClick = {
+                                                performHaptic()
+                                                tabletController.setColor(color)
+                                            }
+                                        )
                                 )
                             }
                         }
@@ -274,10 +280,18 @@ fun FloatingTabletToolbar(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(DarkSurfaceVariant)
-                            .clickable {
-                                performHaptic()
-                                tabletController.toggleTargetMode()
-                            }
+                            .pocketClickable(
+                                onClickLabel = if (targetMode == DrawingTargetMode.ABSOLUTE_TABLET) {
+                                    "Switch to relative mouse mode"
+                                } else {
+                                    "Switch to absolute tablet mode"
+                                },
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    performHaptic()
+                                    tabletController.toggleTargetMode()
+                                }
+                            )
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -302,10 +316,15 @@ fun FloatingTabletToolbar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = state.strokes.isNotEmpty()) {
-                                performHaptic()
-                                tabletController.requestClear()
-                            }
+                            .pocketClickable(
+                                onClickLabel = "Clear local preview",
+                                enabled = state.strokes.isNotEmpty(),
+                                enforceMinTouchTarget = false,
+                                onClick = {
+                                    performHaptic()
+                                    tabletController.requestClear()
+                                }
+                            )
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -330,15 +349,19 @@ fun FloatingTabletToolbar(
             // COLLAPSED FLOATING ACTION BUTTON
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .shadow(8.dp, CircleShape)
                     .clip(CircleShape)
                     .background(if (isExpanded) CyanAccent else CardBackground)
                     .border(1.5.dp, if (isExpanded) DarkSurface else CyanAccent, CircleShape)
-                    .clickable {
-                        performHaptic()
-                        tabletController.toggleToolbar()
-                    },
+                    .pocketClickable(
+                        onClickLabel = if (isExpanded) "Collapse drawing tools" else "Expand drawing tools",
+                        enforceMinTouchTarget = true,
+                        onClick = {
+                            performHaptic()
+                            tabletController.toggleToolbar()
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -418,7 +441,11 @@ private fun CompactToolButton(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) CyanAccent else DarkSurfaceVariant)
-            .clickable(onClick = onClick)
+            .pocketClickable(
+                onClickLabel = "Select $title tool",
+                enforceMinTouchTarget = false,
+                onClick = onClick
+            )
             .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
@@ -451,7 +478,12 @@ private fun CompactActionButton(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(DarkSurfaceVariant)
-            .clickable(enabled = enabled, onClick = onClick)
+            .pocketClickable(
+                onClickLabel = title,
+                enabled = enabled,
+                enforceMinTouchTarget = false,
+                onClick = onClick
+            )
             .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically

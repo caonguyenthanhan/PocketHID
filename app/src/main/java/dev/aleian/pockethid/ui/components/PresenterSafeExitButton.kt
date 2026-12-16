@@ -33,6 +33,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.model.AppLanguage
 import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.presenter.PresenterExitSafety
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import dev.aleian.pockethid.ui.theme.AccentRed
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurfaceVariant
@@ -67,10 +70,10 @@ fun PresenterSafeExitButton(
     // Hold loop updates progress continuously while finger is down
     LaunchedEffect(isPressed) {
         if (isPressed) {
-            val startTime = System.currentTimeMillis()
+            val startTime = SystemMonotonicClock.elapsedRealtimeMs()
             safety.onPointerDown(startTime)
             while (isPressed) {
-                val now = System.currentTimeMillis()
+                val now = SystemMonotonicClock.elapsedRealtimeMs()
                 val progress = safety.computeProgress(now)
                 holdProgress = progress
                 if (safety.isHoldComplete(now)) {
@@ -107,6 +110,9 @@ fun PresenterSafeExitButton(
                 if (isPressed) AccentRed else DarkBorder,
                 RoundedCornerShape(8.dp)
             )
+            .semantics {
+                contentDescription = PocketStrings.presenterExitSafe(language)
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -117,7 +123,7 @@ fun PresenterSafeExitButton(
                         val event = awaitPointerEvent()
                     } while (event.changes.any { it.id == down.id && it.pressed })
 
-                    val wasComplete = safety.isHoldComplete(System.currentTimeMillis())
+                    val wasComplete = safety.isHoldComplete(SystemMonotonicClock.elapsedRealtimeMs())
                     if (!wasComplete && isPressed) {
                         showTapHint = true
                     }

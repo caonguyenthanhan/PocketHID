@@ -1,8 +1,30 @@
+import org.gradle.api.GradleException
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+fun resolveSigningProperty(name: String): String? =
+    (project.findProperty(name) as? String)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(name)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFilePath = resolveSigningProperty("POCKETHID_RELEASE_STORE_FILE")
+val releaseStorePassword = resolveSigningProperty("POCKETHID_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = resolveSigningProperty("POCKETHID_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = resolveSigningProperty("POCKETHID_RELEASE_KEY_PASSWORD")
+
+val releaseStoreFileObj = releaseStoreFilePath?.let { path ->
+    val candidate = file(path)
+    if (candidate.exists()) candidate else rootProject.file(path)
+}
+val hasReleaseSigning = releaseStoreFileObj != null &&
+    releaseStoreFileObj.exists() &&
+    releaseStoreFileObj.isFile &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
 
 android {
     namespace = "dev.aleian.pockethid"
@@ -12,15 +34,29 @@ android {
         applicationId = "dev.aleian.pockethid"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = releaseStoreFileObj
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -36,6 +72,36 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val guardedReleaseTaskSuffixes = setOf(
+        "assembleRelease",
+        "bundleRelease",
+        "packageRelease",
+        "signReleaseBundle"
+    )
+    val hasReleaseArtifactTask = allTasks.any { task ->
+        guardedReleaseTaskSuffixes.any { suffix -> task.name.endsWith(suffix) }
+    }
+    if (hasReleaseArtifactTask && !hasReleaseSigning) {
+        val missingDetails = buildList {
+            if (releaseStoreFilePath == null) {
+                add("POCKETHID_RELEASE_STORE_FILE (not set)")
+            } else if (releaseStoreFileObj == null || !releaseStoreFileObj.exists() || !releaseStoreFileObj.isFile) {
+                add("POCKETHID_RELEASE_STORE_FILE (file not found: $releaseStoreFilePath)")
+            }
+            if (releaseStorePassword == null) add("POCKETHID_RELEASE_STORE_PASSWORD")
+            if (releaseKeyAlias == null) add("POCKETHID_RELEASE_KEY_ALIAS")
+            if (releaseKeyPassword == null) add("POCKETHID_RELEASE_KEY_PASSWORD")
+        }
+        throw GradleException(
+            "Release signing is required for release builds (fail-closed guard). " +
+                "Missing or invalid Gradle properties / environment variables: ${missingDetails.joinToString(", ")}. " +
+                "Provide POCKETHID_RELEASE_STORE_FILE, POCKETHID_RELEASE_STORE_PASSWORD, " +
+                "POCKETHID_RELEASE_KEY_ALIAS, and POCKETHID_RELEASE_KEY_PASSWORD via -P flags, gradle.properties, or environment variables."
+        )
     }
 }
 

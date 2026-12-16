@@ -5,7 +5,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -41,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -68,6 +69,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.model.ConnectionState
+import dev.aleian.pockethid.model.PocketStrings
+import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
 import dev.aleian.pockethid.ui.theme.DarkSurfaceVariant
@@ -105,6 +108,9 @@ fun TopCommandBar(
     onToggleFocusLock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val settings by SettingsRepository.settings.collectAsState()
+    val lang = settings.language
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -151,7 +157,11 @@ fun TopCommandBar(
                 .clip(RoundedCornerShape(16.dp))
                 .background(DarkSurfaceVariant)
                 .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
-                .clickable(onClick = onHostClick)
+                .pocketClickable(
+                    onClickLabel = PocketStrings.a11yOpenHostPairing(lang),
+                    enforceMinTouchTarget = false,
+                    onClick = onHostClick
+                )
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -242,6 +252,8 @@ fun FocusLockButton(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val settings by SettingsRepository.settings.collectAsState()
+    val lang = settings.language
     val cyanAccent = Color(0xFF00E5FF)
     val borderColor = if (isLocked) cyanAccent else DarkBorder
     val bgColor = if (isLocked) cyanAccent.copy(alpha = 0.15f) else DarkSurfaceVariant
@@ -253,7 +265,11 @@ fun FocusLockButton(
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-            .clickable(onClick = onToggle)
+            .pocketClickable(
+                onClickLabel = PocketStrings.a11yToggleFocusLock(lang),
+                enforceMinTouchTarget = false,
+                onClick = onToggle
+            )
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -326,11 +342,15 @@ fun DeckModeSwitcher(
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(4.dp))
                         .background(animBg)
-                        .clickable {
-                            if (FocusLockController.canSwitchMode()) {
-                                onSelectMode(index)
+                        .pocketClickable(
+                            onClickLabel = PocketStrings.a11ySwitchMode(settings.language, title),
+                            enforceMinTouchTarget = false,
+                            onClick = {
+                                if (FocusLockController.canSwitchMode()) {
+                                    onSelectMode(index)
+                                }
                             }
-                        },
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -357,6 +377,8 @@ fun SubModeSelector(
     onSelectSubMode: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val settings by SettingsRepository.settings.collectAsState()
+    val lang = settings.language
     val subModes = listOf("TYPE", "SHORTCUTS", "MEDIA", "SYSTEM", "F-KEYS", "NUMPAD")
 
     Row(
@@ -374,7 +396,11 @@ fun SubModeSelector(
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (isSelected) DarkSurface else Color.Transparent)
-                    .clickable { onSelectSubMode(index) }
+                    .pocketClickable(
+                        onClickLabel = PocketStrings.a11ySwitchMode(lang, name),
+                        enforceMinTouchTarget = false,
+                        onClick = { onSelectSubMode(index) }
+                    )
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -416,6 +442,8 @@ fun DeckKey(
         Modifier.combinedClickable(
             interactionSource = interactionSource,
             indication = null,
+            onClickLabel = text,
+            role = Role.Button,
             onClick = {
                 if (hapticFeedback) {
                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -430,7 +458,9 @@ fun DeckKey(
             }
         )
     } else {
-        Modifier.clickable(
+        Modifier.pocketClickable(
+            onClickLabel = text,
+            enforceMinTouchTarget = false,
             interactionSource = interactionSource,
             indication = null,
             onClick = {
@@ -562,12 +592,16 @@ fun ThumbModifierKey(
             .clip(RoundedCornerShape(5.dp))
             .background(bgColor as Color)
             .border(1.dp, borderColor as Color, RoundedCornerShape(5.dp))
-            .clickable {
-                if (hapticFeedback) {
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            .pocketClickable(
+                onClickLabel = "Toggle $label modifier",
+                enforceMinTouchTarget = false,
+                onClick = {
+                    if (hapticFeedback) {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    }
+                    onClick()
                 }
-                onClick()
-            }
+            )
             .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -616,12 +650,16 @@ fun DeckLegendKey(
     val actualBg = if (isPressed) PrimaryBlue.copy(alpha = 0.25f) else containerColor
     val actualBorder = if (isPressed) PrimaryBlue else DarkBorder
 
+    val keyLabel = legend.resolveActiveLabel(isShiftActive, isCapsLockActive)
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(actualBg)
             .border(1.dp, actualBorder, RoundedCornerShape(6.dp))
-            .clickable(
+            .pocketClickable(
+                onClickLabel = "Key $keyLabel",
+                enforceMinTouchTarget = false,
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = {
@@ -727,12 +765,16 @@ fun CapsLockKey(
             .clip(RoundedCornerShape(6.dp))
             .background(containerBg)
             .border(1.dp, borderColor, RoundedCornerShape(6.dp))
-            .clickable {
-                if (hapticFeedback) {
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            .pocketClickable(
+                onClickLabel = "Toggle Caps Lock",
+                enforceMinTouchTarget = false,
+                onClick = {
+                    if (hapticFeedback) {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    }
+                    onClick()
                 }
-                onClick()
-            },
+            ),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -794,6 +836,7 @@ fun NaturalThumbArrowPad(
             Spacer(modifier = Modifier.weight(1f))
             ArrowPadKey(
                 icon = Icons.Default.ArrowDropUp,
+                label = "Up arrow",
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -810,6 +853,7 @@ fun NaturalThumbArrowPad(
         ) {
             ArrowPadKey(
                 icon = Icons.Default.ArrowLeft,
+                label = "Left arrow",
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -817,6 +861,7 @@ fun NaturalThumbArrowPad(
 
             ArrowPadKey(
                 icon = Icons.Default.ArrowDropDown,
+                label = "Down arrow",
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -824,6 +869,7 @@ fun NaturalThumbArrowPad(
 
             ArrowPadKey(
                 icon = Icons.Default.ArrowRight,
+                label = "Right arrow",
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -835,6 +881,7 @@ fun NaturalThumbArrowPad(
 @Composable
 private fun ArrowPadKey(
     icon: ImageVector,
+    label: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -843,12 +890,16 @@ private fun ArrowPadKey(
             .clip(RoundedCornerShape(4.dp))
             .background(SurfaceCard)
             .border(1.dp, DarkBorder, RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick),
+            .pocketClickable(
+                onClickLabel = label,
+                enforceMinTouchTarget = false,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
+            contentDescription = label,
             tint = TextPrimary,
             modifier = Modifier.size(18.dp)
         )

@@ -94,6 +94,17 @@ object ActionResolver {
                 }
             }
 
+            is PocketAction.SystemAction.DesktopVoiceToggle -> when (hostOs) {
+                HostOs.MACOS -> ActionExecutionPlan.KeyStroke(
+                    HidConstants.KEY_SPACE,
+                    (HidConstants.MOD_LEFT_GUI.toInt() or HidConstants.MOD_LEFT_ALT.toInt()).toByte()
+                )
+                HostOs.WINDOWS, HostOs.LINUX -> ActionExecutionPlan.KeyStroke(
+                    HidConstants.KEY_SPACE,
+                    (HidConstants.MOD_LEFT_CTRL.toInt() or HidConstants.MOD_LEFT_ALT.toInt()).toByte()
+                )
+            }
+
             // --- Navigation & Virtual Desktops ---
             is PocketAction.NavAction.DesktopNext -> when (hostOs) {
                 HostOs.WINDOWS -> ActionExecutionPlan.KeyStroke(

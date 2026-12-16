@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.model.ConnectionState
+import dev.aleian.pockethid.model.PocketStrings
+import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.ui.theme.AccentAmber
 import dev.aleian.pockethid.ui.theme.AccentGreen
 import dev.aleian.pockethid.ui.theme.AccentRed
@@ -59,6 +61,9 @@ fun ConnectionBar(
     onRotateClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val settings by SettingsRepository.settings.collectAsState()
+    val lang = settings.language
+
     val (statusColor, statusText, hostName) = when (state) {
         is ConnectionState.Connected -> {
             val name = state.device.name ?: state.device.address
@@ -99,7 +104,10 @@ fun ConnectionBar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .weight(1f)
-                    .clickable { onPairClick() }
+                    .pocketClickable(
+                        onClickLabel = PocketStrings.a11yOpenHostPairing(lang),
+                        onClick = onPairClick
+                    )
             ) {
                 // Status dot with subtle glow
                 Box(
@@ -169,15 +177,18 @@ fun ConnectionBar(
 
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(DarkBorder)
-                        .clickable { onRotateClick() },
+                        .pocketClickable(
+                            onClickLabel = PocketStrings.a11yRotateScreen(lang),
+                            onClick = onRotateClick
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.ScreenRotation,
-                        contentDescription = "Rotate Screen",
+                        contentDescription = PocketStrings.a11yRotateScreen(lang),
                         tint = PrimaryBlue,
                         modifier = Modifier.size(18.dp)
                     )
@@ -187,15 +198,18 @@ fun ConnectionBar(
 
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(DarkBorder)
-                        .clickable { onSettingsClick() },
+                        .pocketClickable(
+                            onClickLabel = PocketStrings.a11yOpenSettings(lang),
+                            onClick = onSettingsClick
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = androidx.compose.material.icons.Icons.Default.Tune,
-                        contentDescription = "Settings",
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = PocketStrings.a11yOpenSettings(lang),
                         tint = PrimaryBlue,
                         modifier = Modifier.size(18.dp)
                     )

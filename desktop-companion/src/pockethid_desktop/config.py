@@ -1,0 +1,347 @@
+"""Configuration management for PocketHID Desktop Companion.
+
+Handles loading, strict validation, environment variable overrides, and atomic
+persistence of ``~/.pockethid/desktop_config.json``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+from typing import Any, Mapping
+
+VALID_STT_BACKENDS: frozenset[str] = frozenset({"faster_whisper", "openai_compatible"})
+VALID_LANGUAGES: frozenset[str] = frozenset({"vi", "en", "auto"})
+
+MIN_PORT: int = 1024
+MAX_PORT: int = 65535
+MIN_RECORD_SECONDS: int = 5
+MAX_RECORD_SECONDS: int = 120
+MIN_SAMPLE_RATE: int = 8000
+MAX_SAMPLE_RATE: int = 48000
+
+DEFAULT_HOTKEY: str = "ctrl+alt+space"
+DEFAULT_LANGUAGE: str = "vi"
+DEFAULT_STT_BACKEND: str = "faster_whisper"
+DEFAULT_WHISPER_MODEL: str = "small"
+DEFAULT_WHISPER_DEVICE: str = "auto"
+DEFAULT_WHISPER_COMPUTE_TYPE: str = "int8"
+DEFAULT_MAX_RECORD_SECONDS: int = 45
+DEFAULT_SAMPLE_RATE: int = 16000
+DEFAULT_LAN_PORT: int = 8765
+DEFAULT_API_BASE_URL: str = "https://api.openai.com/v1"
+DEFAULT_API_MODEL: str = "whisper-1"
+
+_TRUTHY_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+_FALSY_VALUES: frozenset[str] = frozenset({"0", "false", "no", "off"})
+
+
+def default_config_path() -> Path:
+    """Return the default configuration file path under the user's home directory."""
+    return Path.home() / ".pockethid" / "desktop_config.json"
+
+
+def generate_lan_token() -> str:
+    """Generate a cryptographically strong 32-character lowercase hex token."""
+    return secrets.token_hex(16)
+
+
+def get_local_lan_ip() -> str:
+    """Best-effort detection of this PC's primary LAN IPv4 address.
+
+    Does not transmit network packets; falls back to ``127.0.0.1`` when offline.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        return str(ip) if ip else "127.0.0.1"
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        sock.close()
+
+
+def _parse_bool(value: str, env_name: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in _TRUTHY_VALUES:
+        return True
+    if normalized in _FALSY_VALUES:
+        return False
+    raise ValueError(
+        f"Invalid boolean value {value!r} for {env_name}; expected true/false or 1/0."
+    )
+
+
+def _parse_int(value: str, env_name: str) -> int:
+    try:
+        return int(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"Invalid integer value {value!r} for {env_name}.") from exc
+
+
+def _validate_strict_int(value: Any, field_name: str, minimum: int, maximum: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field_name} must be an integer, got {type(value).__name__}.")
+    if not (minimum <= value <= maximum):
+        raise ValueError(
+            f"{field_name} must be between {minimum} and {maximum}, got {value}."
+        )
+
+
+@dataclass
+class DesktopConfig:
+    """Validated runtime configuration for PocketHID Desktop Companion.
+
+    Attributes:
+        hotkey: Windows global hotkey combo to toggle PC mic recording.
+        language: Transcription language (``"vi"``, ``"en"``, or ``"auto"``).
+        stt_backend: Speech-to-text backend (``"faster_whisper"`` or ``"openai_compatible"``).
+        whisper_model: Model name/size passed to ``faster-whisper`` (e.g. ``"small"``).
+        whisper_device: Compute device for ``faster-whisper`` (``"auto"``, ``"cpu"``, ``"cuda"``).
+        whisper_compute_type: Quantization mode for ``faster-whisper`` (e.g. ``"int8"``).
+        max_record_seconds: Hard upper limit per recording session in seconds (5..120).
+        sample_rate: Microphone capture sample rate in Hz (default 16000).
+        auto_voice_commands: Whether to interpret recognized VI/EN voice commands.
+        append_trailing_space: Whether to append a trailing space after dictated text.
+        show_floating_pill: Whether to display the non-activating floating mic pill.
+        lan_enabled: Opt-in toggle for the local HTTP LAN bridge.
+        lan_bind_host: Host/IP to bind the LAN server (defaults to ``127.0.0.1`` when
+            disabled or ``0.0.0.0`` when explicitly enabled).
+        lan_port: TCP port for the LAN HTTP bridge (1024..65535).
+        lan_token: Shared secret required in ``X-PocketHID-Token`` header.
+        api_base_url: Base URL for OpenAI-compatible ``/audio/transcriptions`` fallback.
+        api_key: API key for OpenAI-compatible STT fallback (never hardcoded).
+        api_model: Remote transcription model name for OpenAI-compatible STT fallback.
+    """
+
+    hotkey: str = DEFAULT_HOTKEY
+    language: str = DEFAULT_LANGUAGE
+    stt_backend: str = DEFAULT_STT_BACKEND
+    whisper_model: str = DEFAULT_WHISPER_MODEL
+    whisper_device: str = DEFAULT_WHISPER_DEVICE
+    whisper_compute_type: str = DEFAULT_WHISPER_COMPUTE_TYPE
+    max_record_seconds: int = DEFAULT_MAX_RECORD_SECONDS
+    sample_rate: int = DEFAULT_SAMPLE_RATE
+    auto_voice_commands: bool = True
+    append_trailing_space: bool = False
+    show_floating_pill: bool = True
+    lan_enabled: bool = False
+    lan_bind_host: str = ""
+    lan_port: int = DEFAULT_LAN_PORT
+    lan_token: str = ""
+    api_base_url: str = DEFAULT_API_BASE_URL
+    api_key: str = ""
+    api_model: str = DEFAULT_API_MODEL
+
+    def __post_init__(self) -> None:
+        self.hotkey = self.hotkey.strip()
+        self.language = self.language.strip().lower()
+        self.stt_backend = self.stt_backend.strip().lower()
+        self.whisper_model = self.whisper_model.strip()
+        self.whisper_device = self.whisper_device.strip()
+        self.whisper_compute_type = self.whisper_compute_type.strip()
+        self.lan_bind_host = self.lan_bind_host.strip()
+        self.lan_token = self.lan_token.strip()
+        self.api_base_url = self.api_base_url.strip().rstrip("/")
+        self.api_key = self.api_key.strip()
+        self.api_model = self.api_model.strip()
+
+        if not self.lan_bind_host:
+            self.lan_bind_host = "0.0.0.0" if self.lan_enabled else "127.0.0.1"
+
+        self.validate()
+
+    def validate(self) -> None:
+        """Validate all configuration invariants, raising ValueError on violation."""
+        if not self.hotkey:
+            raise ValueError("hotkey must not be empty.")
+        if self.language not in VALID_LANGUAGES:
+            raise ValueError(
+                f"language must be one of {sorted(VALID_LANGUAGES)}, got {self.language!r}."
+            )
+        if self.stt_backend not in VALID_STT_BACKENDS:
+            raise ValueError(
+                f"stt_backend must be one of {sorted(VALID_STT_BACKENDS)}, "
+                f"got {self.stt_backend!r}."
+            )
+        if not self.whisper_model:
+            raise ValueError("whisper_model must not be empty.")
+        if not self.whisper_device:
+            raise ValueError("whisper_device must not be empty.")
+        if not self.whisper_compute_type:
+            raise ValueError("whisper_compute_type must not be empty.")
+        _validate_strict_int(
+            self.max_record_seconds,
+            "max_record_seconds",
+            MIN_RECORD_SECONDS,
+            MAX_RECORD_SECONDS,
+        )
+        _validate_strict_int(
+            self.sample_rate,
+            "sample_rate",
+            MIN_SAMPLE_RATE,
+            MAX_SAMPLE_RATE,
+        )
+        _validate_strict_int(self.lan_port, "lan_port", MIN_PORT, MAX_PORT)
+        if not isinstance(self.lan_enabled, bool):
+            raise ValueError("lan_enabled must be a boolean.")
+        if not self.lan_bind_host:
+            raise ValueError("lan_bind_host must not be empty.")
+        if not (
+            self.api_base_url.startswith("http://")
+            or self.api_base_url.startswith("https://")
+        ):
+            raise ValueError(
+                f"api_base_url must start with http:// or https://, got {self.api_base_url!r}."
+            )
+        if not self.api_model:
+            raise ValueError("api_model must not be empty.")
+
+    def ensure_lan_token(self) -> str:
+        """Ensure ``lan_token`` is populated with a strong 32-char hex secret."""
+        if not self.lan_token:
+            self.lan_token = generate_lan_token()
+        return self.lan_token
+
+    def set_lan_enabled(self, enabled: bool) -> None:
+        """Update ``lan_enabled`` and adjust default loopback/wildcard bind host."""
+        self.lan_enabled = bool(enabled)
+        if self.lan_enabled and self.lan_bind_host == "127.0.0.1":
+            self.lan_bind_host = "0.0.0.0"
+        elif not self.lan_enabled and self.lan_bind_host == "0.0.0.0":
+            self.lan_bind_host = "127.0.0.1"
+        self.validate()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize configuration to a JSON-compatible dictionary."""
+        return asdict(self)
+
+    def to_safe_dict(self) -> dict[str, Any]:
+        """Serialize configuration with secret fields masked for logs/diagnostics."""
+        data = self.to_dict()
+        data["api_key"] = "***" if self.api_key else ""
+        data["lan_token"] = (
+            f"{self.lan_token[:4]}...{self.lan_token[-4:]}"
+            if len(self.lan_token) >= 8
+            else ("***" if self.lan_token else "")
+        )
+        return data
+
+
+def load_config(
+    config_path: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> DesktopConfig:
+    """Load configuration from JSON file and apply ``POCKETHID_*`` environment overrides.
+
+    Args:
+        config_path: Optional explicit path to config JSON. Defaults to
+            ``~/.pockethid/desktop_config.json``.
+        env: Optional environment variable mapping. Defaults to ``os.environ``.
+
+    Returns:
+        A validated ``DesktopConfig`` instance.
+
+    Raises:
+        ValueError: If the JSON file is malformed or any config/env value is invalid.
+    """
+    path = config_path if config_path is not None else default_config_path()
+    environ = os.environ if env is None else env
+
+    raw_data: dict[str, Any] = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Failed to parse config file {path}: {exc}") from exc
+        if not isinstance(loaded, dict):
+            raise ValueError(f"Config file {path} must contain a JSON object.")
+        raw_data.update(loaded)
+
+    known_fields = set(DesktopConfig.__dataclass_fields__.keys())
+    filtered: dict[str, Any] = {k: v for k, v in raw_data.items() if k in known_fields}
+
+    # Apply environment variable overrides
+    str_env_map = {
+        "POCKETHID_HOTKEY": "hotkey",
+        "POCKETHID_LANGUAGE": "language",
+        "POCKETHID_STT_BACKEND": "stt_backend",
+        "POCKETHID_WHISPER_MODEL": "whisper_model",
+        "POCKETHID_WHISPER_DEVICE": "whisper_device",
+        "POCKETHID_WHISPER_COMPUTE_TYPE": "whisper_compute_type",
+        "POCKETHID_LAN_BIND_HOST": "lan_bind_host",
+        "POCKETHID_LAN_TOKEN": "lan_token",
+        "POCKETHID_API_KEY": "api_key",
+        "POCKETHID_API_BASE_URL": "api_base_url",
+        "POCKETHID_API_MODEL": "api_model",
+    }
+    for env_key, field_name in str_env_map.items():
+        if env_key in environ and environ[env_key].strip() != "":
+            filtered[field_name] = environ[env_key].strip()
+
+    if "POCKETHID_LAN_PORT" in environ and environ["POCKETHID_LAN_PORT"].strip() != "":
+        filtered["lan_port"] = _parse_int(
+            environ["POCKETHID_LAN_PORT"], "POCKETHID_LAN_PORT"
+        )
+
+    if (
+        "POCKETHID_MAX_RECORD_SECONDS" in environ
+        and environ["POCKETHID_MAX_RECORD_SECONDS"].strip() != ""
+    ):
+        filtered["max_record_seconds"] = _parse_int(
+            environ["POCKETHID_MAX_RECORD_SECONDS"], "POCKETHID_MAX_RECORD_SECONDS"
+        )
+
+    explicit_bind_host = (
+        "POCKETHID_LAN_BIND_HOST" in environ
+        and environ["POCKETHID_LAN_BIND_HOST"].strip() != ""
+    )
+    if (
+        "POCKETHID_LAN_ENABLED" in environ
+        and environ["POCKETHID_LAN_ENABLED"].strip() != ""
+    ):
+        lan_enabled = _parse_bool(
+            environ["POCKETHID_LAN_ENABLED"], "POCKETHID_LAN_ENABLED"
+        )
+        filtered["lan_enabled"] = lan_enabled
+        if not explicit_bind_host:
+            current_host = str(filtered.get("lan_bind_host", "")).strip()
+            if lan_enabled and current_host in ("", "127.0.0.1"):
+                filtered["lan_bind_host"] = "0.0.0.0"
+            elif not lan_enabled and current_host in ("", "0.0.0.0"):
+                filtered["lan_bind_host"] = "127.0.0.1"
+
+    return DesktopConfig(**filtered)
+
+
+def save_config(
+    config: DesktopConfig,
+    config_path: Path | None = None,
+) -> DesktopConfig:
+    """Validate and atomically save configuration to disk.
+
+    Automatically generates a 32-character hex ``lan_token`` if empty before saving.
+
+    Args:
+        config: Configuration object to persist.
+        config_path: Optional target path; defaults to ``~/.pockethid/desktop_config.json``.
+
+    Returns:
+        The validated ``DesktopConfig`` instance (with ``lan_token`` populated).
+    """
+    config.ensure_lan_token()
+    config.validate()
+
+    path = config_path if config_path is not None else default_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    payload = json.dumps(config.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    temp_path = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
+    temp_path.write_text(payload, encoding="utf-8")
+    temp_path.replace(path)
+    return config

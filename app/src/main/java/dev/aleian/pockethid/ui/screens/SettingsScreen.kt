@@ -3,7 +3,6 @@ package dev.aleian.pockethid.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,12 +46,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
 import dev.aleian.pockethid.model.AppLanguage
-import dev.aleian.pockethid.model.AppSettings
 import dev.aleian.pockethid.model.ConnectionState
 import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.transport.InputTransport
+import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.CyanAccent
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
@@ -117,6 +117,11 @@ fun SettingsScreen(
     var modePresenterVisible by remember(currentSettings) { mutableStateOf(currentSettings.modePresenterVisible) }
     var modeOneHandVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeOneHandVisible) }
     var modeDrawVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeDrawVisible) }
+
+    var desktopBridgeEnabled by remember(currentSettings) { mutableStateOf(currentSettings.desktopBridgeEnabled) }
+    var desktopBridgeHost by remember(currentSettings) { mutableStateOf(currentSettings.desktopBridgeHost) }
+    var desktopBridgePortText by remember(currentSettings) { mutableStateOf(currentSettings.desktopBridgePort.toString()) }
+    var desktopBridgeToken by remember(currentSettings) { mutableStateOf(currentSettings.desktopBridgeToken) }
 
     val visibleModesCount = listOf(
         modeKeyboardVisible, modeMouseVisible, modeGamepadVisible,
@@ -251,8 +256,12 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (appLanguage == AppLanguage.ENGLISH) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
                                 .border(1.dp, if (appLanguage == AppLanguage.ENGLISH) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                .clickable { appLanguage = AppLanguage.ENGLISH }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .pocketClickable(
+                                    onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "English"),
+                                    enforceMinTouchTarget = true
+                                ) { appLanguage = AppLanguage.ENGLISH }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "EN",
@@ -267,8 +276,12 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (appLanguage == AppLanguage.VIETNAMESE) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
                                 .border(1.dp, if (appLanguage == AppLanguage.VIETNAMESE) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                .clickable { appLanguage = AppLanguage.VIETNAMESE }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .pocketClickable(
+                                    onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "Tiếng Việt"),
+                                    enforceMinTouchTarget = true
+                                ) { appLanguage = AppLanguage.VIETNAMESE }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "VI",
@@ -315,8 +328,12 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
                                 .border(1.dp, if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                .clickable { voiceLanguage = AppLanguage.ENGLISH }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .pocketClickable(
+                                    onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "English"),
+                                    enforceMinTouchTarget = true
+                                ) { voiceLanguage = AppLanguage.ENGLISH }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "EN",
@@ -331,8 +348,12 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
                                 .border(1.dp, if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                .clickable { voiceLanguage = AppLanguage.VIETNAMESE }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .pocketClickable(
+                                    onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "Tiếng Việt"),
+                                    enforceMinTouchTarget = true
+                                ) { voiceLanguage = AppLanguage.VIETNAMESE }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "VI",
@@ -419,6 +440,19 @@ fun SettingsScreen(
                 language = appLanguage
             )
 
+            // Section 4b: Desktop Voice Companion (Opt-in LAN Bridge)
+            DesktopBridgeSettingsSection(
+                desktopBridgeEnabled = desktopBridgeEnabled,
+                onDesktopBridgeEnabledChange = { desktopBridgeEnabled = it },
+                desktopBridgeHost = desktopBridgeHost,
+                onDesktopBridgeHostChange = { desktopBridgeHost = it },
+                desktopBridgePortText = desktopBridgePortText,
+                onDesktopBridgePortTextChange = { desktopBridgePortText = it },
+                desktopBridgeToken = desktopBridgeToken,
+                onDesktopBridgeTokenChange = { desktopBridgeToken = it },
+                language = appLanguage
+            )
+
             // Section 5: Screen Behavior & Power
             ScreenBehaviorSettingsSection(
                 keepScreenAwake = keepScreenAwake,
@@ -455,7 +489,11 @@ fun SettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        val updated = AppSettings(
+                        val resolvedBridgePort = desktopBridgePortText.toIntOrNull()
+                            ?.takeIf { it in DesktopLanBridgeClient.MIN_PORT..DesktopLanBridgeClient.MAX_PORT }
+                            ?: DesktopLanBridgeClient.DEFAULT_PORT
+                        desktopBridgePortText = resolvedBridgePort.toString()
+                        val updated = currentSettings.copy(
                             pollingRate = pollingRate,
                             deadZonePx = deadZone,
                             accelerationFactor = accelFactor,
@@ -493,7 +531,11 @@ fun SettingsScreen(
                             modePresenterVisible = modePresenterVisible,
                             modeOneHandVisible = modeOneHandVisible,
                             modeDrawVisible = modeDrawVisible,
-                            voiceLanguage = voiceLanguage
+                            voiceLanguage = voiceLanguage,
+                            desktopBridgeEnabled = desktopBridgeEnabled,
+                            desktopBridgeHost = desktopBridgeHost.trim(),
+                            desktopBridgePort = resolvedBridgePort,
+                            desktopBridgeToken = desktopBridgeToken.trim()
                         )
                         SettingsRepository.updateSettings(updated)
                         val msg = if (appLanguage == AppLanguage.VIETNAMESE) "Đã lưu cài đặt!" else "Settings saved successfully!"
@@ -553,6 +595,11 @@ fun SettingsScreen(
                         modePresenterVisible = true
                         modeOneHandVisible = true
                         modeDrawVisible = false
+                        voiceLanguage = AppLanguage.ENGLISH
+                        desktopBridgeEnabled = false
+                        desktopBridgeHost = ""
+                        desktopBridgePortText = DesktopLanBridgeClient.DEFAULT_PORT.toString()
+                        desktopBridgeToken = ""
                         val resetMsg = if (appLanguage == AppLanguage.VIETNAMESE) "Đã khôi phục cài đặt mặc định." else "Reset to default settings."
                         Toast.makeText(context, resetMsg, Toast.LENGTH_SHORT).show()
                     },
