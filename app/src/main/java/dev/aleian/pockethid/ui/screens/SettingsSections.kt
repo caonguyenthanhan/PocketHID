@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mouse
@@ -1320,6 +1321,43 @@ fun VisibleModesSection(
 }
 
 @Composable
+fun VoiceTrailingSpaceSettingRow(
+    voiceAppendTrailingSpace: Boolean,
+    onVoiceAppendTrailingSpaceChange: (Boolean) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = PocketStrings.settingsVoiceTrailingSpace(language),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary
+            )
+            Text(
+                text = PocketStrings.settingsVoiceTrailingSpaceDesc(language),
+                fontSize = 11.sp,
+                color = TextSecondary,
+                lineHeight = 15.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = voiceAppendTrailingSpace,
+            onCheckedChange = onVoiceAppendTrailingSpaceChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = TextPrimary,
+                checkedTrackColor = PrimaryContainer
+            )
+        )
+    }
+}
+
+@Composable
 fun DesktopBridgeSettingsSection(
     desktopBridgeEnabled: Boolean,
     onDesktopBridgeEnabledChange: (Boolean) -> Unit,
@@ -1354,7 +1392,7 @@ fun DesktopBridgeSettingsSection(
     SectionHeader(
         icon = Icons.Default.Wifi,
         title = PocketStrings.settingsDesktopBridgeTitle(language),
-        subtitle = "LAN • Local Only"
+        subtitle = "Optional Wi-Fi Fallback"
     )
 
     Box(
@@ -1366,6 +1404,35 @@ fun DesktopBridgeSettingsSection(
             .padding(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Zero-Setup Bluetooth Voice Bridge Callout
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(StatusConnected.copy(alpha = 0.12f))
+                    .border(1.dp, StatusConnected.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        imageVector = Icons.Default.BluetoothConnected,
+                        contentDescription = null,
+                        tint = StatusConnected,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .padding(top = 2.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = PocketStrings.settingsDesktopBridgeBtHint(language),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
             Text(
                 text = PocketStrings.settingsDesktopBridgeSubtitle(language),
                 fontSize = 11.sp,

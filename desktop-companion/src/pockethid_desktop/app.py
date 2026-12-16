@@ -44,6 +44,9 @@ VALID_PHONE_STATES: frozenset[str] = frozenset(
     {"idle", "listening", "processing", "error"}
 )
 VALID_PHONE_COMMANDS: frozenset[str] = frozenset({"start_voice", "stop_voice"})
+VALID_PHONE_TRANSPORTS: frozenset[str] = frozenset({"bluetooth", "lan"})
+
+PhoneCommandSender = Callable[[str, str], bool]
 
 _MIC_SOURCE_LABELS: dict[str, str] = {
     "auto": "Tự động (Ưu tiên ĐT)",
@@ -72,16 +75,22 @@ class ControllerEvent:
     active_source: str = "pc"
     phone_connected: bool = False
     phone_device: str = ""
+    phone_transport: str = ""
 
 
 StateListener = Callable[[ControllerEvent], None]
 
 
 class PhoneBridgeSession:
-    """Thread-safe long-poll session tracker for the armed Android Phone Mic.
+    """Thread-safe dual-transport session tracker for the connected Android Phone Mic.
 
-    Coordinates instant (< 5ms) command wakeup between the PC UI/hotkey thread
-    and the Android phone's HTTP long-poll worker thread via ``threading.Condition``.
+    Supports both:
+    - **Bluetooth RFCOMM push** (``transport="bluetooth"``): pushes commands
+      immediately (< 5 ms) over the live RFCOMM socket via ``send_command_fn``
+      and stays connected for as long as the socket stays open (no 35s TTL drop).
+    - **LAN HTTP long-poll** (``transport="lan"``): wakes the Android phone's
+      HTTP long-poll worker thread immediately via ``threading.Condition`` with
+      a 35-second heartbeat TTL.
     """
 
     def __init__(
@@ -93,7 +102,7 @@ class PhoneBridgeSession:
         """Initialize an empty phone bridge session.
 
         Args:
-            ttl_seconds: Session liveness timeout in seconds since last phone heartbeat.
+            ttl_seconds: Session liveness timeout in seconds for LAN heartbeats.
             clock: Monotonic clock callable (injectable for deterministic tests).
         """
         if ttl_seconds <= 0:
@@ -104,6 +113,8 @@ class PhoneBridgeSession:
 
         self._registered: bool = False
         self._device_name: str = ""
+        self._transport: str = ""
+        self._send_command_fn: PhoneCommandSender | None = None
         self._last_seen: float = 0.0
         self._phone_state: str = "idle"
         self._pending_commands: deque[str] = deque()
@@ -115,10 +126,11 @@ class PhoneBridgeSession:
         return self._cond
 
     def _is_connected_locked(self) -> bool:
-        return (
-            self._registered
-            and (self._clock() - self._last_seen) < self._ttl_seconds
-        )
+        if not self._registered:
+            return False
+        if self._transport == "bluetooth":
+            return True
+        return (self._clock() - self._last_seen) < self._ttl_seconds
 
     @property
     def device_name(self) -> str:
@@ -127,44 +139,94 @@ class PhoneBridgeSession:
             return self._device_name if self._is_connected_locked() else ""
 
     @property
+    def transport(self) -> str:
+        """Return active phone transport (``"bluetooth"``, ``"lan"``, or ``""``)."""
+        with self._cond:
+            return self._transport if self._is_connected_locked() else ""
+
+    @property
     def phone_state(self) -> str:
         """Return current phone mic state when connected, else ``"idle"``."""
         with self._cond:
             return self._phone_state if self._is_connected_locked() else "idle"
 
     def is_connected(self) -> bool:
-        """Return True if an Android phone is registered and recently active."""
+        """Return True if an Android phone is connected over Bluetooth or active LAN."""
         with self._cond:
             return self._is_connected_locked()
 
-    def register(self, device_name: str = "Android Phone") -> dict[str, Any]:
-        """Register or refresh an armed Android phone session."""
+    def register(
+        self,
+        device_name: str = "Android Phone",
+        *,
+        transport: str = "lan",
+        send_command_fn: PhoneCommandSender | None = None,
+    ) -> dict[str, Any]:
+        """Register or refresh a connected Android phone session."""
+        normalized_transport = (
+            transport.strip().lower() if isinstance(transport, str) else ""
+        )
+        if normalized_transport not in VALID_PHONE_TRANSPORTS:
+            raise ValueError(
+                f"transport must be one of {sorted(VALID_PHONE_TRANSPORTS)}, "
+                f"got {transport!r}."
+            )
         clean_name = device_name.strip() if isinstance(device_name, str) else ""
         if not clean_name:
             clean_name = "Android Phone"
         with self._cond:
+            prev_transport = self._transport
             self._registered = True
             self._device_name = clean_name
+            self._transport = normalized_transport
+            self._send_command_fn = (
+                send_command_fn if normalized_transport == "bluetooth" else None
+            )
             self._last_seen = self._clock()
             self._phone_state = "idle"
             self._pending_commands.clear()
+            if prev_transport and prev_transport != normalized_transport:
+                self._generation += 1
             self._cond.notify_all()
             return {
                 "device_name": self._device_name,
                 "connected": True,
                 "phone_state": self._phone_state,
+                "transport": self._transport,
             }
 
-    def unregister(self) -> None:
-        """Disconnect the phone immediately and wake any blocked long-pollers."""
+    def unregister(self, *, transport: str | None = None) -> bool:
+        """Disconnect the phone immediately and wake any blocked long-pollers.
+
+        When ``transport`` is provided, only unregisters if the active session
+        matches that transport (so a stale LAN unregister never tears down an
+        active Bluetooth session).
+        """
         with self._cond:
+            if not self._registered:
+                return False
+            if transport is not None and self._transport != transport:
+                return False
             self._registered = False
             self._device_name = ""
+            self._transport = ""
+            self._send_command_fn = None
             self._last_seen = 0.0
             self._phone_state = "idle"
             self._pending_commands.clear()
             self._generation += 1
             self._cond.notify_all()
+            return True
+
+    def touch(self, *, transport: str | None = None) -> bool:
+        """Refresh the heartbeat timestamp for an active session."""
+        with self._cond:
+            if not self._registered:
+                return False
+            if transport is not None and self._transport != transport:
+                return False
+            self._last_seen = self._clock()
+            return True
 
     def wake_all(self) -> None:
         """Wake all blocked long-poll threads with ``"noop"`` (e.g. during shutdown)."""
@@ -173,7 +235,7 @@ class PhoneBridgeSession:
             self._cond.notify_all()
 
     def enqueue_command(self, command: str) -> None:
-        """Queue ``"start_voice"`` or ``"stop_voice"`` and wake the phone immediately."""
+        """Queue ``"start_voice"`` or ``"stop_voice"`` and wake LAN pollers immediately."""
         if command not in VALID_PHONE_COMMANDS:
             raise ValueError(
                 f"command must be one of {sorted(VALID_PHONE_COMMANDS)}, got {command!r}."
@@ -192,8 +254,61 @@ class PhoneBridgeSession:
                 self._pending_commands.append("stop_voice")
             self._cond.notify_all()
 
+    def send_command(self, command: str, language: str = "vi") -> bool:
+        """Deliver ``start_voice`` / ``stop_voice`` via BT push or LAN long-poll.
+
+        Returns True if the command was delivered/queued, or False if the phone
+        was disconnected or the Bluetooth push callback failed (in which case
+        the Bluetooth session is cleanly unregistered).
+        """
+        if command not in VALID_PHONE_COMMANDS:
+            raise ValueError(
+                f"command must be one of {sorted(VALID_PHONE_COMMANDS)}, got {command!r}."
+            )
+
+        push_fn: PhoneCommandSender | None = None
+        with self._cond:
+            if not self._is_connected_locked():
+                return False
+            if self._transport == "bluetooth" and self._send_command_fn is not None:
+                push_fn = self._send_command_fn
+                self._phone_state = (
+                    "listening" if command == "start_voice" else "idle"
+                )
+            else:
+                if command == "start_voice":
+                    self._phone_state = "listening"
+                    if (
+                        not self._pending_commands
+                        or self._pending_commands[-1] != "start_voice"
+                    ):
+                        self._pending_commands.append("start_voice")
+                else:
+                    self._phone_state = "idle"
+                    while (
+                        self._pending_commands
+                        and self._pending_commands[-1] == "start_voice"
+                    ):
+                        self._pending_commands.pop()
+                    self._pending_commands.append("stop_voice")
+                self._cond.notify_all()
+                return True
+
+        # Execute Bluetooth socket I/O strictly outside self._cond
+        delivered = False
+        try:
+            delivered = bool(push_fn(command, language))
+        except Exception:
+            logger.exception("Bluetooth send_command_fn raised an error")
+            delivered = False
+
+        if not delivered:
+            self.unregister(transport="bluetooth")
+            return False
+        return True
+
     def poll(self, timeout_s: float = 20.0, *, clamp: bool = True) -> str:
-        """Wait for a pending PC->Phone command or return ``"noop"`` on timeout/unregister."""
+        """Wait for a pending PC->Phone LAN command or return ``"noop"`` on timeout/unregister."""
         wait_s = float(timeout_s)
         if clamp:
             wait_s = max(MIN_POLL_TIMEOUT_SECONDS, min(MAX_POLL_TIMEOUT_SECONDS, wait_s))
@@ -201,7 +316,7 @@ class PhoneBridgeSession:
             wait_s = max(0.01, wait_s)
 
         with self._cond:
-            if not self._registered:
+            if not self._registered or self._transport != "lan":
                 return "noop"
 
             self._last_seen = self._clock()
@@ -213,6 +328,7 @@ class PhoneBridgeSession:
             deadline = self._clock() + wait_s
             while (
                 self._registered
+                and self._transport == "lan"
                 and self._generation == my_gen
                 and not self._pending_commands
             ):
@@ -221,11 +337,12 @@ class PhoneBridgeSession:
                     break
                 self._cond.wait(timeout=remaining)
 
-            if self._registered:
+            if self._registered and self._transport == "lan":
                 self._last_seen = self._clock()
 
             if (
                 self._registered
+                and self._transport == "lan"
                 and self._generation == my_gen
                 and self._pending_commands
             ):
@@ -277,6 +394,7 @@ class DesktopCompanionController:
         on_state_change: StateListener | None = None,
         config_path: Path | None = None,
         clock: Callable[[], float] = time.monotonic,
+        is_bluetooth_running: Callable[[], bool] | None = None,
     ) -> None:
         """Initialize the controller with injected components.
 
@@ -289,12 +407,14 @@ class DesktopCompanionController:
             on_state_change: Optional initial state/toast listener callback.
             config_path: Optional path used when persisting runtime settings changes.
             clock: Optional monotonic clock callable for phone session TTL tracking.
+            is_bluetooth_running: Optional callable returning Bluetooth bridge status.
         """
         self.config = config
         self.recorder = recorder
         self.stt_engine = stt_engine
         self.injector = injector
         self.config_path = config_path
+        self._is_bluetooth_running = is_bluetooth_running
         self._parser = parser or VoiceCommandParser(
             enable_commands=config.auto_voice_commands,
             append_trailing_space=config.append_trailing_space,
@@ -326,6 +446,29 @@ class DesktopCompanionController:
     def phone_device_name(self) -> str:
         """Return connected Android device name, or empty string if disconnected."""
         return self._phone_session.device_name
+
+    @property
+    def phone_transport(self) -> str:
+        """Return connected Android phone transport (``"bluetooth"``, ``"lan"``, or ``""``)."""
+        return self._phone_session.transport
+
+    def set_bluetooth_status_provider(
+        self, provider: Callable[[], bool] | None
+    ) -> None:
+        """Attach a callable reporting whether ``DesktopBluetoothServer`` is running."""
+        with self._lock:
+            self._is_bluetooth_running = provider
+
+    def is_bluetooth_bridge_running(self) -> bool:
+        """Return True if the Windows Bluetooth RFCOMM bridge is currently listening."""
+        with self._lock:
+            provider = self._is_bluetooth_running
+        if provider is None:
+            return False
+        try:
+            return bool(provider())
+        except Exception:
+            return False
 
     @property
     def state(self) -> AppState:
@@ -379,6 +522,7 @@ class DesktopCompanionController:
     ) -> None:
         phone_connected = self.is_phone_connected()
         phone_device = self.phone_device_name
+        phone_transport = self.phone_transport
         active_source = self.resolve_active_source()
         with self._lock:
             listeners = list(self._listeners)
@@ -394,6 +538,7 @@ class DesktopCompanionController:
             active_source=active_source,
             phone_connected=phone_connected,
             phone_device=phone_device,
+            phone_transport=phone_transport,
         )
         for listener in listeners:
             try:
@@ -405,6 +550,8 @@ class DesktopCompanionController:
         """Return JSON-serializable controller health and status metadata."""
         phone_connected = self.is_phone_connected()
         phone_device = self.phone_device_name
+        phone_transport = self.phone_transport
+        bt_running = self.is_bluetooth_bridge_running()
         with self._lock:
             mic_source = self.config.mic_source
             active_source = (
@@ -421,8 +568,11 @@ class DesktopCompanionController:
                 "version": __version__,
                 "phone_connected": phone_connected,
                 "phone_device": phone_device,
+                "phone_transport": phone_transport,
+                "bluetooth_bridge_running": bt_running,
                 "mic_source": mic_source,
                 "active_source": active_source,
+                "append_trailing_space": self.config.append_trailing_space,
             }
 
     def set_language(self, language: str, *, persist: bool = False) -> None:
@@ -454,31 +604,61 @@ class DesktopCompanionController:
         label = _MIC_SOURCE_LABELS.get(normalized, normalized)
         self._emit(current_state, message=f"Mic: {label}")
 
+    def set_append_trailing_space(
+        self, enabled: bool, *, persist: bool = True
+    ) -> None:
+        """Toggle automatic trailing space after each dictated utterance."""
+        value = bool(enabled)
+        with self._lock:
+            self.config.append_trailing_space = value
+            self._parser.append_trailing_space = value
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(
+            current_state,
+            message="Tự thêm dấu cách: BẬT" if value else "Tự thêm dấu cách: TẮT",
+        )
+
     # ------------------------------------------------------------------
     # Bi-directional Android Phone Hands-Free Bridge API
     # ------------------------------------------------------------------
 
-    def register_phone(self, device_name: str = "Android Phone") -> dict[str, Any]:
-        """Register an armed Android phone mic for one-hand PC-triggered voice typing."""
-        info = self._phone_session.register(device_name)
+    def register_phone(
+        self,
+        device_name: str = "Android Phone",
+        *,
+        transport: str = "lan",
+        send_command_fn: PhoneCommandSender | None = None,
+    ) -> dict[str, Any]:
+        """Register an active Android phone mic over Bluetooth or LAN."""
+        info = self._phone_session.register(
+            device_name,
+            transport=transport,
+            send_command_fn=send_command_fn,
+        )
         with self._lock:
             current_state = self._state
             language = self.config.language
             mic_source = self.config.mic_source
+        tag = "BT" if info["transport"] == "bluetooth" else "LAN"
         self._emit(
             current_state,
-            message=f"📱 ĐT sẵn sàng: {info['device_name']}",
+            message=f"📱 ĐT sẵn sàng ({tag}): {info['device_name']}",
         )
         return {
             "device_name": info["device_name"],
             "connected": True,
+            "transport": info["transport"],
             "language": language,
             "mic_source": mic_source,
         }
 
-    def unregister_phone(self) -> None:
+    def unregister_phone(self, *, transport: str | None = None) -> bool:
         """Mark the Android phone disconnected and wake any waiting poll immediately."""
-        self._phone_session.unregister()
+        removed = self._phone_session.unregister(transport=transport)
+        if not removed:
+            return False
         with self._lock:
             if self._active_capture_source == "phone":
                 self._state = AppState.IDLE
@@ -486,6 +666,11 @@ class DesktopCompanionController:
                 self._idle_event.set()
             current_state = self._state
         self._emit(current_state, message="📱 Đã ngắt kết nối Mic ĐT")
+        return True
+
+    def refresh_phone_heartbeat(self, *, transport: str | None = None) -> bool:
+        """Refresh the active phone session heartbeat timestamp (e.g. Bluetooth ping)."""
+        return self._phone_session.touch(transport=transport)
 
     def wake_phone_pollers(self) -> None:
         """Wake any blocked ``/phone/poll`` threads (used during graceful shutdown)."""
@@ -518,14 +703,14 @@ class DesktopCompanionController:
                     self._last_error = ""
                     self._idle_event.clear()
             clean_partial = partial_text.strip()
-            msg = f"📱 {clean_partial}" if clean_partial else "📱 Đang nghe (Mic ĐT)..."
+            msg = f"📱 {clean_partial}" if clean_partial else "⏹ Đang nghe (ĐT)..."
             self._emit(AppState.RECORDING, message=msg)
         elif phone_state == "processing":
             with self._lock:
                 if self._active_capture_source != "pc":
                     self._state = AppState.TRANSCRIBING
                     self._active_capture_source = "phone"
-            self._emit(AppState.TRANSCRIBING, message="📱 Đang nhận diện...")
+            self._emit(AppState.TRANSCRIBING, message="⏳ Đang xử lý...")
         elif phone_state == "error":
             err_msg = error.strip() or "Lỗi Mic ĐT"
             with self._lock:
@@ -582,7 +767,7 @@ class DesktopCompanionController:
             self._emit(AppState.ERROR, message="Mic error", error=str(exc))
             return AppState.ERROR.value
 
-        self._emit(AppState.RECORDING, message="💻 Đang nghe (Mic PC)...")
+        self._emit(AppState.RECORDING, message="⏹ Đang nghe (PC)...")
         return AppState.RECORDING.value
 
     def stop_recording(self) -> str:
@@ -598,6 +783,7 @@ class DesktopCompanionController:
                 self._state = AppState.IDLE
                 self._active_capture_source = None
                 self._idle_event.set()
+                language = self.config.language
                 stop_phone = True
             else:
                 self._state = AppState.TRANSCRIBING
@@ -605,7 +791,7 @@ class DesktopCompanionController:
                 stop_phone = False
 
         if stop_phone:
-            self._phone_session.enqueue_command("stop_voice")
+            self._phone_session.send_command("stop_voice", language=language)
             self._emit(AppState.IDLE, message="Đang dừng Mic ĐT...")
             return AppState.IDLE.value
 
@@ -614,7 +800,7 @@ class DesktopCompanionController:
     def _finish_capture_and_spawn_stt(self, language: str) -> str:
         model_not_loaded = getattr(self.stt_engine, "is_loaded", True) is False
         status_msg = (
-            "Đang tải model Whisper..." if model_not_loaded else "Đang xử lý..."
+            "⏳ Đang tải model Whisper..." if model_not_loaded else "⏳ Đang xử lý..."
         )
         self._emit(AppState.TRANSCRIBING, message=status_msg)
 
@@ -685,8 +871,11 @@ class DesktopCompanionController:
                 self._emit(AppState.ERROR, message=err_msg, error=err_msg)
                 return AppState.ERROR.value
 
+            with self._lock:
+                language = self.config.language
+
             if self._phone_session.phone_state == "listening":
-                self._phone_session.enqueue_command("stop_voice")
+                self._phone_session.send_command("stop_voice", language=language)
                 with self._lock:
                     self._state = AppState.IDLE
                     self._active_capture_source = None
@@ -694,14 +883,32 @@ class DesktopCompanionController:
                 self._emit(AppState.IDLE, message="Đang dừng Mic ĐT...")
                 return AppState.IDLE.value
 
-            self._phone_session.enqueue_command("start_voice")
-            with self._lock:
-                self._state = AppState.RECORDING
-                self._active_capture_source = "phone"
-                self._last_error = ""
-                self._idle_event.clear()
-            self._emit(AppState.RECORDING, message="📱 Đang nghe (Mic ĐT)...")
-            return AppState.RECORDING.value
+            delivered = self._phone_session.send_command(
+                "start_voice", language=language
+            )
+            if delivered:
+                with self._lock:
+                    self._state = AppState.RECORDING
+                    self._active_capture_source = "phone"
+                    self._last_error = ""
+                    self._idle_event.clear()
+                self._emit(AppState.RECORDING, message="⏹ Đang nghe (ĐT)...")
+                return AppState.RECORDING.value
+
+            # Push failed (e.g. Bluetooth socket closed remotely): session is already
+            # unregistered cleanly. Fall back seamlessly to PC mic in "auto" mode!
+            if mic_source == "phone":
+                err_msg = "Mất kết nối Mic ĐT — nối lại PocketHID"
+                with self._lock:
+                    self._state = AppState.ERROR
+                    self._active_capture_source = None
+                    self._last_error = err_msg
+                    self._idle_event.set()
+                self._emit(AppState.ERROR, message=err_msg, error=err_msg)
+                return AppState.ERROR.value
+            logger.warning(
+                "Phone push command failed; falling back seamlessly to PC microphone."
+            )
 
         # 3. PC Mic path.
         with self._lock:
@@ -728,12 +935,13 @@ class DesktopCompanionController:
             if self._state != AppState.RECORDING:
                 return self._state.value
             was_phone = self._active_capture_source == "phone"
+            language = self.config.language
             self._state = AppState.IDLE
             self._active_capture_source = None
             self._idle_event.set()
 
         if was_phone:
-            self._phone_session.enqueue_command("stop_voice")
+            self._phone_session.send_command("stop_voice", language=language)
         else:
             try:
                 self.recorder.cancel()

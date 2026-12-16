@@ -2,6 +2,7 @@ package dev.aleian.pockethid.mapping
 
 import dev.aleian.pockethid.transport.InputTransport
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
@@ -56,5 +57,25 @@ class TextInjectorTest {
         // So 4 chars = 4 presses + 4 releases = 8 actions.
         // Actually, it might be more if there are modifiers, but for 'test', it's at least 4.
         assertTrue("Transcript should generate input actions", actionsSent >= 4)
+    }
+
+    @Test
+    fun testFormatDictationTextAppendsTrailingSpaceWhenEnabled() {
+        assertEquals("mạng lan ", TextInjector.formatDictationText("mạng lan", true))
+        assertEquals("mạng lan ", TextInjector.formatDictationText("  mạng lan  ", true))
+        assertEquals("hello world ", TextInjector.formatDictationText("hello world"))
+    }
+
+    @Test
+    fun testFormatDictationTextOmitsTrailingSpaceWhenDisabled() {
+        assertEquals("mạng lan", TextInjector.formatDictationText("mạng lan", false))
+        assertEquals("mạng lan", TextInjector.formatDictationText("  mạng lan  ", false))
+    }
+
+    @Test
+    fun testFormatDictationTextHandlesBlankInput() {
+        assertEquals("", TextInjector.formatDictationText("", true))
+        assertEquals("", TextInjector.formatDictationText("   \t\n  ", true))
+        assertEquals("", TextInjector.formatDictationText("   ", false))
     }
 }

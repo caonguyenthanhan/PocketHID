@@ -142,7 +142,7 @@ def test_lan_server_auth_and_endpoints_end_to_end() -> None:
         assert status == 200
         assert body == {"ok": True, "state": "transcribing"}
         assert controller.wait_until_idle(timeout=3.0)
-        assert injector.texts == ["Xin chào từ micro PC"]
+        assert injector.texts == ["Xin chào từ micro PC "]
 
         # 4. POST /trigger/toggle starts and stops cleanly
         status, body = _request_json(
@@ -168,8 +168,8 @@ def test_lan_server_auth_and_endpoints_end_to_end() -> None:
             payload={"text": vi_text, "auto_commands": True},
         )
         assert status == 200
-        assert body == {"ok": True, "action": "text", "text": vi_text}
-        assert injector.texts[-1] == vi_text
+        assert body == {"ok": True, "action": "text", "text": vi_text + " "}
+        assert injector.texts[-1] == vi_text + " "
 
         # 6. POST /inject/text with auto_commands=True triggers voice command
         status, body = _request_json(
@@ -191,8 +191,8 @@ def test_lan_server_auth_and_endpoints_end_to_end() -> None:
             payload={"text": "xuống dòng", "auto_commands": False},
         )
         assert status == 200
-        assert body == {"ok": True, "action": "text", "text": "xuống dòng"}
-        assert injector.texts[-1] == "xuống dòng"
+        assert body == {"ok": True, "action": "text", "text": "xuống dòng "}
+        assert injector.texts[-1] == "xuống dòng "
 
         # 8. POST /inject/command valid & invalid
         status, body = _request_json(

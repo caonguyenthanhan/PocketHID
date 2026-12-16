@@ -4,9 +4,12 @@ Key UX guarantees:
 - ``FloatingMicPill`` applies Windows ``WS_EX_NOACTIVATE`` + ``WS_EX_TOOLWINDOW``
   so showing or clicking the pill NEVER steals keyboard focus from the user's
   active editor, browser, or chat window.
-- Clicking the compact ``⚙`` button on the right side of the pill opens a clean
-  "Kết nối điện thoại & Cài đặt" dialog with 1-click IP/Token copy, live phone
-  mic connection status, mic source switcher, and 1-hand quick guide.
+- A dedicated left drag grip (``⋮⋮``) moves the pill, while the entire main
+  ``Ghi âm`` button triggers Record/Stop immediately on 1 click (ZERO drag
+  threshold eating clicks).
+- Clicking ``⚙`` opens the "Kết nối điện thoại & Cài đặt" dialog showing
+  zero-setup Bluetooth Direct status at the top, trailing-space toggle,
+  mic/language selectors, and optional Wi-Fi LAN pairing below.
 - ``TrayApp`` renders its status icon programmatically with ``Pillow`` (zero
   external image files required) and runs ``pystray`` detached alongside Tkinter's
   main loop.
@@ -44,6 +47,15 @@ _STATE_COLORS: dict[AppState, str] = {
     AppState.TRANSCRIBING: "#F59E0B",
     AppState.ERROR: "#F97316",
 }
+_PC_IDLE_DOT_COLOR = "#22D3EE"
+_RECORDING_PULSE_ALT = "#FCA5A5"
+
+_PILL_BG = "#18181B"
+_PILL_BG_HOVER = "#27272A"
+_PILL_REC_BG = "#450A0A"
+_PILL_REC_HOVER = "#7F1D1D"
+_PILL_BORDER = "#3F3F46"
+_PILL_FG = "#F4F4F5"
 
 
 def apply_win32_noactivate(hwnd: int) -> bool:
@@ -162,8 +174,35 @@ def _truncate_preview(text: str, max_chars: int = 38, *, keep_tail: bool = False
     return clean[: max_chars - 1] + "…"
 
 
+def format_pill_ready_label(
+    *,
+    active_source: str,
+    phone_connected: bool,
+    phone_transport: str = "",
+) -> tuple[str, str]:
+    """Return ``(dot_color, label_text)`` for the idle floating mic button.
+
+    Visual states:
+    - Idle (BT Phone connected): Green dot + ``📱 Ghi âm (BT)``
+    - Idle (LAN Phone connected): Green dot + ``📱 Ghi âm (LAN)``
+    - Idle (Phone-only mode, disconnected): Orange dot + ``📱 Chờ ĐT (⚙)``
+    - Idle (PC Mic fallback): Cyan dot + ``💻 Ghi âm (PC)``
+    """
+    if active_source == "phone":
+        if phone_connected:
+            tag = "BT" if phone_transport == "bluetooth" else "LAN"
+            return _STATE_COLORS[AppState.IDLE], f"📱 Ghi âm ({tag})"
+        return _STATE_COLORS[AppState.ERROR], "📱 Chờ ĐT (⚙)"
+    return _PC_IDLE_DOT_COLOR, "💻 Ghi âm (PC)"
+
+
 class FloatingMicPill:
-    """Always-on-top compact status pill that never steals Windows focus."""
+    """Always-on-top compact 1-click mic pill that never steals Windows focus.
+
+    Uses a dedicated left drag grip (``⋮⋮``) for repositioning so clicking the
+    main ``Ghi âm`` button ALWAYS triggers recording immediately with zero
+    accidental-drag loss.
+    """
 
     def __init__(
         self,
@@ -186,106 +225,146 @@ class FloatingMicPill:
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._toast_reset_after_id: str | None = None
         self._drag_origin: tuple[int, int] | None = None
-        self._did_drag = False
         self._destroyed = False
         self._poll_tick = 0
+        self._is_hovered = False
 
         self._last_state: AppState = AppState.IDLE
         self._active_source: str = "pc"
         self._phone_connected: bool = False
         self._phone_device: str = ""
+        self._phone_transport: str = ""
+
+        if self._get_status is not None:
+            try:
+                init_st = self._get_status()
+                self._active_source = str(init_st.get("active_source", "pc"))
+                self._phone_connected = bool(init_st.get("phone_connected", False))
+                self._phone_device = str(init_st.get("phone_device", ""))
+                self._phone_transport = str(init_st.get("phone_transport", ""))
+            except Exception:
+                pass
 
         self.root = tk.Tk()
         self.root.title("PocketHID Voice")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         try:
-            self.root.attributes("-alpha", 0.95)
+            self.root.attributes("-alpha", 0.96)
         except tk.TclError:
             pass
 
-        bg_hex = "#18181B"
-        border_hex = "#3F3F46"
-        fg_hex = "#F4F4F5"
-
-        self.root.configure(bg=border_hex)
-        self._frame = tk.Frame(self.root, bg=bg_hex, padx=10, pady=6)
+        self.root.configure(bg=_PILL_BORDER)
+        self._frame = tk.Frame(self.root, bg=_PILL_BG, padx=6, pady=4)
         self._frame.pack(padx=1, pady=1)
 
-        # Left interactive toggle area (never activates or steals focus)
-        self._toggle_frame = tk.Frame(self._frame, bg=bg_hex, cursor="hand2")
+        # 1. Dedicated left drag grip (⋮⋮) — ONLY this widget drags the window!
+        self._drag_grip = tk.Label(
+            self._frame,
+            text="⋮⋮",
+            bg=_PILL_BG,
+            fg="#71717A",
+            font=("Segoe UI", 10, "bold"),
+            padx=3,
+            pady=2,
+            cursor="fleur",
+        )
+        self._drag_grip.pack(side=tk.LEFT, padx=(0, 4))
+        self._drag_grip.bind("<ButtonPress-1>", self._on_grip_down)
+        self._drag_grip.bind("<B1-Motion>", self._on_grip_drag)
+        self._drag_grip.bind("<ButtonRelease-1>", self._on_grip_up)
+        self._drag_grip.bind(
+            "<Enter>", lambda _e: self._drag_grip.configure(fg="#D4D4D8")
+        )
+        self._drag_grip.bind(
+            "<Leave>", lambda _e: self._drag_grip.configure(fg="#71717A")
+        )
+
+        # 2. Pure 1-click Record/Stop button area (ZERO drag eating clicks!)
+        self._toggle_frame = tk.Frame(
+            self._frame, bg=_PILL_BG, padx=6, pady=3, cursor="hand2"
+        )
         self._toggle_frame.pack(side=tk.LEFT)
 
+        init_dot_color, init_label = format_pill_ready_label(
+            active_source=self._active_source,
+            phone_connected=self._phone_connected,
+            phone_transport=self._phone_transport,
+        )
+
         self._dot_canvas = tk.Canvas(
-            self._toggle_frame, width=12, height=12, bg=bg_hex, highlightthickness=0
+            self._toggle_frame,
+            width=12,
+            height=12,
+            bg=_PILL_BG,
+            highlightthickness=0,
+            cursor="hand2",
         )
         self._dot_id = self._dot_canvas.create_oval(
-            2, 2, 10, 10, fill=_STATE_COLORS[AppState.IDLE], outline=""
+            2, 2, 10, 10, fill=init_dot_color, outline=""
         )
         self._dot_canvas.pack(side=tk.LEFT, padx=(0, 6))
 
-        self._source_var = tk.StringVar(value="💻")
-        self._source_label = tk.Label(
-            self._toggle_frame,
-            textvariable=self._source_var,
-            bg=bg_hex,
-            fg="#A1A1AA",
-            font=("Segoe UI Emoji", 9),
-        )
-        self._source_label.pack(side=tk.LEFT, padx=(0, 5))
-
-        self._label_var = tk.StringVar(value=self._ready_text())
+        self._label_var = tk.StringVar(value=init_label)
         self._label = tk.Label(
             self._toggle_frame,
             textvariable=self._label_var,
-            bg=bg_hex,
-            fg=fg_hex,
+            bg=_PILL_BG,
+            fg=_PILL_FG,
             font=("Segoe UI", 9, "bold"),
             anchor="w",
+            cursor="hand2",
         )
         self._label.pack(side=tk.LEFT)
 
         self._level_canvas = tk.Canvas(
-            self._toggle_frame, width=32, height=8, bg="#27272A", highlightthickness=0
+            self._toggle_frame,
+            width=30,
+            height=8,
+            bg="#27272A",
+            highlightthickness=0,
+            cursor="hand2",
         )
         self._level_bar_id = self._level_canvas.create_rectangle(
             0, 0, 0, 8, fill="#EF4444", outline=""
         )
         self._level_canvas.pack(side=tk.LEFT, padx=(8, 0))
 
-        for widget in (
+        self._toggle_widgets = (
             self._toggle_frame,
             self._dot_canvas,
-            self._source_label,
             self._label,
             self._level_canvas,
-        ):
-            widget.bind("<ButtonPress-1>", self._on_mouse_down)
-            widget.bind("<B1-Motion>", self._on_mouse_drag)
-            widget.bind("<ButtonRelease-1>", self._on_mouse_up)
+        )
+        for widget in self._toggle_widgets:
+            widget.bind("<ButtonPress-1>", self._on_record_click)
+            widget.bind("<Enter>", self._on_record_enter)
+            widget.bind("<Leave>", self._on_record_leave)
 
-        # Right subtle divider + compact ⚙ Settings/Pairing button (Label avoids focus steal)
-        self._sep = tk.Frame(self._frame, bg="#3F3F46", width=1, height=18)
-        self._sep.pack(side=tk.LEFT, padx=(8, 6), fill=tk.Y)
+        # 3. Right subtle divider + compact ⚙ Settings/Pairing button
+        self._sep = tk.Frame(self._frame, bg=_PILL_BORDER, width=1, height=18)
+        self._sep.pack(side=tk.LEFT, padx=(6, 5), fill=tk.Y)
 
         self._settings_btn = tk.Label(
             self._frame,
             text="⚙",
-            bg=bg_hex,
+            bg=_PILL_BG,
             fg="#D4D4D8",
             font=("Segoe UI Symbol", 11),
             padx=4,
-            pady=0,
+            pady=1,
             cursor="hand2",
         )
         self._settings_btn.pack(side=tk.LEFT)
         self._settings_btn.bind(
-            "<Enter>", lambda _e: self._settings_btn.configure(bg="#27272A", fg="#FFFFFF")
+            "<Enter>",
+            lambda _e: self._settings_btn.configure(bg=_PILL_BG_HOVER, fg="#FFFFFF"),
         )
         self._settings_btn.bind(
-            "<Leave>", lambda _e: self._settings_btn.configure(bg=bg_hex, fg="#D4D4D8")
+            "<Leave>",
+            lambda _e: self._settings_btn.configure(bg=_PILL_BG, fg="#D4D4D8"),
         )
-        self._settings_btn.bind("<ButtonRelease-1>", self._on_settings_click)
+        self._settings_btn.bind("<ButtonPress-1>", self._on_settings_click)
 
         self.root.update_idletasks()
         self._position_bottom_right()
@@ -301,74 +380,89 @@ class FloatingMicPill:
         """Return whether the floating pill is currently visible."""
         return self._visible
 
-    def _ready_text(self) -> str:
-        if self._active_source == "phone":
-            if self._phone_connected and self._phone_device:
-                short_dev = _truncate_preview(self._phone_device, max_chars=16)
-                return f"Sẵn sàng ({short_dev})"
-            if self._phone_connected:
-                return "Sẵn sàng (Mic ĐT)"
-            return "Chờ Mic ĐT (⚙)"
-        return f"Sẵn sàng ({self._hotkey_label})"
+    def _apply_toggle_surface_bg(self) -> None:
+        if self._last_state == AppState.RECORDING:
+            bg = _PILL_REC_HOVER if self._is_hovered else _PILL_REC_BG
+        else:
+            bg = _PILL_BG_HOVER if self._is_hovered else _PILL_BG
+        self._toggle_frame.configure(bg=bg)
+        self._dot_canvas.configure(bg=bg)
+        self._label.configure(bg=bg)
 
-    def _update_source_badge(
+    def _ready_visuals(self) -> tuple[str, str]:
+        return format_pill_ready_label(
+            active_source=self._active_source,
+            phone_connected=self._phone_connected,
+            phone_transport=self._phone_transport,
+        )
+
+    def _update_source_state(
         self,
         *,
         active_source: str,
         phone_connected: bool,
         phone_device: str,
+        phone_transport: str,
     ) -> None:
         changed = (
             active_source != self._active_source
             or phone_connected != self._phone_connected
             or phone_device != self._phone_device
+            or phone_transport != self._phone_transport
         )
         self._active_source = active_source
         self._phone_connected = phone_connected
         self._phone_device = phone_device
-        if active_source == "phone":
-            self._source_var.set("📱")
-            self._source_label.configure(
-                fg="#4ADE80" if phone_connected else "#F97316"
-            )
-        else:
-            self._source_var.set("💻")
-            self._source_label.configure(fg="#A1A1AA")
+        self._phone_transport = phone_transport
 
-        if changed and self._last_state == AppState.IDLE and self._toast_reset_after_id is None:
-            self._label_var.set(self._ready_text())
+        if (
+            changed
+            and self._last_state == AppState.IDLE
+            and self._toast_reset_after_id is None
+        ):
+            dot_color, ready_label = self._ready_visuals()
+            self._dot_canvas.itemconfig(self._dot_id, fill=dot_color)
+            self._label_var.set(ready_label)
 
     def _position_bottom_right(self) -> None:
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
-        pill_w = max(250, self.root.winfo_reqwidth())
+        pill_w = max(220, self.root.winfo_reqwidth())
         pill_h = max(36, self.root.winfo_reqheight())
         x = max(16, screen_w - pill_w - 24)
         y = max(16, screen_h - pill_h - 72)
         self.root.geometry(f"+{x}+{y}")
 
-    def _on_mouse_down(self, event: Any) -> None:
+    def _on_grip_down(self, event: Any) -> str:
         self._drag_origin = (event.x_root, event.y_root)
-        self._did_drag = False
+        return "break"
 
-    def _on_mouse_drag(self, event: Any) -> None:
+    def _on_grip_drag(self, event: Any) -> str:
         if self._drag_origin is None:
-            return
+            return "break"
         dx = event.x_root - self._drag_origin[0]
         dy = event.y_root - self._drag_origin[1]
-        if abs(dx) > 5 or abs(dy) > 5:
-            self._did_drag = True
-            new_x = self.root.winfo_x() + dx
-            new_y = self.root.winfo_y() + dy
-            self.root.geometry(f"+{new_x}+{new_y}")
-            self._drag_origin = (event.x_root, event.y_root)
+        new_x = self.root.winfo_x() + dx
+        new_y = self.root.winfo_y() + dy
+        self.root.geometry(f"+{new_x}+{new_y}")
+        self._drag_origin = (event.x_root, event.y_root)
+        return "break"
 
-    def _on_mouse_up(self, _event: Any) -> None:
-        was_drag = self._did_drag
+    def _on_grip_up(self, _event: Any) -> str:
         self._drag_origin = None
-        self._did_drag = False
-        if not was_drag:
-            self._on_click_toggle()
+        return "break"
+
+    def _on_record_click(self, _event: Any) -> str:
+        self._on_click_toggle()
+        return "break"
+
+    def _on_record_enter(self, _event: Any) -> None:
+        self._is_hovered = True
+        self._apply_toggle_surface_bg()
+
+    def _on_record_leave(self, _event: Any) -> None:
+        self._is_hovered = False
+        self._apply_toggle_surface_bg()
 
     def _on_settings_click(self, _event: Any) -> str:
         if self._on_click_settings is not None:
@@ -426,45 +520,60 @@ class FloatingMicPill:
 
         def _reset() -> None:
             self._toast_reset_after_id = None
-            self._dot_canvas.itemconfig(
-                self._dot_id, fill=_STATE_COLORS[AppState.IDLE]
-            )
-            self._label_var.set(self._ready_text())
+            if self._last_state in (AppState.RECORDING, AppState.TRANSCRIBING):
+                return
+            dot_color, ready_label = self._ready_visuals()
+            self._dot_canvas.itemconfig(self._dot_id, fill=dot_color)
+            self._label_var.set(ready_label)
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
+            self._apply_toggle_surface_bg()
 
         self._toast_reset_after_id = self.root.after(delay_ms, _reset)
 
     def _apply_controller_event(self, event: ControllerEvent) -> None:
         prev_state = self._last_state
         self._last_state = event.state
-        self._update_source_badge(
+        self._update_source_state(
             active_source=event.active_source,
             phone_connected=event.phone_connected,
             phone_device=event.phone_device,
+            phone_transport=event.phone_transport,
         )
-
-        color = _STATE_COLORS.get(event.state, "#22C55E")
-        self._dot_canvas.itemconfig(self._dot_id, fill=color)
+        self._apply_toggle_surface_bg()
 
         if event.state == AppState.RECORDING:
             self._cancel_toast_timer()
+            self._dot_canvas.itemconfig(
+                self._dot_id, fill=_STATE_COLORS[AppState.RECORDING]
+            )
             if event.message:
                 # Show latest tail of live partial Vietnamese dictation
                 self._label_var.set(
                     _truncate_preview(event.message, max_chars=40, keep_tail=True)
                 )
             else:
-                self._label_var.set("Đang nghe...")
+                default_rec = (
+                    "⏹ Đang nghe (ĐT)..."
+                    if event.active_source == "phone"
+                    else "⏹ Đang nghe (PC)..."
+                )
+                self._label_var.set(default_rec)
             if event.active_source == "phone":
                 # Subtle live indicator bar when Android mic is streaming
                 self._level_canvas.coords(self._level_bar_id, 0, 0, 22, 8)
         elif event.state == AppState.TRANSCRIBING:
             self._cancel_toast_timer()
-            msg = event.message or "Đang xử lý..."
+            self._dot_canvas.itemconfig(
+                self._dot_id, fill=_STATE_COLORS[AppState.TRANSCRIBING]
+            )
+            msg = event.message or "⏳ Đang xử lý..."
             self._label_var.set(_truncate_preview(msg, max_chars=40))
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
         elif event.state == AppState.ERROR:
             self._cancel_toast_timer()
+            self._dot_canvas.itemconfig(
+                self._dot_id, fill=_STATE_COLORS[AppState.ERROR]
+            )
             short_err = _truncate_preview(
                 event.error or event.message or "Lỗi", max_chars=42
             )
@@ -472,27 +581,30 @@ class FloatingMicPill:
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
             self._schedule_ready_reset(5000)
         else:
+            dot_color, ready_label = self._ready_visuals()
+            self._dot_canvas.itemconfig(self._dot_id, fill=dot_color)
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
             if event.message:
                 self._cancel_toast_timer()
                 self._label_var.set(_truncate_preview(event.message, max_chars=40))
-                self._schedule_ready_reset(3500)
+                self._schedule_ready_reset(3000)
             else:
                 # Avoid abruptly wiping a fresh injected-text toast on redundant idle ping
                 if prev_state == AppState.IDLE and self._toast_reset_after_id is not None:
                     return
                 self._cancel_toast_timer()
-                self._label_var.set(self._ready_text())
+                self._label_var.set(ready_label)
 
     def _refresh_status_if_idle(self) -> None:
         if self._get_status is None:
             return
         try:
             st = self._get_status()
-            self._update_source_badge(
+            self._update_source_state(
                 active_source=str(st.get("active_source", "pc")),
                 phone_connected=bool(st.get("phone_connected", False)),
                 phone_device=str(st.get("phone_device", "")),
+                phone_transport=str(st.get("phone_transport", "")),
             )
         except Exception:
             logger.debug("Periodic pill status refresh failed", exc_info=True)
@@ -506,7 +618,7 @@ class FloatingMicPill:
                 if kind == "event":
                     self._apply_controller_event(payload)
                 elif kind == "level":
-                    width = min(32, int(float(payload) * 160))
+                    width = min(30, int(float(payload) * 150))
                     self._level_canvas.coords(self._level_bar_id, 0, 0, width, 8)
                 elif kind == "toast":
                     self._label_var.set(_truncate_preview(str(payload), max_chars=40))
@@ -527,6 +639,15 @@ class FloatingMicPill:
             pass
 
         self._poll_tick += 1
+        # Gentle red recording pulse (~480ms cadence)
+        if self._last_state == AppState.RECORDING and self._poll_tick % 8 == 0:
+            pulse_color = (
+                _RECORDING_PULSE_ALT
+                if (self._poll_tick // 8) % 2 == 0
+                else _STATE_COLORS[AppState.RECORDING]
+            )
+            self._dot_canvas.itemconfig(self._dot_id, fill=pulse_color)
+
         if self._poll_tick % 33 == 0:  # ~2 seconds
             self._refresh_status_if_idle()
 
@@ -614,29 +735,131 @@ class PairingSettingsDialog:
             anchor="w",
         ).pack(fill=tk.X, pady=(2, 10))
 
-        # 1. Phone connection status card
-        status_card = tk.Frame(container, bg=card, padx=12, pady=10)
-        status_card.pack(fill=tk.X, pady=(0, 10))
+        # 1. Zero-Setup Bluetooth Direct Card (TOP PRIORITY)
+        bt_card = tk.Frame(container, bg=card, padx=12, pady=10)
+        bt_card.pack(fill=tk.X, pady=(0, 10))
         tk.Label(
-            status_card,
-            text="Trạng thái Mic Điện thoại",
+            bt_card,
+            text="Bluetooth Trực Tiếp (Không cần Wi-Fi / IP / Token)",
             bg=card,
-            fg=muted,
-            font=("Segoe UI", 8, "bold"),
+            fg="#93C5FD",
+            font=("Segoe UI", 9, "bold"),
             anchor="w",
         ).pack(fill=tk.X)
+        self._bt_bridge_var = tk.StringVar()
+        self._bt_bridge_label = tk.Label(
+            bt_card,
+            textvariable=self._bt_bridge_var,
+            bg=card,
+            fg=fg,
+            font=("Segoe UI", 9),
+            anchor="w",
+            wraplength=500,
+            justify=tk.LEFT,
+        )
+        self._bt_bridge_label.pack(fill=tk.X, pady=(4, 2))
+
         self._phone_status_var = tk.StringVar()
         self._phone_status_label = tk.Label(
-            status_card,
+            bt_card,
             textvariable=self._phone_status_var,
             bg=card,
             fg=fg,
             font=("Segoe UI", 10, "bold"),
             anchor="w",
         )
-        self._phone_status_label.pack(fill=tk.X, pady=(3, 0))
+        self._phone_status_label.pack(fill=tk.X, pady=(2, 0))
 
-        # 2. LAN Pairing card
+        # 2. Dictation behavior toggle (Trailing space fix)
+        dict_card = tk.Frame(container, bg=card, padx=12, pady=8)
+        dict_card.pack(fill=tk.X, pady=(0, 10))
+        self._trailing_space_var = tk.BooleanVar(
+            value=controller.config.append_trailing_space
+        )
+        tk.Checkbutton(
+            dict_card,
+            text="Thêm dấu cách cuối mỗi câu nói (tránh dính chữ khi nói liên tiếp)",
+            variable=self._trailing_space_var,
+            command=self._handle_trailing_space_toggle,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 9),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
+
+        # 3. Mic Source & Language selectors side-by-side
+        opts_row = tk.Frame(container, bg=bg)
+        opts_row.pack(fill=tk.X, pady=(0, 10))
+
+        mic_card = tk.Frame(opts_row, bg=card, padx=12, pady=8)
+        mic_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
+        tk.Label(
+            mic_card,
+            text="Nguồn Mic (1-Tay)",
+            bg=card,
+            fg=fg,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._mic_var = tk.StringVar(value=controller.config.mic_source)
+        for label_text, value in (
+            ("Tự động (Ưu tiên ĐT)", "auto"),
+            ("Chỉ Mic ĐT", "phone"),
+            ("Chỉ Mic PC", "pc"),
+        ):
+            tk.Radiobutton(
+                mic_card,
+                text=label_text,
+                value=value,
+                variable=self._mic_var,
+                command=self._handle_mic_change,
+                bg=card,
+                fg=fg,
+                activebackground=card,
+                activeforeground=fg,
+                selectcolor=bg,
+                font=("Segoe UI", 9),
+                anchor="w",
+                cursor="hand2",
+            ).pack(fill=tk.X)
+
+        lang_card = tk.Frame(opts_row, bg=card, padx=12, pady=8)
+        lang_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(6, 0))
+        tk.Label(
+            lang_card,
+            text="Ngôn ngữ nhận diện",
+            bg=card,
+            fg=fg,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._lang_var = tk.StringVar(value=controller.config.language)
+        for label_text, value in (
+            ("Tiếng Việt (vi)", "vi"),
+            ("English (en)", "en"),
+            ("Tự động (auto)", "auto"),
+        ):
+            tk.Radiobutton(
+                lang_card,
+                text=label_text,
+                value=value,
+                variable=self._lang_var,
+                command=self._handle_lang_change,
+                bg=card,
+                fg=fg,
+                activebackground=card,
+                activeforeground=fg,
+                selectcolor=bg,
+                font=("Segoe UI", 9),
+                anchor="w",
+                cursor="hand2",
+            ).pack(fill=tk.X)
+
+        # 4. Optional Wi-Fi LAN Bridge card (Advanced fallback)
         lan_card = tk.Frame(container, bg=card, padx=12, pady=10)
         lan_card.pack(fill=tk.X, pady=(0, 10))
 
@@ -644,7 +867,7 @@ class PairingSettingsDialog:
         lan_header.pack(fill=tk.X, pady=(0, 8))
         tk.Label(
             lan_header,
-            text="Ghép đôi Wi-Fi LAN",
+            text="Cầu nối Wi-Fi LAN (Tùy chọn nâng cao)",
             bg=card,
             fg=fg,
             font=("Segoe UI", 9, "bold"),
@@ -752,75 +975,7 @@ class PairingSettingsDialog:
         )
         self._copy_tok_btn.pack(side=tk.RIGHT)
 
-        # 3. Mic Source & Language selectors side-by-side
-        opts_row = tk.Frame(container, bg=bg)
-        opts_row.pack(fill=tk.X, pady=(0, 10))
-
-        mic_card = tk.Frame(opts_row, bg=card, padx=12, pady=8)
-        mic_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
-        tk.Label(
-            mic_card,
-            text="Nguồn Mic (1-Tay)",
-            bg=card,
-            fg=fg,
-            font=("Segoe UI", 9, "bold"),
-            anchor="w",
-        ).pack(fill=tk.X, pady=(0, 4))
-        self._mic_var = tk.StringVar(value=controller.config.mic_source)
-        for label_text, value in (
-            ("Tự động (Ưu tiên ĐT)", "auto"),
-            ("Chỉ Mic ĐT", "phone"),
-            ("Chỉ Mic PC", "pc"),
-        ):
-            tk.Radiobutton(
-                mic_card,
-                text=label_text,
-                value=value,
-                variable=self._mic_var,
-                command=self._handle_mic_change,
-                bg=card,
-                fg=fg,
-                activebackground=card,
-                activeforeground=fg,
-                selectcolor=bg,
-                font=("Segoe UI", 9),
-                anchor="w",
-                cursor="hand2",
-            ).pack(fill=tk.X)
-
-        lang_card = tk.Frame(opts_row, bg=card, padx=12, pady=8)
-        lang_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(6, 0))
-        tk.Label(
-            lang_card,
-            text="Ngôn ngữ nhận diện",
-            bg=card,
-            fg=fg,
-            font=("Segoe UI", 9, "bold"),
-            anchor="w",
-        ).pack(fill=tk.X, pady=(0, 4))
-        self._lang_var = tk.StringVar(value=controller.config.language)
-        for label_text, value in (
-            ("Tiếng Việt (vi)", "vi"),
-            ("English (en)", "en"),
-            ("Tự động (auto)", "auto"),
-        ):
-            tk.Radiobutton(
-                lang_card,
-                text=label_text,
-                value=value,
-                variable=self._lang_var,
-                command=self._handle_lang_change,
-                bg=card,
-                fg=fg,
-                activebackground=card,
-                activeforeground=fg,
-                selectcolor=bg,
-                font=("Segoe UI", 9),
-                anchor="w",
-                cursor="hand2",
-            ).pack(fill=tk.X)
-
-        # 4. 3-line Vietnamese 1-hand guide
+        # 5. Concise 3-line Vietnamese 1-hand guide
         guide_card = tk.Frame(container, bg="#1E293B", padx=12, pady=9)
         guide_card.pack(fill=tk.X)
         tk.Label(
@@ -832,9 +987,9 @@ class PairingSettingsDialog:
             anchor="w",
         ).pack(fill=tk.X, pady=(0, 4))
         guide_lines = (
-            "1. Đặt ĐT kế miệng, mở PocketHID Android → tab 1-Tay và kết nối LAN (IP & Token ở trên).\n"
+            "1. Mở PocketHID Android và kết nối Bluetooth tới PC này — không cần nhập IP hay Token!\n"
             "2. Di chuột PC bấm vào ô nhập liệu bất kỳ (Zalo, trình duyệt, Word, VS Code...).\n"
-            "3. Bấm vào thanh Mic nổi trên màn hình (hoặc Ctrl+Alt+Space) rồi nói — chữ Tiếng Việt có dấu sẽ tự gõ đúng vị trí con trỏ!"
+            "3. Bấm 1 chạm vào nút Ghi âm trên thanh nổi (hoặc Ctrl+Alt+Space) rồi nói — chữ Tiếng Việt có dấu tự gõ đúng con trỏ!"
         )
         tk.Label(
             guide_card,
@@ -892,6 +1047,11 @@ class PairingSettingsDialog:
         self._lan_var.set(active)
         self._on_toast("LAN Bridge: BẬT" if active else "LAN Bridge: TẮT")
 
+    def _handle_trailing_space_toggle(self) -> None:
+        self._controller.set_append_trailing_space(
+            bool(self._trailing_space_var.get()), persist=True
+        )
+
     def _handle_mic_change(self) -> None:
         self._controller.set_mic_source(self._mic_var.get(), persist=True)
 
@@ -903,16 +1063,38 @@ class PairingSettingsDialog:
             return
         try:
             st = self._controller.get_status()
-            if st.get("phone_connected"):
-                dev = st.get("phone_device") or "Android Phone"
-                self._phone_status_var.set(f"🟢 Đã kết nối: {dev}")
+            bt_running = bool(st.get("bluetooth_bridge_running", False))
+            phone_connected = bool(st.get("phone_connected", False))
+            phone_transport = str(st.get("phone_transport", ""))
+            dev = str(st.get("phone_device") or "Android Phone")
+
+            if bt_running:
+                self._bt_bridge_var.set(
+                    "🟢 Bluetooth Voice sẵn sàng — Chỉ cần nối Bluetooth từ PocketHID"
+                )
+                self._bt_bridge_label.configure(fg="#4ADE80")
+            else:
+                self._bt_bridge_var.set(
+                    "🟠 Bluetooth PC chưa bật — Bật Bluetooth Windows hoặc dùng Wi-Fi LAN bên dưới"
+                )
+                self._bt_bridge_label.configure(fg="#FBBF24")
+
+            if phone_connected and phone_transport == "bluetooth":
+                self._phone_status_var.set(f"📱 Đã kết nối: {dev} (Bluetooth)")
+                self._phone_status_label.configure(fg="#4ADE80")
+            elif phone_connected and phone_transport == "lan":
+                self._phone_status_var.set(f"📱 Đã kết nối: {dev} (Wi-Fi LAN)")
+                self._phone_status_label.configure(fg="#4ADE80")
+            elif phone_connected:
+                self._phone_status_var.set(f"📱 Đã kết nối: {dev}")
                 self._phone_status_label.configure(fg="#4ADE80")
             else:
-                self._phone_status_var.set(
-                    "⚪ Chưa kết nối — Mở tab 1-Tay trên PocketHID Android"
-                )
+                self._phone_status_var.set("⚪ Chờ kết nối Bluetooth từ điện thoại")
                 self._phone_status_label.configure(fg="#A1A1AA")
 
+            self._trailing_space_var.set(
+                bool(self._controller.config.append_trailing_space)
+            )
             self._lan_var.set(self._is_lan_running())
             self._mic_var.set(self._controller.config.mic_source)
             self._lang_var.set(self._controller.config.language)
@@ -1043,6 +1225,11 @@ class TrayApp:
             self.controller.config.show_floating_pill = new_vis
             save_config(self.controller.config, config_path=self._config_path)
 
+        def _toggle_trailing_space(_icon: Any, _item: Any) -> None:
+            self.controller.set_append_trailing_space(
+                not self.controller.config.append_trailing_space, persist=True
+            )
+
         def _toggle_lan(_icon: Any, _item: Any) -> None:
             desired = not self._is_lan_running()
             try:
@@ -1087,6 +1274,11 @@ class TrayApp:
                 "Hiện thanh Mic nổi",
                 _toggle_pill,
                 checked=lambda _item: self.pill.is_visible,
+            ),
+            pystray.MenuItem(
+                "Thêm dấu cách cuối câu",
+                _toggle_trailing_space,
+                checked=lambda _item: self.controller.config.append_trailing_space,
             ),
             pystray.MenuItem(
                 "Nguồn Mic",

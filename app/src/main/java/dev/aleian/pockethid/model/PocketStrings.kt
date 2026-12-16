@@ -544,6 +544,31 @@ object PocketStrings {
         AppLanguage.VIETNAMESE -> "Chạm để bật chế độ đặt ĐT cạnh miệng"
     }
 
+    fun oneHandBtDeskMicReady(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "🟢 Bluetooth Mic Ready — Click 'Record' on PC & speak"
+        AppLanguage.VIETNAMESE -> "🟢 Bluetooth Mic Sẵn Sàng — Bấm 'Ghi âm' trên PC rồi nói"
+    }
+
+    fun oneHandBtDeskMicWaiting(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Open PocketHID-Desktop on PC + connect Bluetooth (auto-connects, no Wi-Fi/IP needed)"
+        AppLanguage.VIETNAMESE -> "Mở PocketHID-Desktop trên PC + kết nối Bluetooth (tự kết nối, không cần Wi-Fi/IP)"
+    }
+
+    fun settingsVoiceTrailingSpace(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Append space after voice dictation"
+        AppLanguage.VIETNAMESE -> "Tự thêm dấu cách cuối câu khi nói"
+    }
+
+    fun settingsVoiceTrailingSpaceDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Adds a trailing space so consecutive spoken sentences never stick together"
+        AppLanguage.VIETNAMESE -> "Tự thêm khoảng trắng cuối câu để các câu nói liên tiếp không bị dính chữ"
+    }
+
+    fun settingsDesktopBridgeBtHint(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Bluetooth auto-connects with zero setup when PocketHID-Desktop is open on PC. LAN below is only an optional Wi-Fi fallback."
+        AppLanguage.VIETNAMESE -> "Bluetooth kết nối tự động không cần cài LAN khi mở PocketHID-Desktop trên PC. Cầu nối LAN bên dưới chỉ là tùy chọn dự phòng qua Wi-Fi."
+    }
+
     fun settingsDiscoverPc(lang: AppLanguage) = when (lang) {
         AppLanguage.ENGLISH -> "Auto-Find PC on Wi-Fi"
         AppLanguage.VIETNAMESE -> "Tìm PC tự động (Wi-Fi)"

@@ -63,14 +63,57 @@ def test_controller_dictation_lifecycle(base_config: DesktopConfig) -> None:
     assert controller.toggle_recording() == "transcribing"
     assert controller.wait_until_idle(timeout=3.0)
     assert controller.state == AppState.IDLE
-    assert injector.texts == ["Xin chào Việt Nam!"]
+    assert injector.texts == ["Xin chào Việt Nam! "]
     assert injector.commands == []
-    assert controller.last_transcript == "Xin chào Việt Nam!"
+    assert controller.last_transcript == "Xin chào Việt Nam! "
     assert [e.state for e in events] == [
         AppState.RECORDING,
         AppState.TRANSCRIBING,
         AppState.IDLE,
     ]
+
+
+def test_controller_trailing_space_toggle_and_pill_labels(tmp_path: Path) -> None:
+    from pockethid_desktop.ui_tray import format_pill_ready_label
+
+    injector = FakeTextInjector()
+    controller = DesktopCompanionController(
+        config=DesktopConfig(lan_token="a" * 32),
+        recorder=FakeAudioRecorder(),
+        stt_engine=FakeSTTEngine(transcript="câu một"),
+        injector=injector,
+        config_path=tmp_path / "cfg.json",
+    )
+
+    # Default append_trailing_space=True prevents glued consecutive utterances
+    controller.inject_remote_text("xem xét lại cái mạng lan", auto_commands=True)
+    controller.inject_remote_text("vì người dùng", auto_commands=True)
+    assert "".join(injector.texts) == "xem xét lại cái mạng lan vì người dùng "
+
+    # Runtime toggle off updates both PC mic parser and remote injection
+    controller.set_append_trailing_space(False, persist=True)
+    assert controller.get_status()["append_trailing_space"] is False
+    controller.inject_remote_text("không dấu cách", auto_commands=True)
+    assert injector.texts[-1] == "không dấu cách"
+
+    controller.toggle_recording()
+    controller.toggle_recording()
+    assert controller.wait_until_idle(timeout=3.0)
+    assert injector.texts[-1] == "câu một"
+
+    # Floating pill ready labels across all idle states
+    assert format_pill_ready_label(
+        active_source="phone", phone_connected=True, phone_transport="bluetooth"
+    )[1] == "📱 Ghi âm (BT)"
+    assert format_pill_ready_label(
+        active_source="phone", phone_connected=True, phone_transport="lan"
+    )[1] == "📱 Ghi âm (LAN)"
+    assert format_pill_ready_label(
+        active_source="pc", phone_connected=False, phone_transport=""
+    )[1] == "💻 Ghi âm (PC)"
+    assert format_pill_ready_label(
+        active_source="phone", phone_connected=False, phone_transport=""
+    )[1] == "📱 Chờ ĐT (⚙)"
 
 
 def test_controller_emits_whisper_loading_message_when_model_unloaded(
@@ -144,7 +187,7 @@ def test_controller_prevents_double_start_and_reentrant_transcription(
     gate.set()
     assert controller.wait_until_idle(timeout=3.0)
     assert controller.state == AppState.IDLE
-    assert injector.texts == ["Đã xong"]
+    assert injector.texts == ["Đã xong "]
 
 
 def test_controller_recovers_after_recorder_and_stt_errors(
@@ -170,7 +213,7 @@ def test_controller_recovers_after_recorder_and_stt_errors(
     assert controller.toggle_recording() == "transcribing"
     assert controller.wait_until_idle(timeout=3.0)
     assert controller.state == AppState.IDLE
-    assert injector.texts == ["Phục hồi thành công"]
+    assert injector.texts == ["Phục hồi thành công "]
 
     # Simulate STT exception -> ERROR -> recover on next toggle
     stt.error = RuntimeError("Model download failed")
@@ -337,7 +380,7 @@ def test_controller_phone_auto_switch_and_instant_toggle_wakeup(
     assert recorder.start_calls == 1
     assert controller.toggle_recording() == "transcribing"
     assert controller.wait_until_idle(timeout=3.0)
-    assert injector.texts == ["Từ micro PC"]
+    assert injector.texts == ["Từ micro PC "]
 
     # Explicit mic_source="phone" when phone disconnected -> clear Vietnamese error
     controller.set_mic_source("phone", persist=True)

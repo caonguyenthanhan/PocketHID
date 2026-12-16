@@ -80,7 +80,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.action.ActionDispatcher
 import dev.aleian.pockethid.action.PocketAction
+import dev.aleian.pockethid.bridge.BluetoothVoiceBridge
 import dev.aleian.pockethid.bridge.BridgeResult
+import dev.aleian.pockethid.bridge.BtBridgeState
 import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
 import dev.aleian.pockethid.bridge.PhonePollCommand
 import dev.aleian.pockethid.mapping.TextInjector
@@ -179,12 +181,19 @@ fun OneHandScreen(
     val voiceTranscript by voiceController.transcript.collectAsState()
     val partialTranscript by voiceController.partialTranscript.collectAsState()
 
+    // Zero-Setup Bluetooth RFCOMM Voice Bridge status (preferred over LAN)
+    val btBridgeState by BluetoothVoiceBridge.bridgeState.collectAsState()
+    val btRemoteVoiceState by BluetoothVoiceBridge.remoteVoiceState.collectAsState()
+    val btRemotePartialText by BluetoothVoiceBridge.remotePartialText.collectAsState()
+    val isBtVoiceBridgeConnected = btBridgeState == BtBridgeState.CONNECTED
+
     // Hands-Free Desk Mic state ("1 tay cầm chuột PC + điện thoại đặt kế bên miệng")
     var isDeskMicArmed by rememberSaveable { mutableStateOf(false) }
     var isDeskMicSessionActive by remember { mutableStateOf(false) }
     var deskMicStatusError by remember { mutableStateOf<String?>(null) }
     var deskMicSetupWarning by remember { mutableStateOf(false) }
     var pendingArmDeskMicAfterPermission by remember { mutableStateOf(false) }
+    var pendingBtMicPermissionOnly by remember { mutableStateOf(false) }
     var lastPartialSentMs by remember { mutableLongStateOf(0L) }
     var lastPartialSentText by remember { mutableStateOf("") }
 
@@ -194,6 +203,15 @@ fun OneHandScreen(
             settings.desktopBridgePort,
             settings.desktopBridgeToken
         ) == null
+
+    LaunchedEffect(isBtVoiceBridgeConnected) {
+        if (isBtVoiceBridgeConnected) {
+            deskMicSetupWarning = false
+            if (isDeskMicArmed) {
+                isDeskMicArmed = false
+            }
+        }
+    }
 
     LaunchedEffect(isLanBridgeReady) {
         if (isLanBridgeReady) {
@@ -209,13 +227,14 @@ fun OneHandScreen(
         }
     }
 
-    // Keep screen awake while Hands-Free Desk Mic is armed so phone can sit untouched next to mouth
-    DisposableEffect(view, isDeskMicArmed) {
-        if (isDeskMicArmed) {
+    // Keep screen awake while Bluetooth Desk Mic is ready or LAN Desk Mic is armed
+    val shouldKeepScreenOn = isBtVoiceBridgeConnected || isDeskMicArmed
+    DisposableEffect(view, shouldKeepScreenOn) {
+        if (shouldKeepScreenOn) {
             view.keepScreenOn = true
         }
         onDispose {
-            if (isDeskMicArmed) {
+            if (shouldKeepScreenOn) {
                 view.keepScreenOn = false
             }
         }
@@ -225,7 +244,10 @@ fun OneHandScreen(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
-            if (pendingArmDeskMicAfterPermission) {
+            if (pendingBtMicPermissionOnly) {
+                pendingBtMicPermissionOnly = false
+                triggerFeedback(PocketStrings.oneHandBtDeskMicReady(settings.language))
+            } else if (pendingArmDeskMicAfterPermission) {
                 pendingArmDeskMicAfterPermission = false
                 isDeskMicArmed = true
                 triggerFeedback(PocketStrings.oneHandDeskMicArmed(settings.language))
@@ -234,6 +256,7 @@ fun OneHandScreen(
                 voiceController.startListening(langCode)
             }
         } else {
+            pendingBtMicPermissionOnly = false
             pendingArmDeskMicAfterPermission = false
             val isVi = settings.language == AppLanguage.VIETNAMESE
             triggerFeedback(if (isVi) "Thiếu quyền Microphone" else "Mic permission denied")
@@ -451,8 +474,15 @@ fun OneHandScreen(
                 if (text.isNotBlank()) {
                     scope.launch {
                         val btReady = connectionState is ConnectionState.Connected || transport?.isConnected == true
+                        val sentViaBtRfcomm = if (BluetoothVoiceBridge.isConnected) {
+                            BluetoothVoiceBridge.sendUnicodeText(text = text, autoCommands = true)
+                        } else {
+                            false
+                        }
 
-                        if (lanConfigValid) {
+                        if (sentViaBtRfcomm) {
+                            triggerFeedback(PocketStrings.oneHandVoiceLanSent(currentLang))
+                        } else if (lanConfigValid) {
                             when (val res = DesktopLanBridgeClient.sendUnicodeText(
                                 host = currentSettings.desktopBridgeHost,
                                 port = currentSettings.desktopBridgePort,
@@ -472,7 +502,13 @@ fun OneHandScreen(
                                 }
                                 is BridgeResult.Failure -> {
                                     if (btReady && transport != null) {
-                                        TextInjector.injectText(text, transport, currentSettings.pasteDelayMs)
+                                        val formatted = TextInjector.formatDictationText(
+                                            rawText = text,
+                                            appendTrailingSpace = currentSettings.voiceAppendTrailingSpace
+                                        )
+                                        if (formatted.isNotEmpty()) {
+                                            TextInjector.injectText(formatted, transport, currentSettings.pasteDelayMs)
+                                        }
                                         triggerFeedback(text.take(28))
                                     } else {
                                         triggerFeedback(PocketStrings.oneHandVoiceLanFailed(currentLang, res.reason))
@@ -489,7 +525,13 @@ fun OneHandScreen(
                                 }
                             }
                         } else if (btReady && transport != null) {
-                            TextInjector.injectText(text, transport, currentSettings.pasteDelayMs)
+                            val formatted = TextInjector.formatDictationText(
+                                rawText = text,
+                                appendTrailingSpace = currentSettings.voiceAppendTrailingSpace
+                            )
+                            if (formatted.isNotEmpty()) {
+                                TextInjector.injectText(formatted, transport, currentSettings.pasteDelayMs)
+                            }
                             triggerFeedback(text.take(28))
                         } else {
                             triggerFeedback(PocketStrings.noHostConnectedPrompt(currentLang))
@@ -713,12 +755,17 @@ fun OneHandScreen(
                 }
             }
 
-            // Hands-Free Desk Mic Card ("Mic Đặt Cạnh Miệng - Điều khiển từ PC")
-            val isDeskMicListening = isDeskMicArmed &&
+            // Hands-Free Desk Mic Card (Zero-Setup Bluetooth priority + optional LAN fallback)
+            val isBtRemoteListening = isBtVoiceBridgeConnected &&
+                (btRemoteVoiceState == "listening" || btRemoteVoiceState == "processing")
+            val isLanDeskMicListening = !isBtVoiceBridgeConnected && isDeskMicArmed &&
                 (voiceState == VoiceState.LISTENING || voiceState == VoiceState.PROCESSING)
+            val isDeskMicListening = isBtRemoteListening || isLanDeskMicListening
+            val isDeskMicActive = isBtVoiceBridgeConnected || isDeskMicArmed
             val deskMicActiveRed = Color(0xFFEF4444)
             val deskMicAccentColor = when {
                 isDeskMicListening -> deskMicActiveRed
+                isBtVoiceBridgeConnected -> StatusConnected
                 isDeskMicArmed && deskMicStatusError != null -> AccentAmber
                 isDeskMicArmed -> StatusConnected
                 deskMicSetupWarning -> AccentAmber
@@ -726,16 +773,25 @@ fun OneHandScreen(
             }
             val deskMicBgColor = when {
                 isDeskMicListening -> deskMicActiveRed.copy(alpha = 0.16f)
+                isBtVoiceBridgeConnected -> StatusConnected.copy(alpha = 0.16f)
                 isDeskMicArmed && deskMicStatusError != null -> AccentAmber.copy(alpha = 0.12f)
                 isDeskMicArmed -> StatusConnected.copy(alpha = 0.14f)
                 else -> SurfaceContainerLowest
             }
             val deskMicStatusLine = when {
-                isDeskMicListening -> partialTranscript.ifBlank { PocketStrings.oneHandDeskMicListening(lang) }
+                isBtRemoteListening -> btRemotePartialText.ifBlank { PocketStrings.oneHandDeskMicListening(lang) }
+                isBtVoiceBridgeConnected -> PocketStrings.oneHandBtDeskMicReady(lang)
+                isLanDeskMicListening -> partialTranscript.ifBlank { PocketStrings.oneHandDeskMicListening(lang) }
                 isDeskMicArmed && deskMicStatusError != null -> deskMicStatusError ?: PocketStrings.oneHandDeskMicArmed(lang)
                 isDeskMicArmed -> PocketStrings.oneHandDeskMicArmed(lang)
-                deskMicSetupWarning || !isLanBridgeReady -> PocketStrings.oneHandDeskMicSetupNeeded(lang)
-                else -> PocketStrings.oneHandDeskMicTapToArm(lang)
+                isLanBridgeReady -> PocketStrings.oneHandDeskMicTapToArm(lang)
+                else -> PocketStrings.oneHandBtDeskMicWaiting(lang)
+            }
+            val deskMicBadgeText = when {
+                isDeskMicListening -> "LIVE"
+                isBtVoiceBridgeConnected -> "BT ON"
+                isDeskMicArmed -> "LAN ON"
+                else -> "WAIT"
             }
 
             Row(
@@ -744,15 +800,23 @@ fun OneHandScreen(
                     .clip(RoundedCornerShape(12.dp))
                     .background(deskMicBgColor)
                     .border(
-                        width = if (isDeskMicArmed) 1.5.dp else 1.dp,
-                        color = if (isDeskMicArmed || deskMicSetupWarning) deskMicAccentColor else DarkBorder,
+                        width = if (isDeskMicActive) 1.5.dp else 1.dp,
+                        color = if (isDeskMicActive || deskMicSetupWarning) deskMicAccentColor else DarkBorder,
                         shape = RoundedCornerShape(12.dp)
                     )
                     .pocketClickable(
                         onClickLabel = PocketStrings.oneHandDeskMicTitle(lang),
                         enforceMinTouchTarget = true
                     ) {
-                        if (isDeskMicArmed) {
+                        if (isBtVoiceBridgeConnected) {
+                            if (!voicePlatform.checkAudioPermission()) {
+                                pendingBtMicPermissionOnly = true
+                                pendingArmDeskMicAfterPermission = false
+                                recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                triggerFeedback(PocketStrings.oneHandBtDeskMicReady(lang))
+                            }
+                        } else if (isDeskMicArmed) {
                             isDeskMicArmed = false
                             if (isDeskMicSessionActive) {
                                 isDeskMicSessionActive = false
@@ -760,7 +824,7 @@ fun OneHandScreen(
                             }
                         } else if (!isLanBridgeReady) {
                             deskMicSetupWarning = true
-                            triggerFeedback(PocketStrings.oneHandDeskMicSetupNeeded(lang))
+                            triggerFeedback(PocketStrings.oneHandBtDeskMicWaiting(lang))
                         } else if (!voicePlatform.checkAudioPermission()) {
                             pendingArmDeskMicAfterPermission = true
                             recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -805,8 +869,8 @@ fun OneHandScreen(
                         Text(
                             text = deskMicStatusLine,
                             fontSize = 11.sp,
-                            color = if (isDeskMicArmed || deskMicSetupWarning) deskMicAccentColor else TextSecondary,
-                            maxLines = 1,
+                            color = if (isDeskMicActive || deskMicSetupWarning) deskMicAccentColor else TextSecondary,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -818,22 +882,22 @@ fun OneHandScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(
-                            if (isDeskMicArmed) deskMicAccentColor.copy(alpha = 0.24f) else SurfaceCard
+                            if (isDeskMicActive) deskMicAccentColor.copy(alpha = 0.24f) else SurfaceCard
                         )
                         .border(
                             1.dp,
-                            if (isDeskMicArmed) deskMicAccentColor else DarkBorder,
+                            if (isDeskMicActive) deskMicAccentColor else DarkBorder,
                             RoundedCornerShape(8.dp)
                         )
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (isDeskMicArmed) "ON" else "OFF",
+                        text = deskMicBadgeText,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        color = if (isDeskMicArmed) deskMicAccentColor else TextMuted
+                        color = if (isDeskMicActive) deskMicAccentColor else TextMuted
                     )
                 }
             }
@@ -1203,6 +1267,7 @@ fun OneHandScreen(
                             if (isPhoneMicActive) {
                                 voiceController.cancel()
                             } else if (!voicePlatform.checkAudioPermission()) {
+                                pendingBtMicPermissionOnly = false
                                 pendingArmDeskMicAfterPermission = false
                                 recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             } else {

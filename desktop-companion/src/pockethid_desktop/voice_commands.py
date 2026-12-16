@@ -122,7 +122,11 @@ def clean_dictation_text(text: str, append_trailing_space: bool = False) -> str:
     """
     nfc = unicodedata.normalize("NFC", text)
     # Preserve explicit newlines while collapsing horizontal whitespace on each line
-    lines = nfc.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    normalized_newlines = nfc.replace("\r\n", "\n").replace("\r", "\n")
+    had_trailing_newline = normalized_newlines.endswith("\n") and bool(
+        normalized_newlines.strip()
+    )
+    lines = normalized_newlines.split("\n")
     cleaned_lines: list[str] = []
     for line in lines:
         collapsed = _MULTI_SPACE_RE.sub(" ", line).strip()
@@ -133,7 +137,9 @@ def clean_dictation_text(text: str, append_trailing_space: bool = False) -> str:
     result = "\n".join(cleaned_lines).strip()
     if not result:
         return ""
-    if append_trailing_space and not result.endswith((" ", "\n", "\t")):
+    if had_trailing_newline:
+        result += "\n"
+    elif append_trailing_space and not result.endswith((" ", "\n", "\t")):
         result += " "
     return result
 

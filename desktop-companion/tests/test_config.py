@@ -17,6 +17,8 @@ def test_default_config_values_and_bind_host() -> None:
     assert cfg.language == "vi"
     assert cfg.mic_source == "auto"
     assert cfg.stt_backend == "faster_whisper"
+    assert cfg.append_trailing_space is True
+    assert cfg.bluetooth_bridge_enabled is True
     assert cfg.lan_enabled is True
     assert cfg.lan_bind_host == "0.0.0.0"
     assert cfg.lan_port == 8765
@@ -73,6 +75,27 @@ def test_backward_compatible_with_v1_1_config_json(tmp_path: Path) -> None:
     assert loaded.lan_bind_host == "127.0.0.1"
     assert loaded.mic_source == "auto"
     assert loaded.discovery_port == 8766
+    assert loaded.append_trailing_space is True
+    assert loaded.bluetooth_bridge_enabled is True
+
+
+def test_load_config_handles_utf8_bom_json(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "bom_config.json"
+    payload = {
+        "hotkey": "ctrl+alt+space",
+        "language": "vi",
+        "append_trailing_space": False,
+        "bluetooth_bridge_enabled": True,
+        "lan_token": "abcdef0123456789abcdef0123456789",
+    }
+    raw_with_bom = b"\xef\xbb\xbf" + json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    cfg_path.write_bytes(raw_with_bom)
+
+    loaded = load_config(config_path=cfg_path, env={})
+    assert loaded.language == "vi"
+    assert loaded.append_trailing_space is False
+    assert loaded.bluetooth_bridge_enabled is True
+    assert loaded.lan_token == "abcdef0123456789abcdef0123456789"
 
 
 def test_env_overrides_take_precedence(tmp_path: Path) -> None:
@@ -86,6 +109,8 @@ def test_env_overrides_take_precedence(tmp_path: Path) -> None:
         "POCKETHID_STT_BACKEND": "openai_compatible",
         "POCKETHID_WHISPER_MODEL": "medium",
         "POCKETHID_LAN_ENABLED": "true",
+        "POCKETHID_BLUETOOTH_ENABLED": "false",
+        "POCKETHID_APPEND_TRAILING_SPACE": "false",
         "POCKETHID_LAN_PORT": "9876",
         "POCKETHID_DISCOVERY_PORT": "9877",
         "POCKETHID_API_KEY": "sk-test-secret",
@@ -98,6 +123,8 @@ def test_env_overrides_take_precedence(tmp_path: Path) -> None:
     assert loaded.stt_backend == "openai_compatible"
     assert loaded.whisper_model == "medium"
     assert loaded.lan_enabled is True
+    assert loaded.bluetooth_bridge_enabled is False
+    assert loaded.append_trailing_space is False
     assert loaded.lan_bind_host == "0.0.0.0"
     assert loaded.lan_port == 9876
     assert loaded.discovery_port == 9877
@@ -126,6 +153,8 @@ def test_env_overrides_take_precedence(tmp_path: Path) -> None:
         {"language": "fr"},
         {"hotkey": "   "},
         {"api_base_url": "ftp://invalid.example.com"},
+        {"append_trailing_space": "yes"},
+        {"bluetooth_bridge_enabled": 1},
     ],
 )
 def test_invalid_config_raises_value_error(kwargs: dict[str, object]) -> None:

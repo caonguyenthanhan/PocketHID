@@ -110,6 +110,7 @@ fun SettingsScreen(
     var fastScrollMultiplier by remember(currentSettings) { mutableFloatStateOf(currentSettings.fastScrollMultiplier) }
     var appLanguage by remember(currentSettings) { mutableStateOf(currentSettings.language) }
     var voiceLanguage by remember(currentSettings) { mutableStateOf(currentSettings.voiceLanguage) }
+    var voiceAppendTrailingSpace by remember(currentSettings) { mutableStateOf(currentSettings.voiceAppendTrailingSpace) }
 
     var modeKeyboardVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeKeyboardVisible) }
     var modeMouseVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeMouseVisible) }
@@ -295,7 +296,7 @@ fun SettingsScreen(
                 }
             }
             
-            // Voice Language Selection Card
+            // Voice Language & Dictation Selection Card
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -304,66 +305,81 @@ fun SettingsScreen(
                     .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
                     .padding(14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = if (appLanguage == AppLanguage.VIETNAMESE) "Ngôn ngữ nhận dạng giọng nói" else "Speech Recognition Language",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = if (voiceLanguage == AppLanguage.ENGLISH) "English (Active)" else "Tiếng Việt (Đang bật)",
-                            fontSize = 11.sp,
-                            color = TextSecondary
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
-                                .border(1.dp, if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                .pocketClickable(
-                                    onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "English"),
-                                    enforceMinTouchTarget = true
-                                ) { voiceLanguage = AppLanguage.ENGLISH }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "EN",
-                                fontSize = 11.sp,
+                                text = if (appLanguage == AppLanguage.VIETNAMESE) "Ngôn ngữ nhận dạng giọng nói" else "Speech Recognition Language",
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent else TextMuted
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (voiceLanguage == AppLanguage.ENGLISH) "English (Active)" else "Tiếng Việt (Đang bật)",
+                                fontSize = 11.sp,
+                                color = TextSecondary
                             )
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
-                                .border(1.dp, if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                .pocketClickable(
-                                    onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "Tiếng Việt"),
-                                    enforceMinTouchTarget = true
-                                ) { voiceLanguage = AppLanguage.VIETNAMESE }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "VI",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent else TextMuted
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
+                                    .border(1.dp, if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
+                                    .pocketClickable(
+                                        onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "English"),
+                                        enforceMinTouchTarget = true
+                                    ) { voiceLanguage = AppLanguage.ENGLISH }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "EN",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent else TextMuted
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
+                                    .border(1.dp, if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
+                                    .pocketClickable(
+                                        onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "Tiếng Việt"),
+                                        enforceMinTouchTarget = true
+                                    ) { voiceLanguage = AppLanguage.VIETNAMESE }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "VI",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent else TextMuted
+                                )
+                            }
                         }
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(DarkBorder)
+                    )
+
+                    VoiceTrailingSpaceSettingRow(
+                        voiceAppendTrailingSpace = voiceAppendTrailingSpace,
+                        onVoiceAppendTrailingSpaceChange = { voiceAppendTrailingSpace = it },
+                        language = appLanguage
+                    )
                 }
             }
 
@@ -540,6 +556,7 @@ fun SettingsScreen(
                             modeOneHandVisible = modeOneHandVisible,
                             modeDrawVisible = modeDrawVisible,
                             voiceLanguage = voiceLanguage,
+                            voiceAppendTrailingSpace = voiceAppendTrailingSpace,
                             desktopBridgeEnabled = desktopBridgeEnabled,
                             desktopBridgeHost = desktopBridgeHost.trim(),
                             desktopBridgePort = resolvedBridgePort,
@@ -605,6 +622,7 @@ fun SettingsScreen(
                         modeOneHandVisible = true
                         modeDrawVisible = false
                         voiceLanguage = AppLanguage.ENGLISH
+                        voiceAppendTrailingSpace = true
                         desktopBridgeEnabled = false
                         desktopBridgeHost = ""
                         desktopBridgePortText = DesktopLanBridgeClient.DEFAULT_PORT.toString()

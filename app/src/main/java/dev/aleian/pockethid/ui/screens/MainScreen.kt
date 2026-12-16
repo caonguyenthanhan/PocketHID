@@ -1,7 +1,10 @@
 package dev.aleian.pockethid.ui.screens
 
+import android.Manifest
 import android.bluetooth.BluetoothDevice
 import android.content.res.Configuration
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,12 +47,16 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,15 +69,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.aleian.pockethid.bridge.BluetoothVoiceBridge
+import dev.aleian.pockethid.bridge.BtVoiceCommand
+import dev.aleian.pockethid.mapping.TextInjector
+import dev.aleian.pockethid.model.AppLanguage
 import dev.aleian.pockethid.model.ConnectionState
 import dev.aleian.pockethid.model.FocusLockController
 import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
+import dev.aleian.pockethid.time.SystemMonotonicClock
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.ui.components.TopCommandBar
 import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.update.GitHubAppUpdater
 import dev.aleian.pockethid.update.UpdateUiState
+import dev.aleian.pockethid.voice.AndroidVoicePlatform
+import dev.aleian.pockethid.voice.VoiceInputController
+import dev.aleian.pockethid.voice.VoiceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import dev.aleian.pockethid.ui.theme.AccentAmber
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
@@ -107,6 +127,283 @@ fun MainScreen(
         }
     }
 
+    val connectionState by (transport?.connectionState?.collectAsState()
+        ?: remember { mutableStateOf(ConnectionState.Disconnected) })
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showSettingsScreen by rememberSaveable { mutableStateOf(false) }
+
+    val currentTransport by rememberUpdatedState(transport)
+    val currentConnectionState by rememberUpdatedState(connectionState)
+    val currentIsLandscape by rememberUpdatedState(isLandscape)
+    val currentShowSettings by rememberUpdatedState(showSettingsScreen)
+
+    // Keep Zero-Setup Bluetooth RFCOMM Voice Bridge synchronized with active HID host
+    LaunchedEffect(connectionState) {
+        when (val state = connectionState) {
+            is ConnectionState.Connected -> BluetoothVoiceBridge.syncWithHostDevice(state.device)
+            is ConnectionState.Disconnected, is ConnectionState.Error -> BluetoothVoiceBridge.syncWithHostDevice(null)
+            is ConnectionState.Connecting, is ConnectionState.Disconnecting -> Unit
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            BluetoothVoiceBridge.disconnect()
+        }
+    }
+
+    // Global PC-to-Phone Bluetooth Voice Trigger (works on ANY screen of PocketHID)
+    val btVoiceScope = rememberCoroutineScope()
+    val btVoicePlatform = remember(context) { AndroidVoicePlatform(context) }
+    val btVoiceController = remember(btVoicePlatform) { VoiceInputController(btVoicePlatform) }
+    val btVoiceState by btVoiceController.state.collectAsState()
+    val btVoiceTranscript by btVoiceController.transcript.collectAsState()
+    val btPartialTranscript by btVoiceController.partialTranscript.collectAsState()
+    var isBtVoiceSessionActive by remember { mutableStateOf(false) }
+    var pendingBtVoiceLocale by remember { mutableStateOf<String?>(null) }
+    var lastBtPartialSentMs by remember { mutableLongStateOf(0L) }
+    var lastBtPartialSentText by remember { mutableStateOf("") }
+
+    fun showGlobalVoiceFeedback(message: String) {
+        if (!currentIsLandscape && !currentShowSettings) {
+            btVoiceScope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+            }
+        } else {
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    DisposableEffect(btVoiceController) {
+        onDispose {
+            btVoiceController.cleanup()
+        }
+    }
+
+    val btVoicePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        val localeToStart = pendingBtVoiceLocale
+        pendingBtVoiceLocale = null
+        if (isGranted && localeToStart != null) {
+            isBtVoiceSessionActive = true
+            lastBtPartialSentText = ""
+            dev.aleian.pockethid.audio.AudioFeedbackManager.play(
+                dev.aleian.pockethid.audio.AudioEvent.VOICE_LISTENING_STARTED
+            )
+            if (SettingsRepository.settings.value.hapticsEnabled) {
+                dev.aleian.pockethid.haptic.HapticFeedbackManager.play(
+                    dev.aleian.pockethid.haptic.HapticEvent.ACTION_ACCEPTED
+                )
+            }
+            btVoiceController.startListening(localeToStart)
+            btVoiceScope.launch {
+                if (btVoiceController.state.value == VoiceState.LISTENING) {
+                    BluetoothVoiceBridge.sendStatus("listening")
+                } else {
+                    isBtVoiceSessionActive = false
+                    BluetoothVoiceBridge.sendStatus("error", error = "Speech recognizer unavailable")
+                }
+            }
+        } else if (!isGranted && localeToStart != null) {
+            btVoiceScope.launch {
+                BluetoothVoiceBridge.sendStatus("error", error = "Cần cấp quyền Micro trên ĐT")
+            }
+        }
+    }
+
+    LaunchedEffect(btVoiceController) {
+        BluetoothVoiceBridge.incomingCommands.collect { command ->
+            when (command) {
+                is BtVoiceCommand.StartVoice -> {
+                    val currentSettings = SettingsRepository.settings.value
+                    val locale = when (command.language.lowercase(Locale.ROOT)) {
+                        "vi", "vi-vn" -> "vi-VN"
+                        "en", "en-us" -> "en-US"
+                        else -> if (currentSettings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
+                    }
+                    if (!btVoicePlatform.checkAudioPermission()) {
+                        pendingBtVoiceLocale = locale
+                        btVoiceScope.launch {
+                            BluetoothVoiceBridge.sendStatus(
+                                state = "error",
+                                error = "Cần cấp quyền Micro trên ĐT"
+                            )
+                        }
+                        btVoicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        return@collect
+                    }
+                    isBtVoiceSessionActive = true
+                    lastBtPartialSentText = ""
+                    val started = withContext(Dispatchers.Main.immediate) {
+                        dev.aleian.pockethid.audio.AudioFeedbackManager.play(
+                            dev.aleian.pockethid.audio.AudioEvent.VOICE_LISTENING_STARTED
+                        )
+                        if (currentSettings.hapticsEnabled) {
+                            dev.aleian.pockethid.haptic.HapticFeedbackManager.play(
+                                dev.aleian.pockethid.haptic.HapticEvent.ACTION_ACCEPTED
+                            )
+                        }
+                        if (btVoiceController.state.value == VoiceState.LISTENING ||
+                            btVoiceController.state.value == VoiceState.PROCESSING
+                        ) {
+                            btVoiceController.cancel()
+                        }
+                        btVoiceController.startListening(locale)
+                        btVoiceController.state.value == VoiceState.LISTENING
+                    }
+                    if (started) {
+                        BluetoothVoiceBridge.sendStatus("listening")
+                    } else {
+                        isBtVoiceSessionActive = false
+                        BluetoothVoiceBridge.sendStatus(
+                            state = "error",
+                            error = "Speech recognizer unavailable"
+                        )
+                    }
+                }
+                BtVoiceCommand.StopVoice -> {
+                    isBtVoiceSessionActive = false
+                    withContext(Dispatchers.Main.immediate) {
+                        btVoiceController.cancel()
+                    }
+                    BluetoothVoiceBridge.sendStatus("idle")
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isBtVoiceSessionActive, btVoiceState, btPartialTranscript) {
+        if (!isBtVoiceSessionActive || btVoiceState != VoiceState.LISTENING || btPartialTranscript.isBlank()) {
+            if (btVoiceState != VoiceState.LISTENING) {
+                lastBtPartialSentText = ""
+            }
+            return@LaunchedEffect
+        }
+        val textToSend = btPartialTranscript
+        if (textToSend == lastBtPartialSentText) return@LaunchedEffect
+
+        val now = SystemMonotonicClock.elapsedRealtimeMs()
+        val elapsed = now - lastBtPartialSentMs
+        if (elapsed < 250L) {
+            delay(250L - elapsed)
+        }
+        if (!isBtVoiceSessionActive || btVoiceState != VoiceState.LISTENING) return@LaunchedEffect
+
+        lastBtPartialSentMs = SystemMonotonicClock.elapsedRealtimeMs()
+        lastBtPartialSentText = textToSend
+        BluetoothVoiceBridge.sendStatus(
+            state = "listening",
+            partialText = textToSend
+        )
+    }
+
+    LaunchedEffect(btVoiceState) {
+        if (!isBtVoiceSessionActive && btVoiceState == VoiceState.IDLE) return@LaunchedEffect
+        val currentSettings = SettingsRepository.settings.value
+        val currentLang = currentSettings.language
+        val isVi = currentLang == AppLanguage.VIETNAMESE
+
+        when (btVoiceState) {
+            VoiceState.LISTENING -> Unit
+            VoiceState.PROCESSING -> {
+                if (isBtVoiceSessionActive) {
+                    BluetoothVoiceBridge.sendStatus("processing")
+                }
+            }
+            VoiceState.RESULT -> {
+                dev.aleian.pockethid.audio.AudioFeedbackManager.play(
+                    dev.aleian.pockethid.audio.AudioEvent.VOICE_RESULT
+                )
+                val transcript = btVoiceController.transcript.value.trim()
+                val wasSessionActive = isBtVoiceSessionActive
+                isBtVoiceSessionActive = false
+                btVoiceController.cancel()
+
+                if (transcript.isNotBlank()) {
+                    btVoiceScope.launch {
+                        val sentViaBtRfcomm = BluetoothVoiceBridge.sendUnicodeText(
+                            text = transcript,
+                            autoCommands = true
+                        )
+                        if (sentViaBtRfcomm) {
+                            BluetoothVoiceBridge.sendStatus("idle")
+                            showGlobalVoiceFeedback(PocketStrings.oneHandVoiceLanSent(currentLang))
+                        } else {
+                            val activeTransport = currentTransport
+                            val btHidReady = currentConnectionState is ConnectionState.Connected ||
+                                activeTransport?.isConnected == true
+                            if (btHidReady && activeTransport != null) {
+                                val formatted = TextInjector.formatDictationText(
+                                    rawText = transcript,
+                                    appendTrailingSpace = currentSettings.voiceAppendTrailingSpace
+                                )
+                                if (formatted.isNotEmpty()) {
+                                    TextInjector.injectText(
+                                        text = formatted,
+                                        transport = activeTransport,
+                                        pasteDelayMs = currentSettings.pasteDelayMs
+                                    )
+                                }
+                                showGlobalVoiceFeedback(transcript.take(36))
+                            }
+                            if (wasSessionActive) {
+                                BluetoothVoiceBridge.sendStatus("idle")
+                            }
+                        }
+                    }
+                } else if (wasSessionActive) {
+                    btVoiceScope.launch {
+                        BluetoothVoiceBridge.sendStatus("idle")
+                    }
+                }
+            }
+            VoiceState.ERROR -> {
+                dev.aleian.pockethid.audio.AudioFeedbackManager.play(
+                    dev.aleian.pockethid.audio.AudioEvent.VOICE_ERROR
+                )
+                dev.aleian.pockethid.haptic.HapticFeedbackManager.play(
+                    dev.aleian.pockethid.haptic.HapticEvent.ERROR
+                )
+                val errMsg = if (!btVoicePlatform.checkAudioPermission()) {
+                    if (isVi) "Cần cấp quyền Micro trên ĐT" else "Mic permission denied"
+                } else if (btVoiceTranscript.isEmpty()) {
+                    if (isVi) "Không nghe rõ (Thử lại)" else "No speech detected"
+                } else {
+                    if (isVi) "Lỗi nhận dạng giọng nói" else "Recognition error"
+                }
+                val wasSessionActive = isBtVoiceSessionActive
+                isBtVoiceSessionActive = false
+                btVoiceController.cancel()
+                if (wasSessionActive) {
+                    btVoiceScope.launch {
+                        BluetoothVoiceBridge.sendStatus("error", error = errMsg)
+                    }
+                    showGlobalVoiceFeedback(errMsg)
+                }
+            }
+            VoiceState.UNAVAILABLE -> {
+                val wasSessionActive = isBtVoiceSessionActive
+                isBtVoiceSessionActive = false
+                if (wasSessionActive) {
+                    btVoiceScope.launch {
+                        BluetoothVoiceBridge.sendStatus("error", error = "Voice unavailable")
+                    }
+                    showGlobalVoiceFeedback(if (isVi) "Giọng nói không khả dụng" else "Voice unavailable")
+                }
+            }
+            VoiceState.IDLE -> {
+                if (isBtVoiceSessionActive) {
+                    isBtVoiceSessionActive = false
+                    btVoiceScope.launch {
+                        BluetoothVoiceBridge.sendStatus("idle")
+                    }
+                }
+            }
+        }
+    }
+
     // When the phone is turned horizontally, launch the Landscape Command Deck
     if (isLandscape) {
         LandscapeDeckScreen(
@@ -121,10 +418,6 @@ fun MainScreen(
         return
     }
 
-    val connectionState by (transport?.connectionState?.collectAsState()
-        ?: remember { mutableStateOf(ConnectionState.Disconnected) })
-
-    val snackbarHostState = remember { SnackbarHostState() }
     var previousState by remember { mutableStateOf<ConnectionState?>(null) }
 
     // Automatic push notification feedback via Snackbar
@@ -198,7 +491,6 @@ fun MainScreen(
     var isDrawModesExpanded by rememberSaveable { mutableStateOf(false) }
     val isFocusLocked by FocusLockController.isLocked.collectAsState()
     var showPairingSheet by rememberSaveable { mutableStateOf(false) }
-    var showSettingsScreen by rememberSaveable { mutableStateOf(false) }
     var showDiagnosticsSheet by rememberSaveable { mutableStateOf(false) }
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
 

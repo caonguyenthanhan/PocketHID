@@ -118,10 +118,13 @@ class DesktopConfig:
         max_record_seconds: Hard upper limit per recording session in seconds (5..120).
         sample_rate: Microphone capture sample rate in Hz (default 16000).
         auto_voice_commands: Whether to interpret recognized VI/EN voice commands.
-        append_trailing_space: Whether to append a trailing space after dictated text.
+        append_trailing_space: Whether to append a trailing space after dictated text
+            (defaults to ``True`` in v1.4.0 to prevent glued words across utterances).
         show_floating_pill: Whether to display the non-activating floating mic pill.
+        bluetooth_bridge_enabled: Toggle for the zero-setup Windows Bluetooth RFCOMM
+            voice bridge (defaults to ``True`` in v1.4.0).
         lan_enabled: Toggle for the token-authenticated local HTTP LAN bridge
-            (defaults to ``True`` in v1.2.0 for 1-hand phone-mic workflow).
+            (defaults to ``True`` for Wi-Fi fallback).
         lan_bind_host: Host/IP to bind the LAN server (defaults to ``0.0.0.0`` when
             enabled or ``127.0.0.1`` when disabled).
         lan_port: TCP port for the LAN HTTP bridge (1024..65535).
@@ -142,8 +145,9 @@ class DesktopConfig:
     max_record_seconds: int = DEFAULT_MAX_RECORD_SECONDS
     sample_rate: int = DEFAULT_SAMPLE_RATE
     auto_voice_commands: bool = True
-    append_trailing_space: bool = False
+    append_trailing_space: bool = True
     show_floating_pill: bool = True
+    bluetooth_bridge_enabled: bool = True
     lan_enabled: bool = True
     lan_bind_host: str = ""
     lan_port: int = DEFAULT_LAN_PORT
@@ -212,8 +216,15 @@ class DesktopConfig:
         _validate_strict_int(
             self.discovery_port, "discovery_port", MIN_PORT, MAX_PORT
         )
-        if not isinstance(self.lan_enabled, bool):
-            raise ValueError("lan_enabled must be a boolean.")
+        for bool_name in (
+            "auto_voice_commands",
+            "append_trailing_space",
+            "show_floating_pill",
+            "bluetooth_bridge_enabled",
+            "lan_enabled",
+        ):
+            if not isinstance(getattr(self, bool_name), bool):
+                raise ValueError(f"{bool_name} must be a boolean.")
         if not self.lan_bind_host:
             raise ValueError("lan_bind_host must not be empty.")
         if not (
@@ -328,6 +339,23 @@ def load_config(
     ):
         filtered["max_record_seconds"] = _parse_int(
             environ["POCKETHID_MAX_RECORD_SECONDS"], "POCKETHID_MAX_RECORD_SECONDS"
+        )
+
+    if (
+        "POCKETHID_BLUETOOTH_ENABLED" in environ
+        and environ["POCKETHID_BLUETOOTH_ENABLED"].strip() != ""
+    ):
+        filtered["bluetooth_bridge_enabled"] = _parse_bool(
+            environ["POCKETHID_BLUETOOTH_ENABLED"], "POCKETHID_BLUETOOTH_ENABLED"
+        )
+
+    if (
+        "POCKETHID_APPEND_TRAILING_SPACE" in environ
+        and environ["POCKETHID_APPEND_TRAILING_SPACE"].strip() != ""
+    ):
+        filtered["append_trailing_space"] = _parse_bool(
+            environ["POCKETHID_APPEND_TRAILING_SPACE"],
+            "POCKETHID_APPEND_TRAILING_SPACE",
         )
 
     explicit_bind_host = (

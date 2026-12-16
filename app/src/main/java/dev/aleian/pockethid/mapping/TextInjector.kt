@@ -7,6 +7,17 @@ import kotlinx.coroutines.delay
 
 object TextInjector {
     /**
+     * Normalizes a voice dictation transcript and optionally appends a trailing space
+     * so consecutive dictated phrases never stick together when injected via HID.
+     */
+    fun formatDictationText(rawText: String, appendTrailingSpace: Boolean = true): String {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return ""
+        if (!appendTrailingSpace) return trimmed
+        return if (trimmed.last().isWhitespace()) trimmed else "$trimmed "
+    }
+
+    /**
      * Injects a sequence of characters into the transport using the standard mapping.
      */
     suspend fun injectText(

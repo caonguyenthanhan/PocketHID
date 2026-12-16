@@ -74,7 +74,7 @@ class LanBridgeTarget(Protocol):
         """Register an armed Android phone mic session."""
         ...
 
-    def unregister_phone(self) -> None:
+    def unregister_phone(self, *, transport: str | None = None) -> Any:
         """Disconnect the armed Android phone mic session."""
         ...
 
@@ -376,7 +376,7 @@ class DesktopLanServer:
                     ok, _body = self._read_json_body(required=False)
                     if not ok:
                         return
-                    target.unregister_phone()
+                    target.unregister_phone(transport="lan")
                     self._send_json(HTTPStatus.OK, {"ok": True})
                     return
 

@@ -27,6 +27,10 @@ import urllib.request
 from pockethid_desktop import __version__
 from pockethid_desktop.app import AppState, DesktopCompanionController
 from pockethid_desktop.audio_recorder import SoundDeviceRecorder
+from pockethid_desktop.bt_server import (
+    DesktopBluetoothServer,
+    VOICE_SERVICE_UUID,
+)
 from pockethid_desktop.config import (
     DesktopConfig,
     VALID_LANGUAGES,
@@ -278,6 +282,42 @@ def run_self_test() -> int:
                     raise RuntimeError("LanDiscoveryResponder failed to start.")
         logger.info("Self-test DesktopLanServer + LanDiscoveryResponder OK")
 
+        # 8. DesktopBluetoothServer bind + SDP register + SDP delete + stop check
+        bt_srv = DesktopBluetoothServer(target=controller)
+        bt_started = bt_srv.start()
+        if bt_started:
+            try:
+                if not bt_srv.is_running or bt_srv.rfcomm_channel <= 0:
+                    raise RuntimeError(
+                        "DesktopBluetoothServer reported started without valid RFCOMM channel."
+                    )
+                if bt_srv.sdp_register_rc != 0:
+                    raise RuntimeError(
+                        f"DesktopBluetoothServer SDP register rc={bt_srv.sdp_register_rc} (expected 0)."
+                    )
+                bt_channel = bt_srv.rfcomm_channel
+            finally:
+                bt_srv.stop()
+            if bt_srv.is_running:
+                raise RuntimeError("DesktopBluetoothServer still running after stop().")
+            if bt_srv.sdp_delete_rc != 0:
+                raise RuntimeError(
+                    f"DesktopBluetoothServer SDP delete rc={bt_srv.sdp_delete_rc} (expected 0)."
+                )
+            logger.info(
+                "Self-test DesktopBluetoothServer OK (channel=%d, sdp_register_rc=0, sdp_delete_rc=0)",
+                bt_channel,
+            )
+        else:
+            if bt_srv.is_running:
+                raise RuntimeError(
+                    "DesktopBluetoothServer failed start() but is_running is True."
+                )
+            logger.info(
+                "Self-test DesktopBluetoothServer skipped gracefully (BT adapter unavailable: %s)",
+                bt_srv.last_error or "disabled",
+            )
+
         logger.info("SELF_TEST_OK")
         _safe_print("SELF_TEST_OK")
         return 0
@@ -294,7 +334,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="pockethid-desktop",
         description=(
             "PocketHID Windows Desktop Companion: one-hand voice-to-text "
-            "(Android Phone Mic over LAN or offline faster-whisper on PC)."
+            "(zero-setup Bluetooth RFCOMM voice bridge, Wi-Fi LAN, or offline faster-whisper)."
         ),
     )
     parser.add_argument(
@@ -305,12 +345,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--self-test",
         action="store_true",
-        help="Verify native dependencies (sounddevice, ctranslate2, onnxruntime, LAN) and exit.",
+        help="Verify native dependencies (sounddevice, ctranslate2, onnxruntime, LAN, Bluetooth) and exit.",
     )
     parser.add_argument(
         "--headless",
         action="store_true",
         help="Run without system tray icon or floating pill UI.",
+    )
+    parser.add_argument(
+        "--no-bt",
+        action="store_true",
+        help="Disable the zero-setup Bluetooth RFCOMM voice bridge for this session.",
     )
     lan_group = parser.add_mutually_exclusive_group()
     lan_group.add_argument(
@@ -395,6 +440,8 @@ def _apply_cli_overrides(config: DesktopConfig, args: argparse.Namespace) -> Des
         config.set_lan_enabled(True)
     elif args.no_lan:
         config.set_lan_enabled(False)
+    if getattr(args, "no_bt", False):
+        config.bluetooth_bridge_enabled = False
     config.validate()
     return config
 
@@ -402,9 +449,10 @@ def _apply_cli_overrides(config: DesktopConfig, args: argparse.Namespace) -> Des
 def _print_lan_pairing_info(config: DesktopConfig, config_path: Path) -> None:
     lan_ip = get_local_lan_ip()
     lines = [
-        f"PocketHID Desktop Companion v{__version__} — LAN Bridge Info",
+        f"PocketHID Desktop Companion v{__version__} — Bridge Info",
         "=" * 52,
         f"Config File : {config_path}",
+        f"BT Bridge   : {'enabled' if config.bluetooth_bridge_enabled else 'disabled'} ({VOICE_SERVICE_UUID})",
         f"LAN Enabled : {config.lan_enabled}",
         f"Bind Host   : {config.lan_bind_host}",
         f"LAN URL     : http://{lan_ip}:{config.lan_port}",
@@ -527,6 +575,24 @@ def _run_companion(
                 save_config(config, config_path=cfg_path)
             return False
 
+    bt_server: DesktopBluetoothServer | None = None
+    controller.set_bluetooth_status_provider(
+        lambda: bt_server is not None and bt_server.is_running
+    )
+    if config.bluetooth_bridge_enabled:
+        bt_server = DesktopBluetoothServer(target=controller)
+        if bt_server.start():
+            logger.info(
+                "Bluetooth Voice Bridge ready on RFCOMM channel %d (UUID %s).",
+                bt_server.rfcomm_channel,
+                bt_server.service_uuid,
+            )
+        else:
+            logger.warning(
+                "Bluetooth Voice Bridge could not start (%s); continuing without Bluetooth.",
+                bt_server.last_error or "adapter unavailable",
+            )
+
     hotkey_listener: GlobalHotkeyListener | None = None
     hotkey_error: str | None = None
     try:
@@ -538,7 +604,11 @@ def _run_companion(
     except Exception as exc:
         hotkey_error = str(exc)
         logger.error("Could not register global hotkey '%s': %s", config.hotkey, exc)
-        if args.headless and not config.lan_enabled:
+        if args.headless and not config.lan_enabled and not (
+            bt_server is not None and bt_server.is_running
+        ):
+            if bt_server is not None:
+                bt_server.stop()
             return 1
 
     lan_error: str | None = None
@@ -557,6 +627,8 @@ def _run_companion(
             if args.headless:
                 if hotkey_listener is not None:
                     hotkey_listener.stop()
+                if bt_server is not None:
+                    bt_server.stop()
                 return 1
 
     try:
@@ -569,8 +641,10 @@ def _run_companion(
             signal.signal(signal.SIGINT, _handle_sigint)
             logger.info(
                 "PocketHID Desktop Companion v%s running in headless mode "
-                "(hotkey=%s, lang=%s, mic=%s, backend=%s). Press Ctrl+C to exit.",
+                "(bt=%s, lan=%s, hotkey=%s, lang=%s, mic=%s, backend=%s). Press Ctrl+C to exit.",
                 __version__,
+                bool(bt_server is not None and bt_server.is_running),
+                _is_lan_running(),
                 config.hotkey,
                 config.language,
                 config.mic_source,
@@ -598,6 +672,8 @@ def _run_companion(
     finally:
         if hotkey_listener is not None:
             hotkey_listener.stop()
+        if bt_server is not None:
+            bt_server.stop()
         with lan_lock:
             _stop_lan_locked()
         recorder.cancel()

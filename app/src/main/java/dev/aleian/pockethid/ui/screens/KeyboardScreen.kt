@@ -8,7 +8,9 @@ import android.view.inputmethod.InputMethodManager
 import dev.aleian.pockethid.action.ActionDispatcher
 import dev.aleian.pockethid.action.ActionExecutionPlan
 import dev.aleian.pockethid.action.PocketAction
+import dev.aleian.pockethid.bridge.BluetoothVoiceBridge
 import dev.aleian.pockethid.bridge.BridgeResult
+import dev.aleian.pockethid.bridge.BtBridgeState
 import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
 import dev.aleian.pockethid.mapping.TextInputResolver
 import dev.aleian.pockethid.mapping.TextInjector
@@ -133,6 +135,7 @@ fun KeyboardScreen(
     val voicePlatform = remember { AndroidVoicePlatform(context) }
     val voiceController = remember { VoiceInputController(voicePlatform) }
     val voiceState by voiceController.state.collectAsState()
+    val btBridgeState by BluetoothVoiceBridge.bridgeState.collectAsState()
     val isConnected = connectionState is dev.aleian.pockethid.model.ConnectionState.Connected || transport?.isConnected == true
 
     DisposableEffect(Unit) {
@@ -177,31 +180,48 @@ fun KeyboardScreen(
                     scope.launch {
                         val currentSettings = dev.aleian.pockethid.model.SettingsRepository.settings.value
                         val currentLang = currentSettings.language
-                        val lanValid = currentSettings.desktopBridgeEnabled &&
-                            DesktopLanBridgeClient.validateConfig(
-                                currentSettings.desktopBridgeHost,
-                                currentSettings.desktopBridgePort,
-                                currentSettings.desktopBridgeToken
-                            ) == null
-                        var sentViaLan = false
-                        if (lanValid) {
-                            when (val res = DesktopLanBridgeClient.sendUnicodeText(
-                                host = currentSettings.desktopBridgeHost,
-                                port = currentSettings.desktopBridgePort,
-                                token = currentSettings.desktopBridgeToken,
-                                text = text
-                            )) {
-                                is BridgeResult.Success -> {
-                                    sentViaLan = true
-                                    lastSentCharInfo = PocketStrings.oneHandVoiceLanSent(currentLang)
-                                }
-                                is BridgeResult.Failure -> {
-                                    lastSentCharInfo = PocketStrings.oneHandVoiceLanFailed(currentLang, res.reason)
+                        var sentViaBridge = false
+
+                        if (BluetoothVoiceBridge.isConnected) {
+                            if (BluetoothVoiceBridge.sendUnicodeText(text = text, autoCommands = true)) {
+                                sentViaBridge = true
+                                lastSentCharInfo = PocketStrings.oneHandVoiceLanSent(currentLang)
+                            }
+                        }
+
+                        if (!sentViaBridge) {
+                            val lanValid = currentSettings.desktopBridgeEnabled &&
+                                DesktopLanBridgeClient.validateConfig(
+                                    currentSettings.desktopBridgeHost,
+                                    currentSettings.desktopBridgePort,
+                                    currentSettings.desktopBridgeToken
+                                ) == null
+                            if (lanValid) {
+                                when (val res = DesktopLanBridgeClient.sendUnicodeText(
+                                    host = currentSettings.desktopBridgeHost,
+                                    port = currentSettings.desktopBridgePort,
+                                    token = currentSettings.desktopBridgeToken,
+                                    text = text
+                                )) {
+                                    is BridgeResult.Success -> {
+                                        sentViaBridge = true
+                                        lastSentCharInfo = PocketStrings.oneHandVoiceLanSent(currentLang)
+                                    }
+                                    is BridgeResult.Failure -> {
+                                        lastSentCharInfo = PocketStrings.oneHandVoiceLanFailed(currentLang, res.reason)
+                                    }
                                 }
                             }
                         }
-                        if (!sentViaLan && isConnected && transport != null) {
-                            TextInjector.injectText(text, transport, currentSettings.pasteDelayMs)
+
+                        if (!sentViaBridge && isConnected && transport != null) {
+                            val formatted = TextInjector.formatDictationText(
+                                rawText = text,
+                                appendTrailingSpace = currentSettings.voiceAppendTrailingSpace
+                            )
+                            if (formatted.isNotEmpty()) {
+                                TextInjector.injectText(formatted, transport, currentSettings.pasteDelayMs)
+                            }
                             lastSentCharInfo = "Voice: '$text'"
                         }
                     }
@@ -248,8 +268,9 @@ fun KeyboardScreen(
             settings.desktopBridgeToken
         ) == null
 
-    LaunchedEffect(isConnected, canUseLanBridge) {
-        if (!isConnected && !canUseLanBridge && voiceState == VoiceState.LISTENING) {
+    val isBtVoiceBridgeReady = btBridgeState == BtBridgeState.CONNECTED
+    LaunchedEffect(isConnected, canUseLanBridge, isBtVoiceBridgeReady) {
+        if (!isConnected && !canUseLanBridge && !isBtVoiceBridgeReady && voiceState == VoiceState.LISTENING) {
             voiceController.cancel()
         }
     }
