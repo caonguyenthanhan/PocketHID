@@ -21,7 +21,7 @@ import signal
 import sys
 import threading
 import traceback
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 import urllib.request
 
 from pockethid_desktop import __version__
@@ -54,8 +54,11 @@ from pockethid_desktop.win32_injector import Win32TextInjector, build_text_input
 
 logger = logging.getLogger("pockethid_desktop")
 
-SINGLE_INSTANCE_MUTEX_NAME: str = "Local\\PocketHID_Desktop_SingleInstance"
+SINGLE_INSTANCE_MUTEX_NAME: str = "Local\\PocketHID_Desktop_Companion_v1"
+SINGLE_INSTANCE_WAKE_EVENT_NAME: str = "Local\\PocketHID_Desktop_Companion_Wake_v1"
 ERROR_ALREADY_EXISTS: int = 183
+EVENT_MODIFY_STATE: int = 0x0002
+WAIT_OBJECT_0: int = 0x00000000
 MB_OK: int = 0x00000000
 MB_ICONERROR: int = 0x00000010
 MB_ICONINFORMATION: int = 0x00000040
@@ -89,18 +92,38 @@ def show_windows_message_box(
 
 
 class _WindowsSingleInstanceGuard:
-    """Windows named-mutex guard preventing duplicate GUI companion instances."""
+    """Windows named-mutex + wake-event guard preventing duplicate GUI instances.
 
-    def __init__(self, mutex_name: str = SINGLE_INSTANCE_MUTEX_NAME) -> None:
+    The primary instance owns both the named mutex and an auto-reset Win32 Event.
+    When a user re-launches PocketHID Desktop while it is already running (e.g.
+    hidden in the system tray), the secondary instance fails ``acquire()``,
+    calls ``signal_existing_instance()`` to pulse the wake event, and exits
+    cleanly while the running instance brings its floating pill back to the
+    foreground.
+    """
+
+    def __init__(
+        self,
+        mutex_name: str = SINGLE_INSTANCE_MUTEX_NAME,
+        wake_event_name: str | None = None,
+    ) -> None:
         self._mutex_name = mutex_name
+        if wake_event_name is None:
+            self._wake_event_name = (
+                SINGLE_INSTANCE_WAKE_EVENT_NAME
+                if mutex_name == SINGLE_INSTANCE_MUTEX_NAME
+                else f"{mutex_name}_Wake"
+            )
+        else:
+            self._wake_event_name = wake_event_name
         self._handle: int | None = None
+        self._wake_handle: int | None = None
         self._kernel32: Any = None
+        self._wake_stop = threading.Event()
+        self._wake_thread: threading.Thread | None = None
 
-    def acquire(self) -> bool:
-        """Acquire the named mutex; return False if another instance is already running."""
-        if sys.platform != "win32":
-            return True
-
+    @staticmethod
+    def _load_kernel32() -> Any:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.CreateMutexW.argtypes = (
             ctypes.c_void_p,
@@ -108,9 +131,33 @@ class _WindowsSingleInstanceGuard:
             wintypes.LPCWSTR,
         )
         kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.CreateEventW.argtypes = (
+            ctypes.c_void_p,
+            wintypes.BOOL,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        )
+        kernel32.CreateEventW.restype = wintypes.HANDLE
+        kernel32.OpenEventW.argtypes = (
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        )
+        kernel32.OpenEventW.restype = wintypes.HANDLE
+        kernel32.SetEvent.argtypes = (wintypes.HANDLE,)
+        kernel32.SetEvent.restype = wintypes.BOOL
+        kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
         kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
         kernel32.CloseHandle.restype = wintypes.BOOL
+        return kernel32
 
+    def acquire(self) -> bool:
+        """Acquire the named mutex; return False if another instance is already running."""
+        if sys.platform != "win32":
+            return True
+
+        kernel32 = self._load_kernel32()
         handle = kernel32.CreateMutexW(None, False, self._mutex_name)
         err = ctypes.get_last_error()
         if not handle:
@@ -123,10 +170,89 @@ class _WindowsSingleInstanceGuard:
 
         self._kernel32 = kernel32
         self._handle = int(handle)
+
+        # Create auto-reset wake event (bManualReset=False, bInitialState=False)
+        wake_handle = kernel32.CreateEventW(None, False, False, self._wake_event_name)
+        if wake_handle:
+            self._wake_handle = int(wake_handle)
+        else:
+            logger.debug(
+                "CreateEventW failed for %s (WinError %s)",
+                self._wake_event_name,
+                ctypes.get_last_error(),
+            )
         return True
 
+    def signal_existing_instance(self) -> bool:
+        """Pulse the running primary instance's named wake event via OpenEventW+SetEvent."""
+        if sys.platform != "win32":
+            return False
+
+        try:
+            kernel32 = self._kernel32 or self._load_kernel32()
+            handle = kernel32.OpenEventW(
+                EVENT_MODIFY_STATE, False, self._wake_event_name
+            )
+            if not handle:
+                return False
+            try:
+                return bool(kernel32.SetEvent(handle))
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            logger.debug("signal_existing_instance failed", exc_info=True)
+            return False
+
+    def start_wake_listener(self, on_wake: Callable[[], None]) -> bool:
+        """Start a daemon thread waiting on the named wake event and invoking ``on_wake``."""
+        if sys.platform != "win32" or self._wake_handle is None or self._kernel32 is None:
+            return False
+        if self._wake_thread is not None and self._wake_thread.is_alive():
+            return True
+
+        self._wake_stop.clear()
+        kernel32 = self._kernel32
+        wake_handle = self._wake_handle
+
+        def _watch_loop() -> None:
+            while not self._wake_stop.is_set():
+                try:
+                    res = int(kernel32.WaitForSingleObject(wake_handle, 250))
+                except Exception:
+                    logger.debug("WaitForSingleObject failed in wake listener", exc_info=True)
+                    break
+                if res == WAIT_OBJECT_0 and not self._wake_stop.is_set():
+                    try:
+                        on_wake()
+                    except Exception:
+                        logger.exception("Error inside single-instance wake callback")
+
+        thread = threading.Thread(
+            target=_watch_loop,
+            name="pockethid-wake-listener",
+            daemon=True,
+        )
+        self._wake_thread = thread
+        thread.start()
+        return True
+
+    def stop_wake_listener(self) -> None:
+        """Stop the wake-event listener daemon thread cleanly."""
+        self._wake_stop.set()
+        thread = self._wake_thread
+        self._wake_thread = None
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.0)
+
     def release(self) -> None:
-        """Release the acquired Win32 mutex handle cleanly."""
+        """Stop wake listener and release Win32 wake-event & mutex handles cleanly."""
+        self.stop_wake_listener()
+        if self._wake_handle is not None and self._kernel32 is not None:
+            try:
+                self._kernel32.CloseHandle(self._wake_handle)
+            except Exception:
+                pass
+            self._wake_handle = None
         if self._handle is not None and self._kernel32 is not None:
             try:
                 self._kernel32.CloseHandle(self._handle)
@@ -243,13 +369,41 @@ def run_self_test() -> int:
             raise RuntimeError(f"Unexpected UTF-16 event count: {len(events)}")
         logger.info("Self-test Win32TextInjector OK (events=%d)", len(events))
 
-        # 6. Pillow tray icon renderer check
+        # 6. Pillow tray icon + offline QR pairing renderer + brand asset check
+        from pockethid_desktop.pairing_qr import (
+            build_pairing_uri,
+            render_pairing_qr_image,
+        )
         from pockethid_desktop.ui_tray import draw_tray_icon
+        from pockethid_desktop.win32_system import (
+            get_pc_display_name,
+            resolve_asset_path,
+        )
 
         icon_img = draw_tray_icon(AppState.IDLE, size=64)
         if getattr(icon_img, "size", None) != (64, 64):
             raise RuntimeError(f"Unexpected tray icon size: {getattr(icon_img, 'size', None)}")
-        logger.info("Self-test draw_tray_icon OK (size=%s)", icon_img.size)
+
+        qr_uri = build_pairing_uri(
+            pc_name=get_pc_display_name(),
+            bt_mac="AA:BB:CC:DD:EE:FF",
+            lan_ip="192.168.1.2",
+            lan_port=8765,
+            lan_token="0" * 32,
+        )
+        qr_img = render_pairing_qr_image(qr_uri, target_px=184)
+        if getattr(qr_img, "size", None) != (184, 184):
+            raise RuntimeError(f"Unexpected QR image size: {getattr(qr_img, 'size', None)}")
+
+        ico_path = resolve_asset_path("assets/pockethid.ico")
+        if not ico_path.is_file():
+            raise RuntimeError(f"Brand icon asset missing: {ico_path}")
+        logger.info(
+            "Self-test UI/QR/icon OK (tray=%s, qr=%s, ico=%s)",
+            icon_img.size,
+            qr_img.size,
+            ico_path,
+        )
 
         # 7. DesktopLanServer & LanDiscoveryResponder loopback bind/health/stop check
         test_token = generate_lan_token()
@@ -474,6 +628,7 @@ def _run_companion(
     args: argparse.Namespace,
     cfg_path: Path,
     log_path: Path,
+    instance_guard: _WindowsSingleInstanceGuard | None = None,
 ) -> int:
     try:
         config = load_config(config_path=cfg_path)
@@ -580,6 +735,12 @@ def _run_companion(
                 save_config(config, config_path=cfg_path)
             return False
 
+    def _rotate_lan_token(new_token: str) -> None:
+        with lan_lock:
+            srv = lan_server_holder[0]
+            if srv is not None:
+                srv.update_token(new_token)
+
     bt_server: DesktopBluetoothServer | None = None
     controller.set_bluetooth_status_provider(
         lambda: bt_server is not None and bt_server.is_running
@@ -664,9 +825,12 @@ def _run_companion(
                 controller=controller,
                 on_toggle_lan=_set_lan_running,
                 is_lan_running=_is_lan_running,
+                on_rotate_token=_rotate_lan_token,
                 config_path=cfg_path,
             )
             recorder.on_level = tray_app.pill.post_audio_level
+            if instance_guard is not None:
+                instance_guard.start_wake_listener(tray_app.wake_to_foreground)
             if hotkey_error:
                 tray_app.pill.post_toast(f"Hotkey lỗi: {config.hotkey}")
             elif lan_error:
@@ -675,6 +839,8 @@ def _run_companion(
     except KeyboardInterrupt:
         logger.info("Interrupted by user.")
     finally:
+        if instance_guard is not None:
+            instance_guard.stop_wake_listener()
         if hotkey_listener is not None:
             hotkey_listener.stop()
         if bt_server is not None:
@@ -716,16 +882,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     if is_gui_mode:
         instance_guard = _WindowsSingleInstanceGuard()
         if not instance_guard.acquire():
-            logger.info("Another PocketHID Desktop instance is already running; exiting.")
-            show_windows_message_box(
-                "PocketHID Desktop",
-                "PocketHID Desktop đang chạy ở khay hệ thống / góc màn hình!",
-                flags=MB_OK | MB_ICONINFORMATION,
+            woken = instance_guard.signal_existing_instance()
+            logger.info(
+                "Another PocketHID Desktop instance is already running "
+                "(wake_signaled=%s); exiting cleanly.",
+                woken,
             )
+            if not woken:
+                show_windows_message_box(
+                    "PocketHID Desktop",
+                    "PocketHID Desktop đang chạy ở khay hệ thống / góc màn hình!",
+                    flags=MB_OK | MB_ICONINFORMATION,
+                )
             return 0
 
     try:
-        return _run_companion(args, cfg_path, log_path)
+        return _run_companion(
+            args, cfg_path, log_path, instance_guard=instance_guard
+        )
     except Exception as exc:
         logger.exception("Unhandled fatal error in PocketHID Desktop Companion")
         if is_gui_mode:

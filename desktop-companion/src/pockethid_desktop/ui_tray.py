@@ -33,8 +33,20 @@ from pockethid_desktop.config import (
     PHOWHISPER_MEDIUM_MODEL,
     PHOWHISPER_SMALL_MODEL,
     RECOMMENDED_WHISPER_MODELS,
+    generate_lan_token,
     get_local_lan_ip,
     save_config,
+)
+from pockethid_desktop.pairing_qr import (
+    build_pairing_uri,
+    render_pairing_qr_image,
+)
+from pockethid_desktop.win32_system import (
+    get_local_bluetooth_mac,
+    get_pc_display_name,
+    is_startup_enabled,
+    resolve_asset_path,
+    set_startup_enabled,
 )
 
 logger = logging.getLogger(__name__)
@@ -266,6 +278,20 @@ def _parse_whisper_model_display(display_text: str) -> str:
     return text.split(" ", 1)[0].strip() if " (" in text else text
 
 
+def _apply_window_icon(window: Any) -> bool:
+    """Apply the bundled ``assets/pockethid.ico`` icon to a Tk/Toplevel window."""
+    if sys.platform != "win32":
+        return False
+    try:
+        ico_path = resolve_asset_path("assets/pockethid.ico")
+        if ico_path.is_file():
+            window.iconbitmap(str(ico_path))
+            return True
+    except Exception:
+        logger.debug("Could not apply window iconbitmap", exc_info=True)
+    return False
+
+
 class FloatingMicPill:
     """Always-on-top compact 1-click mic pill that never steals Windows focus.
 
@@ -282,6 +308,8 @@ class FloatingMicPill:
         visible: bool = True,
         on_click_switch_source: Callable[[], None] | None = None,
         on_click_settings: Callable[[], None] | None = None,
+        on_click_hide: Callable[[], None] | None = None,
+        on_click_quit: Callable[[], None] | None = None,
         get_status: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         """Create the Tkinter floating pill window on the main thread."""
@@ -293,6 +321,8 @@ class FloatingMicPill:
         self._on_click_toggle = on_click_toggle
         self._on_click_switch_source = on_click_switch_source
         self._on_click_settings = on_click_settings
+        self._on_click_hide = on_click_hide
+        self._on_click_quit = on_click_quit
         self._get_status = get_status
         self._hotkey_label = hotkey_label
         self._visible = visible
@@ -322,6 +352,7 @@ class FloatingMicPill:
 
         self.root = tk.Tk()
         self.root.title("PocketHID Voice")
+        _apply_window_icon(self.root)
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         try:
@@ -437,7 +468,7 @@ class FloatingMicPill:
             widget.bind("<Enter>", self._on_record_enter)
             widget.bind("<Leave>", self._on_record_leave)
 
-        # 3. Right subtle divider + compact ⚙ Settings/Pairing button
+        # 3. Right subtle divider + compact ⚙ Settings/QR button + — Hide button
         self._sep = tk.Frame(self._frame, bg=_PILL_BORDER, width=1, height=18)
         self._sep.pack(side=tk.LEFT, padx=(6, 5), fill=tk.Y)
 
@@ -461,6 +492,74 @@ class FloatingMicPill:
             lambda _e: self._settings_btn.configure(bg=_PILL_BG, fg="#D4D4D8"),
         )
         self._settings_btn.bind("<ButtonPress-1>", self._on_settings_click)
+
+        self._hide_btn = tk.Label(
+            self._frame,
+            text="—",
+            bg=_PILL_BG,
+            fg="#A1A1AA",
+            font=("Segoe UI", 10, "bold"),
+            padx=4,
+            pady=1,
+            cursor="hand2",
+        )
+        self._hide_btn.pack(side=tk.LEFT, padx=(2, 0))
+        self._hide_btn.bind(
+            "<Enter>",
+            lambda _e: self._hide_btn.configure(bg=_PILL_BG_HOVER, fg="#FFFFFF"),
+        )
+        self._hide_btn.bind(
+            "<Leave>",
+            lambda _e: self._hide_btn.configure(bg=_PILL_BG, fg="#A1A1AA"),
+        )
+        self._hide_btn.bind("<ButtonPress-1>", self._on_hide_click)
+
+        # 4. Right-click Context Menu bound across the entire pill
+        self._context_menu = tk.Menu(
+            self.root,
+            tearoff=0,
+            bg="#27272A",
+            fg="#F4F4F5",
+            activebackground="#3B82F6",
+            activeforeground="#FFFFFF",
+            bd=0,
+        )
+        self._context_menu.add_command(
+            label=f"🎙 Bật/Tắt Ghi Âm ({self._hotkey_label})",
+            command=self._on_click_toggle,
+        )
+        self._context_menu.add_command(
+            label="📱 Đổi nhanh Mic (ĐT ↔ PC)",
+            command=self._invoke_switch_source,
+        )
+        self._context_menu.add_command(
+            label="📷 Mã QR & Cài đặt",
+            command=self._invoke_settings,
+        )
+        self._context_menu.add_command(
+            label="— Ẩn xuống khay hệ thống",
+            command=self._invoke_hide,
+        )
+        self._context_menu.add_separator()
+        self._context_menu.add_command(
+            label="✕ Thoát PocketHID",
+            command=self._invoke_quit,
+        )
+
+        for menu_target in (
+            self.root,
+            self._frame,
+            self._drag_grip,
+            self._source_btn,
+            self._toggle_frame,
+            self._dot_canvas,
+            self._label,
+            self._level_canvas,
+            self._sep,
+            self._settings_btn,
+            self._hide_btn,
+        ):
+            menu_target.bind("<Button-3>", self._show_context_menu)
 
         self.root.update_idletasks()
         self._position_bottom_right()
@@ -600,9 +699,42 @@ class FloatingMicPill:
         self._is_hovered = False
         self._apply_toggle_surface_bg()
 
-    def _on_settings_click(self, _event: Any) -> str:
+    def _invoke_switch_source(self) -> None:
+        if self._on_click_switch_source is not None:
+            self._on_click_switch_source()
+
+    def _invoke_settings(self) -> None:
         if self._on_click_settings is not None:
             self._on_click_settings()
+
+    def _invoke_hide(self) -> None:
+        if self._on_click_hide is not None:
+            self._on_click_hide()
+        else:
+            self.set_visible(False)
+
+    def _invoke_quit(self) -> None:
+        if self._on_click_quit is not None:
+            self._on_click_quit()
+        else:
+            self.request_quit()
+
+    def _on_settings_click(self, _event: Any) -> str:
+        self._invoke_settings()
+        return "break"
+
+    def _on_hide_click(self, _event: Any) -> str:
+        self._invoke_hide()
+        return "break"
+
+    def _show_context_menu(self, event: Any) -> str:
+        try:
+            self._context_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                self._context_menu.grab_release()
+            except Exception:
+                pass
         return "break"
 
     def post_event(self, event: ControllerEvent) -> None:
@@ -820,7 +952,7 @@ class FloatingMicPill:
 
 
 class PairingSettingsDialog:
-    """Lightweight dark-themed Settings & Phone Pairing window (``Toplevel``)."""
+    """Modern dark 2-column Settings & QR Phone Pairing dialog (``Toplevel``)."""
 
     def __init__(
         self,
@@ -832,6 +964,9 @@ class PairingSettingsDialog:
         config_path: Path | None,
         on_toast: Callable[[str], None],
         on_close: Callable[[], None],
+        on_rotate_token: Callable[[str], None] | None = None,
+        on_hide_pill: Callable[[], None] | None = None,
+        on_quit_app: Callable[[], None] | None = None,
     ) -> None:
         import tkinter as tk
         from tkinter import ttk
@@ -844,110 +979,252 @@ class PairingSettingsDialog:
         self._config_path = config_path
         self._on_toast = on_toast
         self._on_close = on_close
+        self._on_rotate_token = on_rotate_token
+        self._on_hide_pill = on_hide_pill
+        self._on_quit_app = on_quit_app
         self._closed = False
         self._refresh_after_id: str | None = None
+        self._qr_photo: Any = None
+        self._last_qr_uri: str = ""
 
         token = controller.config.ensure_lan_token()
         save_config(controller.config, config_path=config_path)
         lan_ip = get_local_lan_ip()
+        self._pc_name = get_pc_display_name()
+        self._bt_mac = get_local_bluetooth_mac()
 
         bg = "#18181B"
         card = "#27272A"
         fg = "#F4F4F5"
         muted = "#A1A1AA"
         accent = "#3B82F6"
+        border = "#3F3F46"
 
         win = tk.Toplevel(parent)
         self.window = win
-        win.title(f"Kết nối điện thoại & Cài đặt — PocketHID v{__version__}")
+        win.title(f"Mã QR & Cài đặt — PocketHID Desktop v{__version__}")
+        _apply_window_icon(win)
         win.configure(bg=bg)
         win.resizable(False, False)
         win.attributes("-topmost", True)
         win.protocol("WM_DELETE_WINDOW", self.close)
 
-        container = tk.Frame(win, bg=bg, padx=16, pady=14)
+        container = tk.Frame(win, bg=bg, padx=14, pady=12)
         container.pack(fill=tk.BOTH, expand=True)
 
         # Header
+        header = tk.Frame(container, bg=bg)
+        header.pack(fill=tk.X, pady=(0, 10))
         tk.Label(
-            container,
-            text="PocketHID Desktop — Nhập liệu 1-Tay",
+            header,
+            text="PocketHID Desktop — Mã QR Ghép Đôi & Cài Đặt",
             bg=bg,
             fg=fg,
             font=("Segoe UI", 12, "bold"),
             anchor="w",
         ).pack(fill=tk.X)
         tk.Label(
-            container,
-            text=f"Phiên bản {__version__} • Phím tắt toàn cục: {controller.config.hotkey}",
+            header,
+            text=(
+                f"Phiên bản {__version__}  •  Phím tắt toàn cục: "
+                f"{controller.config.hotkey}"
+            ),
             bg=bg,
             fg=muted,
             font=("Segoe UI", 9),
             anchor="w",
-        ).pack(fill=tk.X, pady=(2, 10))
+        ).pack(fill=tk.X, pady=(2, 0))
 
-        # 1. Zero-Setup Bluetooth Direct Card (TOP PRIORITY)
-        bt_card = tk.Frame(container, bg=card, padx=12, pady=10)
-        bt_card.pack(fill=tk.X, pady=(0, 10))
-        tk.Label(
-            bt_card,
-            text="Bluetooth Trực Tiếp (Không cần Wi-Fi / IP / Token)",
+        # Main 2-column body (compact height — fits 1366x768 & 1920x1080 comfortably)
+        body = tk.Frame(container, bg=bg)
+        body.pack(fill=tk.BOTH, expand=True)
+
+        left_col = tk.Frame(body, bg=bg)
+        left_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+
+        right_col = tk.Frame(body, bg=bg)
+        right_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 0))
+
+        # ==================================================================
+        # LEFT COLUMN: QR Code Sync Card + BT/LAN live connection info
+        # ==================================================================
+        qr_card = tk.Frame(
+            left_col,
             bg=card,
-            fg="#93C5FD",
-            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=10,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        qr_card.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            qr_card,
+            text="📷 Quét QR đồng bộ từ điện thoại",
+            bg=card,
+            fg="#38BDF8",
+            font=("Segoe UI", 10, "bold"),
             anchor="w",
-        ).pack(fill=tk.X)
+        ).pack(fill=tk.X, pady=(0, 8))
+
+        # Crisp white padded tile holding 184x184px QR image
+        qr_tile_wrap = tk.Frame(qr_card, bg=card)
+        qr_tile_wrap.pack(fill=tk.X, pady=(0, 8))
+        qr_tile = tk.Frame(qr_tile_wrap, bg="#FFFFFF", padx=8, pady=8)
+        qr_tile.pack(anchor="center")
+        self._qr_label = tk.Label(qr_tile, bg="#FFFFFF", bd=0)
+        self._qr_label.pack()
+
+        # Bluetooth Direct status & Live Phone Connected status
         self._bt_bridge_var = tk.StringVar()
         self._bt_bridge_label = tk.Label(
-            bt_card,
+            qr_card,
             textvariable=self._bt_bridge_var,
             bg=card,
-            fg=fg,
-            font=("Segoe UI", 9),
+            fg="#4ADE80",
+            font=("Segoe UI", 9, "bold"),
             anchor="w",
-            wraplength=500,
+            wraplength=325,
             justify=tk.LEFT,
         )
-        self._bt_bridge_label.pack(fill=tk.X, pady=(4, 2))
+        self._bt_bridge_label.pack(fill=tk.X, pady=(0, 2))
 
         self._phone_status_var = tk.StringVar()
         self._phone_status_label = tk.Label(
-            bt_card,
+            qr_card,
             textvariable=self._phone_status_var,
             bg=card,
             fg=fg,
-            font=("Segoe UI", 10, "bold"),
+            font=("Segoe UI", 9, "bold"),
             anchor="w",
+            wraplength=325,
+            justify=tk.LEFT,
         )
-        self._phone_status_label.pack(fill=tk.X, pady=(2, 0))
+        self._phone_status_label.pack(fill=tk.X, pady=(0, 6))
 
-        # 2. Dictation behavior toggle (Trailing space fix)
-        dict_card = tk.Frame(container, bg=card, padx=12, pady=8)
-        dict_card.pack(fill=tk.X, pady=(0, 10))
-        self._trailing_space_var = tk.BooleanVar(
-            value=controller.config.append_trailing_space
+        # PC Name + BT MAC summary
+        pc_meta = (
+            f"PC: {self._pc_name}  •  BT: {self._bt_mac}"
+            if self._bt_mac
+            else f"PC: {self._pc_name}"
         )
-        tk.Checkbutton(
-            dict_card,
-            text="Thêm dấu cách cuối mỗi câu nói (tránh dính chữ khi nói liên tiếp)",
-            variable=self._trailing_space_var,
-            command=self._handle_trailing_space_toggle,
+        tk.Label(
+            qr_card,
+            text=pc_meta,
             bg=card,
-            fg=fg,
-            activebackground=card,
-            activeforeground=fg,
-            selectcolor=bg,
-            font=("Segoe UI", 9),
+            fg="#CBD5E1",
+            font=("Consolas", 8),
             anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        # Divider inside QR card before LAN fallback details
+        tk.Frame(qr_card, bg=border, height=1).pack(fill=tk.X, pady=(0, 6))
+
+        # Wi-Fi LAN IP / Port row
+        self._ip_var = tk.StringVar(value=lan_ip)
+        self._ip_port_var = tk.StringVar(
+            value=f"Wi-Fi LAN: {lan_ip}:{controller.config.lan_port}"
+        )
+        tk.Label(
+            qr_card,
+            textvariable=self._ip_port_var,
+            bg=card,
+            fg="#93C5FD",
+            font=("Consolas", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+
+        # Token readonly entry
+        tok_row = tk.Frame(qr_card, bg=card)
+        tok_row.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            tok_row,
+            text="Token:",
+            bg=card,
+            fg=muted,
+            font=("Segoe UI", 8),
+            anchor="w",
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._token_var = tk.StringVar(value=token)
+        tok_entry = tk.Entry(
+            tok_row,
+            textvariable=self._token_var,
+            state="readonly",
+            readonlybackground=bg,
+            fg="#FDE047",
+            relief=tk.FLAT,
+            font=("Consolas", 8),
+            width=34,
+        )
+        tok_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=2)
+
+        # Action buttons row: Rotate QR & Token / Copy IP / Copy Token
+        qr_btns = tk.Frame(qr_card, bg=card)
+        qr_btns.pack(fill=tk.X)
+
+        self._rotate_btn = tk.Button(
+            qr_btns,
+            text="Làm mới QR & Token",
+            command=self._rotate_token_and_qr,
+            bg="#0284C7",
+            fg="#FFFFFF",
+            activebackground="#0369A1",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
             cursor="hand2",
-        ).pack(fill=tk.X)
+        )
+        self._rotate_btn.pack(side=tk.LEFT, padx=(0, 5))
 
-        # 3. Mic Source & Language selectors side-by-side
-        opts_row = tk.Frame(container, bg=bg)
-        opts_row.pack(fill=tk.X, pady=(0, 10))
+        self._copy_ip_btn = tk.Button(
+            qr_btns,
+            text="Sao chép IP",
+            command=self._copy_ip,
+            bg=accent,
+            fg="#FFFFFF",
+            activebackground="#2563EB",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+            cursor="hand2",
+        )
+        self._copy_ip_btn.pack(side=tk.LEFT, padx=(0, 5))
 
-        mic_card = tk.Frame(opts_row, bg=card, padx=12, pady=8)
-        mic_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
+        self._copy_tok_btn = tk.Button(
+            qr_btns,
+            text="Sao chép Token",
+            command=self._copy_token,
+            bg="#22C55E",
+            fg="#052E16",
+            activebackground="#16A34A",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+            cursor="hand2",
+        )
+        self._copy_tok_btn.pack(side=tk.LEFT)
+
+        # ==================================================================
+        # RIGHT COLUMN: Mic Source, Language, PC STT Model/Mic, Toggles, Guide
+        # ==================================================================
+        opts_row = tk.Frame(right_col, bg=bg)
+        opts_row.pack(fill=tk.X, pady=(0, 8))
+
+        mic_card = tk.Frame(
+            opts_row,
+            bg=card,
+            padx=10,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        mic_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 5))
         tk.Label(
             mic_card,
             text="Nguồn Mic (1-Tay)",
@@ -978,8 +1255,15 @@ class PairingSettingsDialog:
                 cursor="hand2",
             ).pack(fill=tk.X)
 
-        lang_card = tk.Frame(opts_row, bg=card, padx=12, pady=8)
-        lang_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(6, 0))
+        lang_card = tk.Frame(
+            opts_row,
+            bg=card,
+            padx=10,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        lang_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(5, 0))
         tk.Label(
             lang_card,
             text="Ngôn ngữ nhận diện",
@@ -1010,9 +1294,16 @@ class PairingSettingsDialog:
                 cursor="hand2",
             ).pack(fill=tk.X)
 
-        # 4. PC STT Model (PhoWhisper / Whisper) & Microphone selectors (offline PC mic)
-        pc_card = tk.Frame(container, bg=card, padx=12, pady=8)
-        pc_card.pack(fill=tk.X, pady=(0, 10))
+        # PC STT Model & Input Microphone card
+        pc_card = tk.Frame(
+            right_col,
+            bg=card,
+            padx=10,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        pc_card.pack(fill=tk.X, pady=(0, 8))
         tk.Label(
             pc_card,
             text="Micro & Model STT PC (PhoWhisper Tiếng Việt / Whisper)",
@@ -1022,7 +1313,6 @@ class PairingSettingsDialog:
             anchor="w",
         ).pack(fill=tk.X, pady=(0, 6))
 
-        # Row: Model STT PC
         model_row = tk.Frame(pc_card, bg=card)
         model_row.pack(fill=tk.X, pady=(0, 6))
         tk.Label(
@@ -1031,7 +1321,7 @@ class PairingSettingsDialog:
             bg=card,
             fg=muted,
             font=("Segoe UI", 9),
-            width=15,
+            width=12,
             anchor="w",
         ).pack(side=tk.LEFT)
         model_values = [
@@ -1048,12 +1338,11 @@ class PairingSettingsDialog:
             textvariable=self._model_var,
             values=model_values,
             state="readonly",
-            width=44,
+            width=36,
         )
         self._model_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._model_combo.bind("<<ComboboxSelected>>", self._handle_model_change)
 
-        # Row: Micro PC input device
         dev_row = tk.Frame(pc_card, bg=card)
         dev_row.pack(fill=tk.X)
         tk.Label(
@@ -1062,7 +1351,7 @@ class PairingSettingsDialog:
             bg=card,
             fg=muted,
             font=("Segoe UI", 9),
-            width=15,
+            width=12,
             anchor="w",
         ).pack(side=tk.LEFT)
         self._device_var = tk.StringVar(value=_DEFAULT_DEVICE_LABEL)
@@ -1070,7 +1359,7 @@ class PairingSettingsDialog:
             dev_row,
             textvariable=self._device_var,
             state="readonly",
-            width=32,
+            width=28,
         )
         self._device_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
         self._device_combo.bind("<<ComboboxSelected>>", self._handle_device_change)
@@ -1091,24 +1380,39 @@ class PairingSettingsDialog:
         self._refresh_dev_btn.pack(side=tk.RIGHT)
         self._populate_audio_devices()
 
-        # 5. Optional Wi-Fi LAN Bridge card (Advanced fallback)
-        lan_card = tk.Frame(container, bg=card, padx=12, pady=10)
-        lan_card.pack(fill=tk.X, pady=(0, 10))
+        # Quick Toggles Card (Trailing Space + LAN Bridge)
+        toggles_card = tk.Frame(
+            right_col,
+            bg=card,
+            padx=10,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        toggles_card.pack(fill=tk.X, pady=(0, 8))
 
-        lan_header = tk.Frame(lan_card, bg=card)
-        lan_header.pack(fill=tk.X, pady=(0, 8))
-        tk.Label(
-            lan_header,
-            text="Cầu nối Wi-Fi LAN (Tùy chọn nâng cao)",
+        self._trailing_space_var = tk.BooleanVar(
+            value=controller.config.append_trailing_space
+        )
+        tk.Checkbutton(
+            toggles_card,
+            text="Thêm dấu cách cuối mỗi câu nói (tránh dính chữ)",
+            variable=self._trailing_space_var,
+            command=self._handle_trailing_space_toggle,
             bg=card,
             fg=fg,
-            font=("Segoe UI", 9, "bold"),
-        ).pack(side=tk.LEFT)
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 9),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
 
         self._lan_var = tk.BooleanVar(value=is_lan_running())
         tk.Checkbutton(
-            lan_header,
-            text="Bật LAN Bridge",
+            toggles_card,
+            text="Bật LAN Bridge (Wi-Fi dự phòng & đồng bộ QR qua Wi-Fi)",
             variable=self._lan_var,
             command=self._handle_toggle_lan,
             bg=card,
@@ -1117,111 +1421,32 @@ class PairingSettingsDialog:
             activeforeground=fg,
             selectcolor=bg,
             font=("Segoe UI", 9),
-            cursor="hand2",
-        ).pack(side=tk.RIGHT)
-
-        # Row: IP LAN + Port
-        ip_row = tk.Frame(lan_card, bg=card)
-        ip_row.pack(fill=tk.X, pady=(0, 6))
-        tk.Label(
-            ip_row,
-            text="IP LAN PC:",
-            bg=card,
-            fg=muted,
-            font=("Segoe UI", 9),
-            width=12,
             anchor="w",
-        ).pack(side=tk.LEFT)
-        self._ip_var = tk.StringVar(value=lan_ip)
-        ip_entry = tk.Entry(
-            ip_row,
-            textvariable=self._ip_var,
-            state="readonly",
-            readonlybackground=bg,
-            fg=fg,
-            relief=tk.FLAT,
-            font=("Consolas", 10, "bold"),
-            width=18,
-        )
-        ip_entry.pack(side=tk.LEFT, padx=(0, 6), ipady=3)
-        tk.Label(
-            ip_row,
-            text=f"Cổng: {controller.config.lan_port}",
-            bg=card,
-            fg="#93C5FD",
-            font=("Consolas", 9, "bold"),
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        self._copy_ip_btn = tk.Button(
-            ip_row,
-            text="Sao chép IP",
-            command=self._copy_ip,
-            bg=accent,
-            fg="#FFFFFF",
-            activebackground="#2563EB",
-            activeforeground="#FFFFFF",
-            relief=tk.FLAT,
-            font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=2,
             cursor="hand2",
-        )
-        self._copy_ip_btn.pack(side=tk.RIGHT)
+        ).pack(fill=tk.X, pady=(2, 0))
 
-        # Row: Token
-        tok_row = tk.Frame(lan_card, bg=card)
-        tok_row.pack(fill=tk.X)
-        tk.Label(
-            tok_row,
-            text="Token ghép đôi:",
-            bg=card,
-            fg=muted,
-            font=("Segoe UI", 9),
-            width=12,
-            anchor="w",
-        ).pack(side=tk.LEFT)
-        self._token_var = tk.StringVar(value=token)
-        tok_entry = tk.Entry(
-            tok_row,
-            textvariable=self._token_var,
-            state="readonly",
-            readonlybackground=bg,
-            fg="#FDE047",
-            relief=tk.FLAT,
-            font=("Consolas", 9),
-            width=34,
+        # Concise 3-step Vietnamese 1-hand guide including QR scanning
+        guide_card = tk.Frame(
+            right_col,
+            bg="#1E293B",
+            padx=10,
+            pady=8,
+            highlightbackground="#334155",
+            highlightthickness=1,
         )
-        tok_entry.pack(side=tk.LEFT, padx=(0, 8), ipady=3)
-        self._copy_tok_btn = tk.Button(
-            tok_row,
-            text="Sao chép Token",
-            command=self._copy_token,
-            bg="#22C55E",
-            fg="#052E16",
-            activebackground="#16A34A",
-            activeforeground="#FFFFFF",
-            relief=tk.FLAT,
-            font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=2,
-            cursor="hand2",
-        )
-        self._copy_tok_btn.pack(side=tk.RIGHT)
-
-        # 5. Concise 3-line Vietnamese 1-hand guide
-        guide_card = tk.Frame(container, bg="#1E293B", padx=12, pady=9)
-        guide_card.pack(fill=tk.X)
+        guide_card.pack(fill=tk.BOTH, expand=True)
         tk.Label(
             guide_card,
-            text="Hướng dẫn nhanh (1 tay cầm chuột PC + ĐT kế bên miệng):",
+            text="Hướng dẫn nhanh (3 bước ghép đôi & nói 1-tay):",
             bg="#1E293B",
             fg="#93C5FD",
             font=("Segoe UI", 9, "bold"),
             anchor="w",
         ).pack(fill=tk.X, pady=(0, 4))
         guide_lines = (
-            "1. Mở PocketHID Android và kết nối Bluetooth tới PC này — không cần nhập IP hay Token!\n"
-            "2. Bấm nhanh nút [ĐT·BT / PC] trên thanh nổi để chọn ghi âm từ Điện thoại hoặc Micro PC.\n"
-            "3. Bấm Ghi âm (hoặc Ctrl+Alt+Space) rồi nói — viền xanh dương = ĐT đang nghe, viền vàng cam = PC đang nghe!"
+            "1. Mở PocketHID Android → chọn Quét QR PC (bên trái) để tự đồng bộ Bluetooth + Wi-Fi LAN tức thì.\n"
+            "2. Bấm nhanh nút [ĐT·BT / PC] trên thanh nổi để đổi giữa Mic Điện thoại và Micro PC.\n"
+            "3. Bấm Ghi âm (hoặc Ctrl+Alt+Space) rồi nói — viền xanh dương = ĐT đang nghe, vàng cam = PC đang nghe."
         )
         tk.Label(
             guide_card,
@@ -1230,11 +1455,141 @@ class PairingSettingsDialog:
             fg="#E2E8F0",
             font=("Segoe UI", 8),
             justify=tk.LEFT,
-            wraplength=500,
+            wraplength=385,
             anchor="w",
         ).pack(fill=tk.X)
 
+        # ==================================================================
+        # BOTTOM CONTROL BAR: Startup checkbox + Hide Pill + Crimson Quit
+        # ==================================================================
+        tk.Frame(container, bg=border, height=1).pack(fill=tk.X, pady=(10, 8))
+        bottom_bar = tk.Frame(container, bg=bg)
+        bottom_bar.pack(fill=tk.X)
+
+        self._startup_var = tk.BooleanVar(value=is_startup_enabled())
+        self._startup_check = tk.Checkbutton(
+            bottom_bar,
+            text="Khởi động cùng Windows",
+            variable=self._startup_var,
+            command=self._handle_startup_toggle,
+            bg=bg,
+            fg=fg,
+            activebackground=bg,
+            activeforeground=fg,
+            selectcolor=card,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        self._startup_check.pack(side=tk.LEFT)
+
+        self._quit_btn = tk.Button(
+            bottom_bar,
+            text="Thoát ứng dụng",
+            command=self._handle_quit_app,
+            bg="#DC2626",
+            fg="#FFFFFF",
+            activebackground="#B91C1C",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+            cursor="hand2",
+        )
+        self._quit_btn.pack(side=tk.RIGHT)
+
+        self._hide_pill_btn = tk.Button(
+            bottom_bar,
+            text="Ẩn thanh nổi",
+            command=self._handle_hide_pill,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        )
+        self._hide_pill_btn.pack(side=tk.RIGHT, padx=(0, 8))
+
+        self._refresh_qr_code(force=True)
         self._refresh_live_state()
+
+        # Center cleanly within viewport so nothing clips on 1366x768 screens
+        win.update_idletasks()
+        req_w = win.winfo_reqwidth()
+        req_h = win.winfo_reqheight()
+        screen_w = win.winfo_screenwidth()
+        screen_h = win.winfo_screenheight()
+        pos_x = max(16, (screen_w - req_w) // 2)
+        pos_y = max(16, (screen_h - req_h) // 2 - 16)
+        win.geometry(f"+{pos_x}+{pos_y}")
+
+    def _build_current_pairing_uri(self) -> str:
+        lan_ip = get_local_lan_ip()
+        self._ip_var.set(lan_ip)
+        port = self._controller.config.lan_port
+        lan_active = self._is_lan_running()
+        if lan_active:
+            self._ip_port_var.set(f"Wi-Fi LAN: {lan_ip}:{port}")
+        else:
+            self._ip_port_var.set(f"Wi-Fi LAN: đang tắt (cổng {port})")
+
+        return build_pairing_uri(
+            pc_name=self._pc_name,
+            bt_mac=self._bt_mac,
+            lan_ip=lan_ip if lan_active else "",
+            lan_port=port,
+            lan_token=self._token_var.get() if lan_active else "",
+        )
+
+    def _refresh_qr_code(self, *, force: bool = False) -> None:
+        if self._closed:
+            return
+        uri = self._build_current_pairing_uri()
+        if not force and uri == self._last_qr_uri:
+            return
+        try:
+            from PIL import ImageTk
+
+            qr_img = render_pairing_qr_image(uri, target_px=184)
+            photo = ImageTk.PhotoImage(qr_img, master=self.window)
+            self._qr_photo = photo  # Keep strong reference to prevent GC!
+            self._qr_label.configure(image=self._qr_photo, text="")
+            self._last_qr_uri = uri
+        except Exception:
+            logger.exception("Failed to render pairing QR code")
+            self._qr_label.configure(
+                image="",
+                text="Không thể tạo mã QR",
+                fg="#DC2626",
+            )
+
+    def _rotate_token_and_qr(self) -> None:
+        new_token = generate_lan_token()
+        self._controller.config.lan_token = new_token
+        save_config(self._controller.config, config_path=self._config_path)
+        if self._on_rotate_token is not None:
+            try:
+                self._on_rotate_token(new_token)
+            except Exception as exc:
+                logger.exception("Failed rotating live LAN server token")
+                self._on_toast(f"Lỗi làm mới Token: {exc}")
+                return
+        self._token_var.set(new_token)
+        self._refresh_qr_code(force=True)
+        self._rotate_btn.configure(text="Đã làm mới!")
+        self._on_toast("Đã làm mới Token & Mã QR!")
+        self.window.after(
+            1800,
+            lambda: (
+                self._rotate_btn.configure(text="Làm mới QR & Token")
+                if not self._closed
+                else None
+            ),
+        )
 
     def _copy_to_clipboard(self, text: str) -> None:
         self.window.clipboard_clear()
@@ -1277,7 +1632,31 @@ class PairingSettingsDialog:
             self._on_toast(f"Lỗi LAN: {exc}")
             return
         self._lan_var.set(active)
+        self._refresh_qr_code(force=True)
         self._on_toast("LAN Bridge: BẬT" if active else "LAN Bridge: TẮT")
+
+    def _handle_startup_toggle(self) -> None:
+        desired = bool(self._startup_var.get())
+        ok = set_startup_enabled(desired)
+        if not ok:
+            self._startup_var.set(is_startup_enabled())
+            self._on_toast("Không thể cập nhật tự khởi động Windows")
+            return
+        self._on_toast(
+            "Khởi động cùng Windows: BẬT"
+            if desired
+            else "Khởi động cùng Windows: TẮT"
+        )
+
+    def _handle_hide_pill(self) -> None:
+        if self._on_hide_pill is not None:
+            self._on_hide_pill()
+
+    def _handle_quit_app(self) -> None:
+        if self._on_quit_app is not None:
+            self._on_quit_app()
+        else:
+            self.close()
 
     def _handle_trailing_space_toggle(self) -> None:
         self._controller.set_append_trailing_space(
@@ -1320,13 +1699,11 @@ class PairingSettingsDialog:
             dev = str(st.get("phone_device") or "Android Phone")
 
             if bt_running:
-                self._bt_bridge_var.set(
-                    "🟢 Bluetooth Voice sẵn sàng — Chỉ cần nối Bluetooth từ PocketHID"
-                )
+                self._bt_bridge_var.set("🟢 Bluetooth Voice sẵn sàng")
                 self._bt_bridge_label.configure(fg="#4ADE80")
             else:
                 self._bt_bridge_var.set(
-                    "🟠 Bluetooth PC chưa bật — Bật Bluetooth Windows hoặc dùng Wi-Fi LAN bên dưới"
+                    "🟠 Bluetooth PC chưa bật (dùng Wi-Fi LAN hoặc bật Bluetooth)"
                 )
                 self._bt_bridge_label.configure(fg="#FBBF24")
 
@@ -1340,7 +1717,7 @@ class PairingSettingsDialog:
                 self._phone_status_var.set(f"📱 Đã kết nối: {dev}")
                 self._phone_status_label.configure(fg="#4ADE80")
             else:
-                self._phone_status_var.set("⚪ Chờ kết nối Bluetooth từ điện thoại")
+                self._phone_status_var.set("⚪ Chờ kết nối từ điện thoại")
                 self._phone_status_label.configure(fg="#A1A1AA")
 
             self._trailing_space_var.set(
@@ -1361,6 +1738,7 @@ class PairingSettingsDialog:
                 )
                 if self._device_var.get() != expected_dev:
                     self._device_var.set(expected_dev)
+            self._refresh_qr_code(force=False)
         except Exception:
             logger.debug("Settings dialog live refresh failed", exc_info=True)
 
@@ -1401,6 +1779,7 @@ class TrayApp:
         controller: DesktopCompanionController,
         on_toggle_lan: Callable[[bool], bool],
         is_lan_running: Callable[[], bool],
+        on_rotate_token: Callable[[str], None] | None = None,
         config_path: Path | None = None,
     ) -> None:
         """Create the tray application and floating mic pill.
@@ -1409,11 +1788,13 @@ class TrayApp:
             controller: Core desktop dictation controller.
             on_toggle_lan: Callback toggling the LAN HTTP bridge (returns new active state).
             is_lan_running: Callback returning whether the LAN bridge is running.
+            on_rotate_token: Optional callback rotating the live LAN server auth token.
             config_path: Optional path used to persist settings updates.
         """
         self.controller = controller
         self._on_toggle_lan = on_toggle_lan
         self._is_lan_running = is_lan_running
+        self._on_rotate_token = on_rotate_token
         self._config_path = config_path
 
         self._icons: dict[AppState, Any] = {
@@ -1428,9 +1809,18 @@ class TrayApp:
             visible=controller.config.show_floating_pill,
             on_click_switch_source=self._handle_quick_switch_source,
             on_click_settings=self.open_settings,
+            on_click_hide=self.hide_pill_to_tray,
+            on_click_quit=self.stop,
             get_status=controller.get_status,
         )
         self.controller.add_listener(self._on_controller_event)
+
+    def _notify(self, message: str, title: str = "PocketHID Desktop") -> None:
+        if self._tray_icon is not None:
+            try:
+                self._tray_icon.notify(message, title)
+            except Exception:
+                logger.debug("Tray notification failed", exc_info=True)
 
     def _handle_toggle_recording(self) -> None:
         self.controller.toggle_recording()
@@ -1438,8 +1828,37 @@ class TrayApp:
     def _handle_quick_switch_source(self) -> None:
         self.controller.cycle_quick_mic_source(persist=True)
 
+    def hide_pill_to_tray(self) -> None:
+        """Hide the floating mic pill cleanly to the system tray and notify the user."""
+        self.pill.set_visible(False)
+        self.controller.config.show_floating_pill = False
+        save_config(self.controller.config, config_path=self._config_path)
+        self._notify(
+            "Thanh Mic nổi đã ẩn xuống khay hệ thống. Mở lại PocketHID hoặc nhấp chuột phải biểu tượng khay để hiện lại.",
+            "PocketHID Desktop",
+        )
+
+    def wake_to_foreground(self, *, open_settings: bool = False) -> None:
+        """Bring the running companion back to the foreground (e.g. on relaunch)."""
+        self.pill.set_visible(True)
+        self.controller.config.show_floating_pill = True
+        save_config(self.controller.config, config_path=self._config_path)
+        self.pill.post_toast("PocketHID sẵn sàng")
+
+        def _raise_pill() -> None:
+            try:
+                self.pill.root.deiconify()
+                self.pill.root.lift()
+                apply_win32_noactivate(self.pill.root.winfo_id())
+            except Exception:
+                logger.debug("Failed to lift pill on wake", exc_info=True)
+
+        self.pill.post_action(_raise_pill)
+        if open_settings:
+            self.open_settings()
+
     def open_settings(self) -> None:
-        """Open or focus the 'Kết nối điện thoại & Cài đặt' dialog on the Tk thread."""
+        """Open or focus the 'Mã QR & Cài đặt' dialog on the Tk thread."""
 
         def _open_on_main_thread() -> None:
             if self._settings_dialog is not None:
@@ -1457,6 +1876,9 @@ class TrayApp:
                 config_path=self._config_path,
                 on_toast=self.pill.post_toast,
                 on_close=_clear_ref,
+                on_rotate_token=self._on_rotate_token,
+                on_hide_pill=self.hide_pill_to_tray,
+                on_quit_app=self.stop,
             )
 
         self.pill.post_action(_open_on_main_thread)
@@ -1494,9 +1916,22 @@ class TrayApp:
 
         def _toggle_pill(_icon: Any, _item: Any) -> None:
             new_vis = not self.pill.is_visible
-            self.pill.set_visible(new_vis)
-            self.controller.config.show_floating_pill = new_vis
-            save_config(self.controller.config, config_path=self._config_path)
+            if not new_vis:
+                self.hide_pill_to_tray()
+            else:
+                self.wake_to_foreground()
+
+        def _toggle_startup(_icon: Any, _item: Any) -> None:
+            desired = not is_startup_enabled()
+            ok = set_startup_enabled(desired)
+            if ok:
+                self.pill.post_toast(
+                    "Khởi động cùng Windows: BẬT"
+                    if desired
+                    else "Khởi động cùng Windows: TẮT"
+                )
+            else:
+                self.pill.post_toast("Lỗi cập nhật tự khởi động")
 
         def _toggle_trailing_space(_icon: Any, _item: Any) -> None:
             self.controller.set_append_trailing_space(
@@ -1521,14 +1956,10 @@ class TrayApp:
             info_text = f"http://{lan_ip}:{port} | Token: {token}"
             self.pill.copy_to_clipboard(info_text)
             self.pill.post_toast("Đã sao chép LAN Info!")
-            if self._tray_icon is not None:
-                try:
-                    self._tray_icon.notify(
-                        f"IP: {lan_ip}:{port}\nToken đã sao chép vào clipboard.",
-                        "PocketHID LAN Bridge",
-                    )
-                except Exception:
-                    pass
+            self._notify(
+                f"IP: {lan_ip}:{port}\nToken đã sao chép vào clipboard.",
+                "PocketHID LAN Bridge",
+            )
 
         def _quit(_icon: Any, _item: Any) -> None:
             self.stop()
@@ -1544,13 +1975,18 @@ class TrayApp:
                 lambda _i, _it: self._handle_quick_switch_source(),
             ),
             pystray.MenuItem(
-                "Mở cài đặt & ghép đôi ĐT",
+                "📷 Hiện Mã QR & Cài đặt",
                 lambda _i, _it: self.open_settings(),
             ),
             pystray.MenuItem(
                 "Hiện thanh Mic nổi",
                 _toggle_pill,
                 checked=lambda _item: self.pill.is_visible,
+            ),
+            pystray.MenuItem(
+                "Khởi động cùng Windows",
+                _toggle_startup,
+                checked=lambda _item: is_startup_enabled(),
             ),
             pystray.MenuItem(
                 "Thêm dấu cách cuối câu",

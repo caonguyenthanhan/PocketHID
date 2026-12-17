@@ -44,6 +44,7 @@ fun LandscapeDeckScreen(
     onExitLandscape: () -> Unit,
     onToggleOrientation: () -> Unit,
     drawingController: dev.aleian.pockethid.drawing.DrawingController = remember { dev.aleian.pockethid.drawing.DrawingController() },
+    onScanQrClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -204,7 +205,8 @@ fun LandscapeDeckScreen(
     if (showSettingsScreen) {
         SettingsScreen(
             transport = transport,
-            onBack = { showSettingsScreen = false }
+            onBack = { showSettingsScreen = false },
+            onScanQrClick = onScanQrClick
         )
         return
     }
@@ -347,6 +349,7 @@ fun LandscapeDeckScreen(
                     OneHandScreen(
                         transport = transport,
                         connectionState = connState,
+                        onScanQrClick = onScanQrClick,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -390,6 +393,10 @@ fun LandscapeDeckScreen(
             onOpenSettings = {
                 showPairingSheet = false
                 showSettingsScreen = true
+            },
+            onScanQrClick = {
+                showPairingSheet = false
+                onScanQrClick()
             }
         )
     }

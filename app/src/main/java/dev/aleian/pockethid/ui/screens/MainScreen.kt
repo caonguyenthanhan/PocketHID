@@ -70,7 +70,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.bridge.BluetoothVoiceBridge
+import dev.aleian.pockethid.bridge.BridgeResult
 import dev.aleian.pockethid.bridge.BtVoiceCommand
+import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
+import dev.aleian.pockethid.bridge.DesktopPairingPayload
+import dev.aleian.pockethid.bridge.DesktopQrPairing
+import dev.aleian.pockethid.bridge.QrPairingParseResult
 import dev.aleian.pockethid.mapping.TextInjector
 import dev.aleian.pockethid.model.AppLanguage
 import dev.aleian.pockethid.model.ConnectionState
@@ -79,6 +84,7 @@ import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.time.SystemMonotonicClock
 import dev.aleian.pockethid.transport.InputTransport
+import dev.aleian.pockethid.ui.components.QrScannerDialog
 import dev.aleian.pockethid.ui.components.TopCommandBar
 import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.update.GitHubAppUpdater
@@ -110,7 +116,9 @@ fun MainScreen(
     pairedDevices: List<BluetoothDevice>,
     onConnectToDevice: (BluetoothDevice) -> Unit,
     onMakeDiscoverable: () -> Unit,
-    onToggleOrientation: () -> Unit = {}
+    onToggleOrientation: () -> Unit = {},
+    pendingPairingUri: String? = null,
+    onConsumePendingPairingUri: () -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
     val context = LocalContext.current
@@ -131,11 +139,14 @@ fun MainScreen(
         ?: remember { mutableStateOf(ConnectionState.Disconnected) })
     val snackbarHostState = remember { SnackbarHostState() }
     var showSettingsScreen by rememberSaveable { mutableStateOf(false) }
+    var showQrScannerDialog by rememberSaveable { mutableStateOf(false) }
 
     val currentTransport by rememberUpdatedState(transport)
     val currentConnectionState by rememberUpdatedState(connectionState)
     val currentIsLandscape by rememberUpdatedState(isLandscape)
     val currentShowSettings by rememberUpdatedState(showSettingsScreen)
+    val currentPairedDevices by rememberUpdatedState(pairedDevices)
+    val currentOnConnectToDevice by rememberUpdatedState(onConnectToDevice)
 
     // Keep Zero-Setup Bluetooth RFCOMM Voice Bridge synchronized with active HID host
     LaunchedEffect(connectionState) {
@@ -164,14 +175,99 @@ fun MainScreen(
     var lastBtPartialSentMs by remember { mutableLongStateOf(0L) }
     var lastBtPartialSentText by remember { mutableStateOf("") }
 
-    fun showGlobalVoiceFeedback(message: String) {
+    fun showGlobalVoiceFeedback(message: String, longDuration: Boolean = false) {
         if (!currentIsLandscape && !currentShowSettings) {
             btVoiceScope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+                snackbarHostState.showSnackbar(
+                    message,
+                    duration = if (longDuration) SnackbarDuration.Long else SnackbarDuration.Short
+                )
             }
         } else {
-            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+            val toastLen = if (longDuration) android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT
+            android.widget.Toast.makeText(context, message, toastLen).show()
+        }
+    }
+
+    fun applyQrPairing(payload: DesktopPairingPayload) {
+        val currentSettings = SettingsRepository.settings.value
+        val lang = currentSettings.language
+        val hasLan = payload.lanHost != null && payload.lanToken != null
+
+        // 1. Match & auto-connect bonded Bluetooth device (triggers BT HID + BluetoothVoiceBridge)
+        val matchedDevice = DesktopQrPairing.findMatchingBondedDevice(
+            payload = payload,
+            bondedDevices = currentPairedDevices
+        )
+        if (matchedDevice != null) {
+            currentOnConnectToDevice(matchedDevice)
+        }
+
+        // 2. Sync & persist LAN Companion Bridge config and verify/register asynchronously
+        if (hasLan) {
+            val host = payload.lanHost!!
+            val port = payload.lanPort
+            val token = payload.lanToken!!
+            SettingsRepository.updateSettings(
+                currentSettings.copy(
+                    desktopBridgeEnabled = true,
+                    desktopBridgeHost = host,
+                    desktopBridgePort = port,
+                    desktopBridgeToken = token
+                )
+            )
+            val deviceName = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
+            btVoiceScope.launch {
+                val health = DesktopLanBridgeClient.checkHealth(host, port, token)
+                val reg = DesktopLanBridgeClient.registerPhoneMic(host, port, token, deviceName)
+                if (health is BridgeResult.Failure && reg is BridgeResult.Failure && matchedDevice == null) {
+                    showGlobalVoiceFeedback(
+                        PocketStrings.qrLanVerifyWarning(lang, payload.pcName, health.reason),
+                        longDuration = true
+                    )
+                }
+            }
+        }
+
+        // 3. Bilingual sync status feedback
+        val feedback = when {
+            matchedDevice != null && hasLan -> PocketStrings.qrSyncedBtAndLan(lang, payload.pcName)
+            hasLan && matchedDevice == null -> PocketStrings.qrSyncedLanNeedBt(lang, payload.pcName)
+            matchedDevice != null -> PocketStrings.qrConnectingBtOnly(lang, payload.pcName)
+            else -> PocketStrings.qrBtNotPairedYet(lang, payload.pcName)
+        }
+        showGlobalVoiceFeedback(feedback, longDuration = true)
+    }
+
+    // Handle pockethid://pair?... deep links from the phone's built-in Camera app
+    LaunchedEffect(pendingPairingUri) {
+        val rawUri = pendingPairingUri ?: return@LaunchedEffect
+        var waitedMs = 0L
+        while (currentTransport == null && waitedMs < 800L) {
+            delay(50L)
+            waitedMs += 50L
+        }
+        onConsumePendingPairingUri()
+        when (val parsed = DesktopQrPairing.parse(rawUri)) {
+            is QrPairingParseResult.Valid -> {
+                dev.aleian.pockethid.audio.AudioFeedbackManager.play(
+                    dev.aleian.pockethid.audio.AudioEvent.CONNECTED
+                )
+                if (SettingsRepository.settings.value.hapticsEnabled) {
+                    dev.aleian.pockethid.haptic.HapticFeedbackManager.play(
+                        dev.aleian.pockethid.haptic.HapticEvent.CONNECTED
+                    )
+                }
+                applyQrPairing(parsed.payload)
+            }
+            is QrPairingParseResult.Invalid -> {
+                val lang = SettingsRepository.settings.value.language
+                showGlobalVoiceFeedback(
+                    PocketStrings.qrInvalidBanner(lang, parsed.reason),
+                    longDuration = true
+                )
+            }
         }
     }
 
@@ -404,6 +500,17 @@ fun MainScreen(
         }
     }
 
+    if (showQrScannerDialog) {
+        QrScannerDialog(
+            language = settings.language,
+            onDismiss = { showQrScannerDialog = false },
+            onPaired = { payload ->
+                showQrScannerDialog = false
+                applyQrPairing(payload)
+            }
+        )
+    }
+
     // When the phone is turned horizontally, launch the Landscape Command Deck
     if (isLandscape) {
         LandscapeDeckScreen(
@@ -413,7 +520,8 @@ fun MainScreen(
             onMakeDiscoverable = onMakeDiscoverable,
             onExitLandscape = onToggleOrientation,
             onToggleOrientation = onToggleOrientation,
-            drawingController = drawingController
+            drawingController = drawingController,
+            onScanQrClick = { showQrScannerDialog = true }
         )
         return
     }
@@ -497,7 +605,8 @@ fun MainScreen(
     if (showSettingsScreen) {
         SettingsScreen(
             transport = transport,
-            onBack = { showSettingsScreen = false }
+            onBack = { showSettingsScreen = false },
+            onScanQrClick = { showQrScannerDialog = true }
         )
         return
     }
@@ -962,7 +1071,8 @@ fun MainScreen(
                 3 -> PresenterScreen(transport = transport)
                 4 -> OneHandScreen(
                     transport = transport,
-                    connectionState = connectionState
+                    connectionState = connectionState,
+                    onScanQrClick = { showQrScannerDialog = true }
                 )
                 5 -> DrawingScreen(
                     controller = drawingController,
@@ -986,6 +1096,10 @@ fun MainScreen(
                 onOpenSettings = {
                     showPairingSheet = false
                     showSettingsScreen = true
+                },
+                onScanQrClick = {
+                    showPairingSheet = false
+                    showQrScannerDialog = true
                 }
             )
         }

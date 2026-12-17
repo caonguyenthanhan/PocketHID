@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pockethid-desktop"
-version = "1.6.0"
+version = "1.7.0"
 description = "Optional Windows Desktop Companion for PocketHID: zero-setup Bluetooth RFCOMM voice bridge, offline faster-whisper, and authenticated LAN bridge."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,6 +15,7 @@ dependencies = [
     "numpy>=1.26.0",
     "pystray>=0.19.5",
     "Pillow>=10.0.0",
+    "qrcode>=7.4",
 ]
 
 [project.optional-dependencies]

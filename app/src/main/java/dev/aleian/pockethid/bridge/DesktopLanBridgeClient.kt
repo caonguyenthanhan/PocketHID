@@ -513,7 +513,7 @@ object DesktopLanBridgeClient {
         sb.append('"')
     }
 
-    private fun parseFlatJsonObject(json: String): Map<String, Any?>? {
+    internal fun parseFlatJsonObject(json: String): Map<String, Any?>? {
         val n = json.length
         var i = 0
 
@@ -682,7 +682,7 @@ object DesktopLanBridgeClient {
         }
     }
 
-    private fun normalizeAllowedHost(rawHost: String): String? {
+    fun normalizeAllowedHost(rawHost: String): String? {
         val trimmed = rawHost.trim()
         if (trimmed.isEmpty()) return null
 

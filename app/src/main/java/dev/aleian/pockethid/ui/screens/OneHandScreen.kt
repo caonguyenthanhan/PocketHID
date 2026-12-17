@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -95,6 +96,7 @@ import dev.aleian.pockethid.time.SystemMonotonicClock
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.AccentAmber
+import dev.aleian.pockethid.ui.theme.CyanAccent
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
@@ -136,6 +138,7 @@ enum class OneHandSubMode {
 fun OneHandScreen(
     transport: InputTransport?,
     connectionState: ConnectionState,
+    onScanQrClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -804,101 +807,142 @@ fun OneHandScreen(
                         color = if (isDeskMicActive || deskMicSetupWarning) deskMicAccentColor else DarkBorder,
                         shape = RoundedCornerShape(12.dp)
                     )
-                    .pocketClickable(
-                        onClickLabel = PocketStrings.oneHandDeskMicTitle(lang),
-                        enforceMinTouchTarget = true
-                    ) {
-                        if (isBtVoiceBridgeConnected) {
-                            if (!voicePlatform.checkAudioPermission()) {
-                                pendingBtMicPermissionOnly = true
-                                pendingArmDeskMicAfterPermission = false
-                                recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else {
-                                triggerFeedback(PocketStrings.oneHandBtDeskMicReady(lang))
-                            }
-                        } else if (isDeskMicArmed) {
-                            isDeskMicArmed = false
-                            if (isDeskMicSessionActive) {
-                                isDeskMicSessionActive = false
-                                voiceController.cancel()
-                            }
-                        } else if (!isLanBridgeReady) {
-                            deskMicSetupWarning = true
-                            triggerFeedback(PocketStrings.oneHandBtDeskMicWaiting(lang))
-                        } else if (!voicePlatform.checkAudioPermission()) {
-                            pendingArmDeskMicAfterPermission = true
-                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else {
-                            deskMicSetupWarning = false
-                            isDeskMicArmed = true
-                            triggerFeedback(PocketStrings.oneHandDeskMicArmed(lang))
-                        }
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .pocketClickable(
+                            onClickLabel = PocketStrings.oneHandDeskMicTitle(lang),
+                            enforceMinTouchTarget = true
+                        ) {
+                            if (isBtVoiceBridgeConnected) {
+                                if (!voicePlatform.checkAudioPermission()) {
+                                    pendingBtMicPermissionOnly = true
+                                    pendingArmDeskMicAfterPermission = false
+                                    recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else {
+                                    triggerFeedback(PocketStrings.oneHandBtDeskMicReady(lang))
+                                }
+                            } else if (isDeskMicArmed) {
+                                isDeskMicArmed = false
+                                if (isDeskMicSessionActive) {
+                                    isDeskMicSessionActive = false
+                                    voiceController.cancel()
+                                }
+                            } else if (!isLanBridgeReady) {
+                                deskMicSetupWarning = true
+                                triggerFeedback(PocketStrings.oneHandBtDeskMicWaiting(lang))
+                            } else if (!voicePlatform.checkAudioPermission()) {
+                                pendingArmDeskMicAfterPermission = true
+                                recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                deskMicSetupWarning = false
+                                isDeskMicArmed = true
+                                triggerFeedback(PocketStrings.oneHandDeskMicArmed(lang))
+                            }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(deskMicAccentColor.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isDeskMicListening) Icons.Default.KeyboardVoice else Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = deskMicAccentColor,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = PocketStrings.oneHandDeskMicTitle(lang),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = deskMicStatusLine,
+                                fontSize = 11.sp,
+                                color = if (isDeskMicActive || deskMicSetupWarning) deskMicAccentColor else TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(deskMicAccentColor.copy(alpha = 0.2f)),
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isDeskMicActive) deskMicAccentColor.copy(alpha = 0.24f) else SurfaceCard
+                            )
+                            .border(
+                                1.dp,
+                                if (isDeskMicActive) deskMicAccentColor else DarkBorder,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (isDeskMicListening) Icons.Default.KeyboardVoice else Icons.Default.Mic,
-                            contentDescription = null,
-                            tint = deskMicAccentColor,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = PocketStrings.oneHandDeskMicTitle(lang),
-                            fontSize = 12.sp,
+                            text = deskMicBadgeText,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = deskMicStatusLine,
-                            fontSize = 11.sp,
-                            color = if (isDeskMicActive || deskMicSetupWarning) deskMicAccentColor else TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            color = if (isDeskMicActive) deskMicAccentColor else TextMuted
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (isDeskMicActive) deskMicAccentColor.copy(alpha = 0.24f) else SurfaceCard
-                        )
-                        .border(
-                            1.dp,
-                            if (isDeskMicActive) deskMicAccentColor else DarkBorder,
-                            RoundedCornerShape(8.dp)
-                        )
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = deskMicBadgeText,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDeskMicActive) deskMicAccentColor else TextMuted
-                    )
+                if (onScanQrClick != null && !isBtVoiceBridgeConnected) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CyanAccent.copy(alpha = 0.14f))
+                            .border(1.dp, CyanAccent.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                            .pocketClickable(
+                                onClickLabel = PocketStrings.qrScanButton(lang),
+                                enforceMinTouchTarget = true,
+                                onClick = onScanQrClick
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.QrCodeScanner,
+                                contentDescription = PocketStrings.qrScanButton(lang),
+                                tint = CyanAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "QR",
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = CyanAccent
+                            )
+                        }
+                    }
                 }
             }
 

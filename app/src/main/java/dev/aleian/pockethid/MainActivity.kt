@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
 
     private var transport: InputTransport? by mutableStateOf(null)
     private var hasPermissions by mutableStateOf(false)
+    private var pendingPairingUri: String? by mutableStateOf(null)
     private var isBound = false
     private var notificationPermissionRequested = false
 
@@ -110,6 +111,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (savedInstanceState == null) {
+            extractPairingUri(intent)?.let { pendingPairingUri = it }
+        }
 
         screenWakeManager = ScreenWakeManager(this, activityScope)
         activityScope.launch {
@@ -167,13 +172,29 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onMakeDiscoverable = { makeDiscoverable() },
-                                onToggleOrientation = { toggleScreenOrientation() }
+                                onToggleOrientation = { toggleScreenOrientation() },
+                                pendingPairingUri = pendingPairingUri,
+                                onConsumePendingPairingUri = { pendingPairingUri = null }
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractPairingUri(intent)?.let { pendingPairingUri = it }
+    }
+
+    private fun extractPairingUri(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val data = intent.data ?: return null
+        if (!data.scheme.equals("pockethid", ignoreCase = true)) return null
+        if (!data.host.equals("pair", ignoreCase = true)) return null
+        return data.toString()
     }
 
     private fun checkAndRequestPermissions() {

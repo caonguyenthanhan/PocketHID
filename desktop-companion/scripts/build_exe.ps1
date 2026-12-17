@@ -66,6 +66,20 @@ try {
         throw "PyInstaller is not installed. Run: pip install -e `".[dev]`""
     }
 
+    # 0. Ensure multi-resolution brand .ico exists (auto-generate if missing)
+    $IconAsset = Join-Path $ProjectRoot "assets\pockethid.ico"
+    if (-not (Test-Path $IconAsset)) {
+        Write-Host "==> Generating brand icon asset (assets\pockethid.ico)..." -ForegroundColor Cyan
+        $GenIconScript = Join-Path $ScriptDir "generate_icon.py"
+        if (-not (Test-Path $GenIconScript)) {
+            throw "Icon generator script not found at: $GenIconScript"
+        }
+        & $PythonExe $GenIconScript --output $IconAsset
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $IconAsset)) {
+            throw "Failed to generate brand icon asset at $IconAsset."
+        }
+    }
+
     # 1. Pre-flight check: verify System32 has MSVC++ >= 14.40 runtime DLLs
     Write-Host "==> Verifying System32 VC++ runtime DLLs (>= $MinVcppVersion)..." -ForegroundColor Cyan
     foreach ($dll in $RequiredVcppDlls) {

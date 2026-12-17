@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SportsEsports
@@ -72,6 +73,7 @@ import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.update.GitHubAppUpdater
 import dev.aleian.pockethid.update.UpdateUiState
 import dev.aleian.pockethid.ui.theme.AccentAmber
+import dev.aleian.pockethid.ui.theme.CyanAccent
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
 import dev.aleian.pockethid.ui.theme.DarkSurfaceVariant
@@ -1367,6 +1369,7 @@ fun DesktopBridgeSettingsSection(
     onDesktopBridgePortTextChange: (String) -> Unit,
     desktopBridgeToken: String,
     onDesktopBridgeTokenChange: (String) -> Unit,
+    onScanQrClick: () -> Unit = {},
     language: AppLanguage = AppLanguage.ENGLISH
 ) {
     val scope = rememberCoroutineScope()
@@ -1404,6 +1407,44 @@ fun DesktopBridgeSettingsSection(
             .padding(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Prominent One-Tap Offline QR Pairing Button (Always visible even when LAN bridge is off)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PrimaryContainer)
+                    .border(1.dp, CyanAccent, RoundedCornerShape(10.dp))
+                    .pocketClickable(
+                        onClickLabel = PocketStrings.qrScanButton(language),
+                        enforceMinTouchTarget = true,
+                        onClick = onScanQrClick
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.QrCodeScanner,
+                    contentDescription = null,
+                    tint = OnPrimaryContainer,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = PocketStrings.qrScanButton(language),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OnPrimaryContainer
+                    )
+                    Text(
+                        text = PocketStrings.qrScanButtonSubtitle(language),
+                        fontSize = 11.sp,
+                        color = OnPrimaryContainer.copy(alpha = 0.85f),
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+
             // Zero-Setup Bluetooth Voice Bridge Callout
             Box(
                 modifier = Modifier

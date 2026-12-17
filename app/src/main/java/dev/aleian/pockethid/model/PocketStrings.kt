@@ -705,4 +705,85 @@ object PocketStrings {
         AppLanguage.ENGLISH -> "Dismiss update notice"
         AppLanguage.VIETNAMESE -> "Ẩn thông báo cập nhật"
     }
+
+    // --- Offline PC QR Pairing & Sync (v1.7.0) ---
+    fun qrScanButton(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Scan PC Pairing QR"
+        AppLanguage.VIETNAMESE -> "Quét QR ghép đôi PC"
+    }
+
+    fun qrScanButtonSubtitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Instant offline sync for Bluetooth & LAN — no IP typing"
+        AppLanguage.VIETNAMESE -> "Đồng bộ nhanh Bluetooth & LAN ngoại tuyến — không cần nhập IP"
+    }
+
+    fun qrScannerTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Scan PocketHID PC QR"
+        AppLanguage.VIETNAMESE -> "Quét mã QR ghép đôi PC"
+    }
+
+    fun qrScannerInstruction(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Point your camera at the QR code in PocketHID Desktop Companion on your PC."
+        AppLanguage.VIETNAMESE -> "Hướng camera vào mã QR hiển thị trên PocketHID Desktop Companion ở máy tính."
+    }
+
+    fun qrClose(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Close QR scanner"
+        AppLanguage.VIETNAMESE -> "Đóng máy quét QR"
+    }
+
+    fun qrCameraPermissionTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Camera Permission Required"
+        AppLanguage.VIETNAMESE -> "Cần cấp quyền Camera"
+    }
+
+    fun qrCameraPermissionDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "PocketHID uses your camera strictly offline on this device to decode your PC's pairing QR code. No frames are stored or uploaded."
+        AppLanguage.VIETNAMESE -> "PocketHID chỉ dùng camera ngoại tuyến ngay trên máy để giải mã QR ghép đôi PC. Không lưu trữ hay tải ảnh lên mạng."
+    }
+
+    fun qrCameraPermissionRetry(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Allow Camera"
+        AppLanguage.VIETNAMESE -> "Cấp quyền Camera"
+    }
+
+    fun qrCameraOpenSettings(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Open App Settings"
+        AppLanguage.VIETNAMESE -> "Mở Cài đặt ứng dụng"
+    }
+
+    fun qrCameraInitError(lang: AppLanguage, reason: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Camera unavailable: $reason"
+        AppLanguage.VIETNAMESE -> "Không thể mở camera: $reason"
+    }
+
+    fun qrInvalidBanner(lang: AppLanguage, reason: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Invalid PocketHID QR: $reason"
+        AppLanguage.VIETNAMESE -> "Mã QR PocketHID không hợp lệ: $reason"
+    }
+
+    fun qrSyncedBtAndLan(lang: AppLanguage, pcName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Synced with $pcName (Bluetooth + LAN)"
+        AppLanguage.VIETNAMESE -> "Đã đồng bộ với $pcName (Bluetooth + LAN)"
+    }
+
+    fun qrSyncedLanNeedBt(lang: AppLanguage, pcName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Synced LAN with $pcName! Pair Bluetooth to use without Wi-Fi."
+        AppLanguage.VIETNAMESE -> "Đã đồng bộ LAN với $pcName! Ghép Bluetooth để dùng không cần Wi-Fi."
+    }
+
+    fun qrConnectingBtOnly(lang: AppLanguage, pcName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Connecting Bluetooth to $pcName..."
+        AppLanguage.VIETNAMESE -> "Đang kết nối Bluetooth với $pcName..."
+    }
+
+    fun qrBtNotPairedYet(lang: AppLanguage, pcName: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Recognized $pcName QR. Pair Bluetooth in system settings first."
+        AppLanguage.VIETNAMESE -> "Đã nhận QR của $pcName. Hãy ghép Bluetooth trong cài đặt hệ thống trước."
+    }
+
+    fun qrLanVerifyWarning(lang: AppLanguage, pcName: String, reason: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Saved LAN settings for $pcName, but PC unreachable: $reason"
+        AppLanguage.VIETNAMESE -> "Đã lưu cấu hình LAN cho $pcName, nhưng chưa kết nối được PC: $reason"
+    }
 }

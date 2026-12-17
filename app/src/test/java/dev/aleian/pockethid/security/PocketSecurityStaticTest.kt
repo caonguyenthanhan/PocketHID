@@ -149,7 +149,8 @@ class PocketSecurityStaticTest {
             "android.permission.RECORD_AUDIO",
             "android.permission.WAKE_LOCK",
             "android.permission.INTERNET",
-            "android.permission.REQUEST_INSTALL_PACKAGES"
+            "android.permission.REQUEST_INSTALL_PACKAGES",
+            "android.permission.CAMERA"
         )
 
         val forbiddenPermissions = setOf(
@@ -492,6 +493,75 @@ class PocketSecurityStaticTest {
         assertTrue(
             "AppUpdateContract must pin TRUSTED_RELEASE_CERT_SHA256 to the official release certificate",
             pinnedCertRegex.containsMatchIn(contractCode)
+        )
+    }
+
+    @Test
+    fun qrPairingEnforcesLocalHostAndSchemeBoundaries() {
+        val appDir = findAppDir()
+        val qrPairingFile = File(appDir, "src/main/java/dev/aleian/pockethid/bridge/DesktopQrPairing.kt")
+        assertTrue("Expected DesktopQrPairing.kt to exist", qrPairingFile.isFile)
+        val code = stripKotlinComments(qrPairingFile.readText())
+
+        assertTrue(
+            "DesktopQrPairing.kt must enforce the pockethid URI scheme",
+            code.contains("\"pockethid\"")
+        )
+        assertTrue(
+            "DesktopQrPairing.kt must enforce the pair URI host",
+            code.contains("\"pair\"")
+        )
+        assertTrue(
+            "DesktopQrPairing.kt must validate LAN hosts via DesktopLanBridgeClient.normalizeAllowedHost and isAllowedLocalHost",
+            code.contains("DesktopLanBridgeClient.normalizeAllowedHost") &&
+                code.contains("DesktopLanBridgeClient.isAllowedLocalHost")
+        )
+        assertFalse(
+            "DesktopQrPairing.kt must not depend on android.net.Uri so JVM unit tests run without Robolectric",
+            code.contains("android.net.Uri")
+        )
+
+        // Verify AndroidManifest.xml declares singleTop and pockethid://pair deep link on MainActivity
+        val manifest = parseXml(File(appDir, "src/main/AndroidManifest.xml"))
+        val activities = manifest.getElementsByTagName("activity")
+        var mainActivity: Element? = null
+        for (i in 0 until activities.length) {
+            val activity = activities.item(i) as Element
+            val name = activity.androidAttr("name")
+            if (name == ".MainActivity" || name.endsWith(".MainActivity")) {
+                mainActivity = activity
+                break
+            }
+        }
+        assertNotNull("MainActivity must be declared in AndroidManifest.xml", mainActivity)
+        val resolvedActivity = mainActivity!!
+        assertEquals(
+            "MainActivity must set android:launchMode=\"singleTop\" for QR deep links",
+            "singleTop",
+            resolvedActivity.androidAttr("launchMode")
+        )
+
+        val filters = resolvedActivity.getElementsByTagName("intent-filter")
+        var hasPairingFilter = false
+        for (i in 0 until filters.length) {
+            val filter = filters.item(i) as Element
+            val actions = filter.getElementsByTagName("action")
+            val hasViewAction = (0 until actions.length).any { idx ->
+                (actions.item(idx) as Element).androidAttr("name") == "android.intent.action.VIEW"
+            }
+            val dataNodes = filter.getElementsByTagName("data")
+            val hasPairSchemeAndHost = (0 until dataNodes.length).any { idx ->
+                val dataEl = dataNodes.item(idx) as Element
+                dataEl.androidAttr("scheme") == "pockethid" && dataEl.androidAttr("host") == "pair"
+            }
+            if (hasViewAction && hasPairSchemeAndHost) {
+                hasPairingFilter = true
+                break
+            }
+        }
+        assertTrue(
+            "MainActivity must declare an ACTION_VIEW intent-filter for pockethid://pair",
+            hasPairingFilter
         )
     }
 }

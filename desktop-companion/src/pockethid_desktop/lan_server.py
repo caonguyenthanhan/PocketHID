@@ -135,12 +135,41 @@ class DesktopLanServer:
         self._host = host.strip()
         self._requested_port = port
         self._token_bytes = token.strip().encode("utf-8")
+        self._token_lock = threading.Lock()
         self._target = target
         self._max_body_bytes = max_body_bytes
 
         self._lock = threading.Lock()
         self._httpd: _ReusableThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+
+    @property
+    def token(self) -> str:
+        """Return the currently accepted authentication token."""
+        with self._token_lock:
+            return self._token_bytes.decode("utf-8")
+
+    def _get_token_bytes(self) -> bytes:
+        with self._token_lock:
+            return self._token_bytes
+
+    def update_token(self, new_token: str) -> None:
+        """Atomically rotate the accepted ``X-PocketHID-Token`` without restarting.
+
+        Args:
+            new_token: New non-empty authentication token string.
+
+        Raises:
+            ValueError: If ``new_token`` is empty or not a string.
+        """
+        if not isinstance(new_token, str) or not new_token.strip():
+            raise ValueError(
+                "new_token must not be empty; refusing unauthenticated server."
+            )
+        encoded = new_token.strip().encode("utf-8")
+        with self._token_lock:
+            self._token_bytes = encoded
+        logger.info("Rotated PocketHID LAN bridge authentication token live.")
 
     @property
     def host(self) -> str:
@@ -162,7 +191,7 @@ class DesktopLanServer:
             return self._httpd is not None
 
     def _build_handler_class(self) -> type[BaseHTTPRequestHandler]:
-        token_bytes = self._token_bytes
+        get_token_bytes = self._get_token_bytes
         target = self._target
         max_body_bytes = self._max_body_bytes
 
@@ -194,7 +223,7 @@ class DesktopLanServer:
                     )
                     return False
                 if not hmac.compare_digest(
-                    provided.strip().encode("utf-8"), token_bytes
+                    provided.strip().encode("utf-8"), get_token_bytes()
                 ):
                     self._send_json(
                         HTTPStatus.UNAUTHORIZED,

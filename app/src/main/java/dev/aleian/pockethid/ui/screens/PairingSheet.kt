@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.LaptopWindows
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
@@ -66,6 +67,7 @@ import dev.aleian.pockethid.model.SettingsRepository
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.AccentGreen
+import dev.aleian.pockethid.ui.theme.CyanAccent
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
@@ -93,7 +95,8 @@ fun PairingSheet(
     pairedDevices: List<BluetoothDevice>,
     onSelectDevice: (BluetoothDevice) -> Unit,
     onMakeDiscoverable: () -> Unit,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onScanQrClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -148,6 +151,54 @@ fun PairingSheet(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Discoverable (300s)", fontSize = 11.sp)
+                }
+            }
+
+            // ONE-TAP OFFLINE PC QR PAIRING CTA
+            if (onScanQrClick != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CyanAccent.copy(alpha = 0.14f))
+                        .border(1.5.dp, CyanAccent.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                        .pocketClickable(
+                            onClickLabel = PocketStrings.qrScanButton(settings.language),
+                            enforceMinTouchTarget = true,
+                            onClick = onScanQrClick
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CyanAccent.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = null,
+                            tint = CyanAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = PocketStrings.qrScanButton(settings.language),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = PocketStrings.qrScanButtonSubtitle(settings.language),
+                            fontSize = 11.sp,
+                            color = TextSecondary,
+                            lineHeight = 15.sp
+                        )
+                    }
                 }
             }
 

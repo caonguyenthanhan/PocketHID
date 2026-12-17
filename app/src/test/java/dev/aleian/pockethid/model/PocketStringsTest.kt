@@ -162,7 +162,24 @@ class PocketStringsTest {
             "settingsUpdateNeedPermission" to { PocketStrings.settingsUpdateNeedPermission(it) },
             "settingsUpdateError" to { PocketStrings.settingsUpdateError(it, "Timeout") },
             "bannerUpdateAvailable" to { PocketStrings.bannerUpdateAvailable(it, "v1.4.0") },
-            "a11yDismissUpdateBanner" to { PocketStrings.a11yDismissUpdateBanner(it) }
+            "a11yDismissUpdateBanner" to { PocketStrings.a11yDismissUpdateBanner(it) },
+            // Offline PC QR Pairing & Sync
+            "qrScanButton" to { PocketStrings.qrScanButton(it) },
+            "qrScanButtonSubtitle" to { PocketStrings.qrScanButtonSubtitle(it) },
+            "qrScannerTitle" to { PocketStrings.qrScannerTitle(it) },
+            "qrScannerInstruction" to { PocketStrings.qrScannerInstruction(it) },
+            "qrClose" to { PocketStrings.qrClose(it) },
+            "qrCameraPermissionTitle" to { PocketStrings.qrCameraPermissionTitle(it) },
+            "qrCameraPermissionDesc" to { PocketStrings.qrCameraPermissionDesc(it) },
+            "qrCameraPermissionRetry" to { PocketStrings.qrCameraPermissionRetry(it) },
+            "qrCameraOpenSettings" to { PocketStrings.qrCameraOpenSettings(it) },
+            "qrCameraInitError" to { PocketStrings.qrCameraInitError(it, "No camera") },
+            "qrInvalidBanner" to { PocketStrings.qrInvalidBanner(it, "Wrong scheme") },
+            "qrSyncedBtAndLan" to { PocketStrings.qrSyncedBtAndLan(it, "WorkPC") },
+            "qrSyncedLanNeedBt" to { PocketStrings.qrSyncedLanNeedBt(it, "WorkPC") },
+            "qrConnectingBtOnly" to { PocketStrings.qrConnectingBtOnly(it, "WorkPC") },
+            "qrBtNotPairedYet" to { PocketStrings.qrBtNotPairedYet(it, "WorkPC") },
+            "qrLanVerifyWarning" to { PocketStrings.qrLanVerifyWarning(it, "WorkPC", "Timeout") }
         )
 
         for ((name, evaluator) in stringEvaluators) {
@@ -199,6 +216,14 @@ class PocketStringsTest {
             assertTrue(PocketStrings.settingsUpdateDownloading(lang, 72).contains("72"))
             assertTrue(PocketStrings.settingsUpdateError(lang, "SHA-256 mismatch").contains("SHA-256 mismatch"))
             assertTrue(PocketStrings.bannerUpdateAvailable(lang, "v1.4.0").contains("v1.4.0"))
+            assertTrue(PocketStrings.qrCameraInitError(lang, "Busy").contains("Busy"))
+            assertTrue(PocketStrings.qrInvalidBanner(lang, "Bad host").contains("Bad host"))
+            assertTrue(PocketStrings.qrSyncedBtAndLan(lang, "StudioPC").contains("StudioPC"))
+            assertTrue(PocketStrings.qrSyncedLanNeedBt(lang, "StudioPC").contains("StudioPC"))
+            assertTrue(PocketStrings.qrConnectingBtOnly(lang, "StudioPC").contains("StudioPC"))
+            assertTrue(PocketStrings.qrBtNotPairedYet(lang, "StudioPC").contains("StudioPC"))
+            assertTrue(PocketStrings.qrLanVerifyWarning(lang, "StudioPC", "Refused").contains("StudioPC"))
+            assertTrue(PocketStrings.qrLanVerifyWarning(lang, "StudioPC", "Refused").contains("Refused"))
         }
     }
 }

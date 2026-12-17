@@ -71,7 +71,8 @@ import dev.aleian.pockethid.ui.theme.TextSecondary
 @Composable
 fun SettingsScreen(
     transport: InputTransport?,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onScanQrClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentSettings by SettingsRepository.settings.collectAsState()
@@ -467,6 +468,7 @@ fun SettingsScreen(
                 onDesktopBridgePortTextChange = { desktopBridgePortText = it },
                 desktopBridgeToken = desktopBridgeToken,
                 onDesktopBridgeTokenChange = { desktopBridgeToken = it },
+                onScanQrClick = onScanQrClick,
                 language = appLanguage
             )
 

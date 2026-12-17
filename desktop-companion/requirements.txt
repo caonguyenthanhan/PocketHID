@@ -4,6 +4,7 @@ sounddevice>=0.4.6
 numpy>=1.26.0
 pystray>=0.19.5
 Pillow>=10.0.0
+qrcode>=7.4
 
 # Optional development & packaging dependencies (install with: pip install -e ".[dev]")
 # pytest>=8.0.0
