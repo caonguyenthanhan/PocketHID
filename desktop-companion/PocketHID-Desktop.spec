@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller specification for PocketHID Desktop Companion (v1.7.0).
+"""PyInstaller specification for PocketHID Desktop Companion (v1.8.0).
 
 Explicitly pins Microsoft Visual C++ 14.40+ runtime DLLs from C:\\Windows\\System32
 so stale runtime DLLs (e.g. JDK 22's msvcp140.dll 14.36 or Python's vcruntime140.dll

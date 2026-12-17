@@ -579,6 +579,7 @@ class DesktopCompanionController:
                 "active_source": active_source,
                 "active_capture_source": self._active_capture_source or "",
                 "whisper_model": self.config.whisper_model,
+                "whisper_initial_prompt": self.config.whisper_initial_prompt,
                 "audio_input_device": self.config.audio_input_device,
                 "append_trailing_space": self.config.append_trailing_space,
             }
@@ -618,6 +619,8 @@ class DesktopCompanionController:
             save_config(self.config, config_path=self.config_path)
         label = _MIC_SOURCE_LABELS.get(normalized, normalized)
         self._emit(current_state, message=f"Mic: {label}")
+        if normalized == "pc":
+            self.prewarm_stt_async()
 
     def cycle_quick_mic_source(self, persist: bool = True) -> str:
         """1-click toggle between explicit Phone Mic (``"phone"``) and PC Mic (``"pc"``).
@@ -647,6 +650,42 @@ class DesktopCompanionController:
             save_config(self.config, config_path=self.config_path)
         short_label = clean.rsplit("/", 1)[-1]
         self._emit(current_state, message=f"Model PC: {short_label}")
+        if self.resolve_active_source() == "pc":
+            self.prewarm_stt_async()
+
+    def set_whisper_initial_prompt(
+        self, prompt: str, *, persist: bool = True
+    ) -> None:
+        """Update the custom VI+EN initial prompt for standard Whisper models."""
+        if not isinstance(prompt, str):
+            raise ValueError("prompt must be a string.")
+        clean = prompt.strip()
+        with self._lock:
+            self.config.whisper_initial_prompt = clean
+            current_state = self._state
+        if isinstance(self.stt_engine, FasterWhisperEngine):
+            self.stt_engine.set_initial_prompt(clean)
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(current_state, message="Đã cập nhật từ vựng VI+EN")
+
+    def prewarm_stt_async(self) -> None:
+        """Pre-load the active FasterWhisper model in a daemon thread ONLY if already cached."""
+        engine = self.stt_engine
+        if not isinstance(engine, FasterWhisperEngine) or engine.is_loaded:
+            return
+
+        def _worker() -> None:
+            try:
+                engine.prewarm_if_cached()
+            except Exception:
+                logger.debug("Background STT pre-warm ignored error", exc_info=True)
+
+        threading.Thread(
+            target=_worker,
+            name="pockethid-stt-prewarm",
+            daemon=True,
+        ).start()
 
     def set_audio_device(
         self, device: str | None, *, persist: bool = True
@@ -880,6 +919,23 @@ class DesktopCompanionController:
             self._emit(AppState.ERROR, message="Stop mic error", error=str(exc))
             return AppState.ERROR.value
 
+        dsp_stats = getattr(self.recorder, "last_capture_stats", None)
+        if dsp_stats is not None:
+            logger.info(
+                "PC capture ready: device=%r sr=%d->%dHz dur=%.2fs "
+                "raw_rms=%.4f(pk=%.3f)->post_rms=%.4f(pk=%.3f) gain=%.2fx bytes=%d",
+                dsp_stats.device_label,
+                dsp_stats.capture_rate,
+                dsp_stats.output_rate,
+                dsp_stats.duration_s,
+                dsp_stats.raw_rms,
+                dsp_stats.raw_peak,
+                dsp_stats.post_rms,
+                dsp_stats.post_peak,
+                dsp_stats.gain_applied,
+                len(wav_bytes),
+            )
+
         worker = threading.Thread(
             target=self._transcribe_and_inject,
             args=(wav_bytes, language),
@@ -1054,6 +1110,7 @@ class DesktopCompanionController:
                 with self._inject_lock:
                     self.injector.execute_command(parsed.command)
                 summary = f"[{parsed.command.value}]"
+                logger.info("PC dictation action=command cmd=%s", parsed.command.value)
                 with self._lock:
                     self._last_transcript = summary
                     self._state = AppState.IDLE
@@ -1066,6 +1123,7 @@ class DesktopCompanionController:
             elif isinstance(parsed, DictationText):
                 with self._inject_lock:
                     self.injector.inject_text(parsed.text)
+                logger.info("PC dictation action=text chars=%d", len(parsed.text))
                 with self._lock:
                     self._last_transcript = parsed.text
                     self._state = AppState.IDLE
@@ -1135,6 +1193,11 @@ class DesktopCompanionController:
 
         with self._inject_lock:
             self.injector.inject_text(parsed.text)
+        logger.info(
+            "Phone dictation (%s): action=text chars=%d",
+            self.phone_transport or "remote",
+            len(parsed.text),
+        )
         with self._lock:
             self._last_transcript = parsed.text
             if self._active_capture_source == "phone":

@@ -835,6 +835,8 @@ def _run_companion(
                 tray_app.pill.post_toast(f"Hotkey lỗi: {config.hotkey}")
             elif lan_error:
                 tray_app.pill.post_toast(f"LAN lỗi cổng {config.lan_port}")
+            if controller.resolve_active_source() == "pc":
+                controller.prewarm_stt_async()
             tray_app.run()
     except KeyboardInterrupt:
         logger.info("Interrupted by user.")

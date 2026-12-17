@@ -25,6 +25,7 @@ RECOMMENDED_WHISPER_MODELS: tuple[str, ...] = (
     PHOWHISPER_SMALL_MODEL,
     PHOWHISPER_MEDIUM_MODEL,
     PHOWHISPER_LARGE_MODEL,
+    "large-v3",
     "large-v3-turbo",
     "medium",
     "small",
@@ -45,6 +46,10 @@ DEFAULT_STT_BACKEND: str = "faster_whisper"
 DEFAULT_WHISPER_MODEL: str = PHOWHISPER_SMALL_MODEL
 DEFAULT_WHISPER_DEVICE: str = "auto"
 DEFAULT_WHISPER_COMPUTE_TYPE: str = "int8"
+DEFAULT_WHISPER_INITIAL_PROMPT: str = (
+    "Tiếng Việt có dấu chuẩn xác, xen thuật ngữ tiếng Anh: "
+    "test, PC, laptop, API, GitHub, Bluetooth, Wi-Fi, PocketHID."
+)
 DEFAULT_MAX_RECORD_SECONDS: int = 45
 DEFAULT_SAMPLE_RATE: int = 16000
 DEFAULT_LAN_PORT: int = 8765
@@ -158,6 +163,7 @@ class DesktopConfig:
     whisper_model: str = DEFAULT_WHISPER_MODEL
     whisper_device: str = DEFAULT_WHISPER_DEVICE
     whisper_compute_type: str = DEFAULT_WHISPER_COMPUTE_TYPE
+    whisper_initial_prompt: str = DEFAULT_WHISPER_INITIAL_PROMPT
     audio_input_device: str = ""
     max_record_seconds: int = DEFAULT_MAX_RECORD_SECONDS
     sample_rate: int = DEFAULT_SAMPLE_RATE
@@ -182,6 +188,12 @@ class DesktopConfig:
         self.whisper_model = self.whisper_model.strip()
         self.whisper_device = self.whisper_device.strip()
         self.whisper_compute_type = self.whisper_compute_type.strip()
+        if not isinstance(self.whisper_initial_prompt, str):
+            raise ValueError(
+                "whisper_initial_prompt must be a string, "
+                f"got {type(self.whisper_initial_prompt).__name__}."
+            )
+        self.whisper_initial_prompt = self.whisper_initial_prompt.strip()
         if not isinstance(self.audio_input_device, str):
             raise ValueError(
                 f"audio_input_device must be a string, got {type(self.audio_input_device).__name__}."
@@ -222,6 +234,11 @@ class DesktopConfig:
             raise ValueError("whisper_device must not be empty.")
         if not self.whisper_compute_type:
             raise ValueError("whisper_compute_type must not be empty.")
+        if not isinstance(self.whisper_initial_prompt, str):
+            raise ValueError(
+                "whisper_initial_prompt must be a string, "
+                f"got {type(self.whisper_initial_prompt).__name__}."
+            )
         if not isinstance(self.audio_input_device, str):
             raise ValueError(
                 f"audio_input_device must be a string, got {type(self.audio_input_device).__name__}."
@@ -336,6 +353,7 @@ def load_config(
         "POCKETHID_WHISPER_MODEL": "whisper_model",
         "POCKETHID_WHISPER_DEVICE": "whisper_device",
         "POCKETHID_WHISPER_COMPUTE_TYPE": "whisper_compute_type",
+        "POCKETHID_WHISPER_PROMPT": "whisper_initial_prompt",
         "POCKETHID_AUDIO_INPUT_DEVICE": "audio_input_device",
         "POCKETHID_LAN_BIND_HOST": "lan_bind_host",
         "POCKETHID_LAN_TOKEN": "lan_token",

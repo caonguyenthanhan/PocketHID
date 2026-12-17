@@ -214,17 +214,26 @@ class DesktopLanServer:
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     logger.debug("Client disconnected before receiving LAN response.")
 
+            def _drain_small_request_body(self) -> None:
+                raw_len = self.headers.get("Content-Length")
+                if not raw_len:
+                    return
+                try:
+                    length = int(raw_len)
+                except ValueError:
+                    return
+                if 0 < length <= 4096:
+                    try:
+                        self.rfile.read(length)
+                    except OSError:
+                        pass
+
             def _authenticate(self) -> bool:
                 provided = self.headers.get(TOKEN_HEADER)
-                if not provided:
-                    self._send_json(
-                        HTTPStatus.UNAUTHORIZED,
-                        {"ok": False, "error": "unauthorized"},
-                    )
-                    return False
-                if not hmac.compare_digest(
+                if not provided or not hmac.compare_digest(
                     provided.strip().encode("utf-8"), get_token_bytes()
                 ):
+                    self._drain_small_request_body()
                     self._send_json(
                         HTTPStatus.UNAUTHORIZED,
                         {"ok": False, "error": "unauthorized"},

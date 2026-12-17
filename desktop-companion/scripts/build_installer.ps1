@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    Build the PocketHID Desktop v1.7.0 Windows Setup Installer (Inno Setup 6).
+    Build the PocketHID Desktop Windows Setup Installer (Inno Setup 6).
 
 .DESCRIPTION
     1. Auto-discovers Inno Setup 6 Compiler (ISCC.exe) if -IsccExe is not provided.
     2. Calls build_exe.ps1 -OneDir (which ensures assets\pockethid.ico, pins
        System32 VC++ >= 14.40 DLLs, audits TOCs, and runs frozen --self-test).
     3. Compiles installer\PocketHID-Desktop.iss into
-       dist\PocketHID-Desktop-Setup-v1.7.0.exe and verifies the artifact exists.
+       dist\PocketHID-Desktop-Setup-v<version>.exe and verifies the artifact exists.
 
 .PARAMETER PythonExe
     Path to Python interpreter with project + PyInstaller installed.
@@ -34,7 +34,13 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Split-Path -Parent $ScriptDir
 $BuildExeScript = Join-Path $ScriptDir "build_exe.ps1"
 $IssFile = Join-Path $ProjectRoot "installer\PocketHID-Desktop.iss"
-$ExpectedInstaller = Join-Path $ProjectRoot "dist\PocketHID-Desktop-Setup-v1.7.0.exe"
+$IssText = Get-Content -Raw -Path $IssFile
+if ($IssText -match '#define\s+MyAppVersion\s+"([^"]+)"') {
+    $AppVersion = $matches[1]
+} else {
+    throw "Could not parse MyAppVersion from $IssFile"
+}
+$ExpectedInstaller = Join-Path $ProjectRoot "dist\PocketHID-Desktop-Setup-v$AppVersion.exe"
 
 function Resolve-IsccPath {
     param([string]$ExplicitPath)

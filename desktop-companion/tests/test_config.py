@@ -32,6 +32,7 @@ def test_default_config_values_and_bind_host() -> None:
         PHOWHISPER_SMALL_MODEL,
         PHOWHISPER_MEDIUM_MODEL,
         PHOWHISPER_LARGE_MODEL,
+        "large-v3",
         "large-v3-turbo",
         "medium",
         "small",

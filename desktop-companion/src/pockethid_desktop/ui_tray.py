@@ -20,9 +20,11 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 import logging
+import os
 from pathlib import Path
 import queue
 import sys
+import time
 from typing import Any, Callable
 
 from pockethid_desktop import __version__
@@ -33,6 +35,7 @@ from pockethid_desktop.config import (
     PHOWHISPER_MEDIUM_MODEL,
     PHOWHISPER_SMALL_MODEL,
     RECOMMENDED_WHISPER_MODELS,
+    default_log_path,
     generate_lan_token,
     get_local_lan_ip,
     save_config,
@@ -92,11 +95,36 @@ _WHISPER_MODEL_LABELS: dict[str, str] = {
     PHOWHISPER_SMALL_MODEL: "PhoWhisper-small (Chuyên Tiếng Việt - Nhanh)",
     PHOWHISPER_MEDIUM_MODEL: "PhoWhisper-medium (Chuyên Tiếng Việt - Chuẩn)",
     PHOWHISPER_LARGE_MODEL: "PhoWhisper-large (Chuyên Tiếng Việt - Nặng)",
+    "large-v3": "large-v3 (Đa ngôn ngữ VI+EN - Chuẩn nhất)",
     "large-v3-turbo": "large-v3-turbo (Đa ngôn ngữ VI+EN)",
     "medium": "medium (Đa ngôn ngữ)",
     "small": "small (Đa ngôn ngữ)",
     "base": "base (Đa ngôn ngữ - Nhẹ)",
 }
+
+
+def format_recording_timer(active_source: str, elapsed_seconds: float) -> str:
+    """Format a compact recording timer label such as ``⏹ PC 00:05`` or ``⏹ ĐT 00:05``."""
+    total_sec = max(0, int(elapsed_seconds))
+    mins, secs = divmod(total_sec, 60)
+    prefix = "ĐT" if active_source == "phone" else "PC"
+    return f"⏹ {prefix} {mins:02d}:{secs:02d}"
+
+
+def open_desktop_log_file(log_path: Path | None = None) -> bool:
+    """Open ``desktop.log`` in the OS default text viewer (Windows ``os.startfile``)."""
+    path = log_path if log_path is not None else default_log_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text("", encoding="utf-8")
+        if hasattr(os, "startfile"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+            return True
+        return False
+    except Exception:
+        logger.exception("Failed to open desktop log file: %s", path)
+        return False
 
 
 def apply_win32_noactivate(hwnd: int) -> bool:
@@ -339,6 +367,8 @@ class FloatingMicPill:
         self._phone_connected: bool = False
         self._phone_device: str = ""
         self._phone_transport: str = ""
+        self._recording_started_at: float | None = None
+        self._has_live_partial: bool = False
 
         if self._get_status is not None:
             try:
@@ -537,6 +567,10 @@ class FloatingMicPill:
             command=self._invoke_settings,
         )
         self._context_menu.add_command(
+            label="📄 Mở file Log",
+            command=self._invoke_open_log,
+        )
+        self._context_menu.add_command(
             label="— Ẩn xuống khay hệ thống",
             command=self._invoke_hide,
         )
@@ -707,6 +741,12 @@ class FloatingMicPill:
         if self._on_click_settings is not None:
             self._on_click_settings()
 
+    def _invoke_open_log(self) -> None:
+        if open_desktop_log_file():
+            self.post_toast("Đã mở desktop.log")
+        else:
+            self.post_toast("Không mở được desktop.log")
+
     def _invoke_hide(self) -> None:
         if self._on_click_hide is not None:
             self._on_click_hide()
@@ -814,6 +854,8 @@ class FloatingMicPill:
 
         if event.state == AppState.RECORDING:
             self._cancel_toast_timer()
+            if prev_state != AppState.RECORDING or self._recording_started_at is None:
+                self._recording_started_at = time.monotonic()
             self._dot_canvas.itemconfig(
                 self._dot_id, fill=_STATE_COLORS[AppState.RECORDING]
             )
@@ -823,22 +865,27 @@ class FloatingMicPill:
                 else _PILL_BORDER_REC_PC
             )
             self._level_canvas.itemconfig(self._level_bar_id, fill=bar_color)
-            if event.message:
+            is_partial_preview = bool(
+                event.message
+                and event.message.startswith("ĐT: ")
+            )
+            self._has_live_partial = is_partial_preview
+            if is_partial_preview:
                 # Show latest tail of live partial Vietnamese dictation
                 self._label_var.set(
                     _truncate_preview(event.message, max_chars=40, keep_tail=True)
                 )
             else:
-                default_rec = (
-                    "⏹ ĐT đang nghe..."
-                    if event.active_source == "phone"
-                    else "⏹ PC đang nghe..."
+                elapsed = max(0.0, time.monotonic() - self._recording_started_at)
+                self._label_var.set(
+                    format_recording_timer(event.active_source, elapsed)
                 )
-                self._label_var.set(default_rec)
             if event.active_source == "phone":
                 # Subtle live cyan bar when Android mic is streaming
                 self._level_canvas.coords(self._level_bar_id, 0, 0, 22, 8)
         elif event.state == AppState.TRANSCRIBING:
+            self._recording_started_at = None
+            self._has_live_partial = False
             self._cancel_toast_timer()
             self._dot_canvas.itemconfig(
                 self._dot_id, fill=_STATE_COLORS[AppState.TRANSCRIBING]
@@ -847,6 +894,8 @@ class FloatingMicPill:
             self._label_var.set(_truncate_preview(msg, max_chars=40))
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
         elif event.state == AppState.ERROR:
+            self._recording_started_at = None
+            self._has_live_partial = False
             self._cancel_toast_timer()
             self._dot_canvas.itemconfig(
                 self._dot_id, fill=_STATE_COLORS[AppState.ERROR]
@@ -858,6 +907,8 @@ class FloatingMicPill:
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
             self._schedule_ready_reset(5000)
         else:
+            self._recording_started_at = None
+            self._has_live_partial = False
             dot_color, ready_label = self._ready_visuals()
             self._dot_canvas.itemconfig(self._dot_id, fill=dot_color)
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
@@ -920,7 +971,7 @@ class FloatingMicPill:
             pass
 
         self._poll_tick += 1
-        # Gentle red recording pulse (~480ms cadence)
+        # Gentle red recording pulse & live timer (~480ms cadence)
         if self._last_state == AppState.RECORDING and self._poll_tick % 8 == 0:
             pulse_color = (
                 _RECORDING_PULSE_ALT
@@ -928,6 +979,11 @@ class FloatingMicPill:
                 else _STATE_COLORS[AppState.RECORDING]
             )
             self._dot_canvas.itemconfig(self._dot_id, fill=pulse_color)
+            if self._recording_started_at is not None and not self._has_live_partial:
+                elapsed = max(0.0, time.monotonic() - self._recording_started_at)
+                self._label_var.set(
+                    format_recording_timer(self._active_source, elapsed)
+                )
 
         if self._poll_tick % 33 == 0:  # ~2 seconds
             self._refresh_status_if_idle()
@@ -1380,6 +1436,31 @@ class PairingSettingsDialog:
         self._refresh_dev_btn.pack(side=tk.RIGHT)
         self._populate_audio_devices()
 
+        prompt_row = tk.Frame(pc_card, bg=card)
+        prompt_row.pack(fill=tk.X, pady=(6, 0))
+        tk.Label(
+            prompt_row,
+            text="Từ vựng VI+EN:",
+            bg=card,
+            fg=muted,
+            font=("Segoe UI", 8),
+            width=12,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        self._prompt_var = tk.StringVar(value=controller.config.whisper_initial_prompt)
+        self._prompt_entry = tk.Entry(
+            prompt_row,
+            textvariable=self._prompt_var,
+            bg=bg,
+            fg=fg,
+            insertbackground=fg,
+            relief=tk.FLAT,
+            font=("Segoe UI", 8),
+        )
+        self._prompt_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=2)
+        self._prompt_entry.bind("<FocusOut>", self._handle_prompt_save)
+        self._prompt_entry.bind("<Return>", self._handle_prompt_save)
+
         # Quick Toggles Card (Trailing Space + LAN Bridge)
         toggles_card = tk.Frame(
             right_col,
@@ -1513,6 +1594,22 @@ class PairingSettingsDialog:
             cursor="hand2",
         )
         self._hide_pill_btn.pack(side=tk.RIGHT, padx=(0, 8))
+
+        self._open_log_btn = tk.Button(
+            bottom_bar,
+            text="📄 Mở file Log",
+            command=self._handle_open_log,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        )
+        self._open_log_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
         self._refresh_qr_code(force=True)
         self._refresh_live_state()
@@ -1652,6 +1749,17 @@ class PairingSettingsDialog:
         if self._on_hide_pill is not None:
             self._on_hide_pill()
 
+    def _handle_open_log(self) -> None:
+        if open_desktop_log_file():
+            self._on_toast("Đã mở desktop.log")
+        else:
+            self._on_toast("Không mở được desktop.log")
+
+    def _handle_prompt_save(self, _event: Any = None) -> None:
+        new_val = self._prompt_var.get().strip()
+        if new_val != self._controller.config.whisper_initial_prompt:
+            self._controller.set_whisper_initial_prompt(new_val, persist=True)
+
     def _handle_quit_app(self) -> None:
         if self._on_quit_app is not None:
             self._on_quit_app()
@@ -1738,6 +1846,10 @@ class PairingSettingsDialog:
                 )
                 if self._device_var.get() != expected_dev:
                     self._device_var.set(expected_dev)
+            if self.window.focus_get() is not self._prompt_entry:
+                expected_prompt = self._controller.config.whisper_initial_prompt
+                if self._prompt_var.get() != expected_prompt:
+                    self._prompt_var.set(expected_prompt)
             self._refresh_qr_code(force=False)
         except Exception:
             logger.debug("Settings dialog live refresh failed", exc_info=True)
@@ -1961,6 +2073,12 @@ class TrayApp:
                 "PocketHID LAN Bridge",
             )
 
+        def _open_log(_icon: Any, _item: Any) -> None:
+            if open_desktop_log_file():
+                self.pill.post_toast("Đã mở desktop.log")
+            else:
+                self.pill.post_toast("Không mở được desktop.log")
+
         def _quit(_icon: Any, _item: Any) -> None:
             self.stop()
 
@@ -2062,6 +2180,7 @@ class TrayApp:
                 checked=lambda _item: self._is_lan_running(),
             ),
             pystray.MenuItem("Sao chép LAN Info (IP:Port + Token)", _copy_lan_info),
+            pystray.MenuItem("📄 Mở file Log", _open_log),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Thoát", _quit),
         )

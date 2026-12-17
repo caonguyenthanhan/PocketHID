@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import secrets
 import threading
+import time
 from typing import Any, Protocol, runtime_checkable
 import urllib.error
 import urllib.request
@@ -21,12 +23,15 @@ from pockethid_desktop.config import (
     DEFAULT_API_MODEL,
     DEFAULT_WHISPER_COMPUTE_TYPE,
     DEFAULT_WHISPER_DEVICE,
+    DEFAULT_WHISPER_INITIAL_PROMPT,
     DEFAULT_WHISPER_MODEL,
     DesktopConfig,
     VALID_LANGUAGES,
 )
 
-VIETNAMESE_INITIAL_PROMPT: str = "Tiếng Việt có dấu chuẩn xác, tự nhiên."
+logger = logging.getLogger(__name__)
+
+VIETNAMESE_INITIAL_PROMPT: str = DEFAULT_WHISPER_INITIAL_PROMPT
 DEFAULT_VAD_PARAMETERS: dict[str, int] = {
     "min_silence_duration_ms": 450,
     "speech_pad_ms": 300,
@@ -87,6 +92,7 @@ class FasterWhisperEngine:
         *,
         beam_size: int = 5,
         vad_filter: bool = True,
+        initial_prompt: str = DEFAULT_WHISPER_INITIAL_PROMPT,
     ) -> None:
         """Configure the lazy-loaded ``faster-whisper`` engine.
 
@@ -96,6 +102,8 @@ class FasterWhisperEngine:
             compute_type: Quantization type (e.g. ``"int8"``, ``"float16"``).
             beam_size: Beam search width (must be >= 1).
             vad_filter: Enable built-in Silero VAD filtering to skip silence.
+            initial_prompt: Optional Vietnamese/tech vocabulary hint for multilingual
+                Whisper models (automatically ignored for VinAI PhoWhisper models).
         """
         if not model_size.strip():
             raise ValueError("model_size must not be empty.")
@@ -107,6 +115,7 @@ class FasterWhisperEngine:
         self.compute_type = compute_type.strip()
         self.beam_size = beam_size
         self.vad_filter = vad_filter
+        self.initial_prompt = initial_prompt.strip() if isinstance(initial_prompt, str) else ""
         self._model: Any = None
         self._load_lock = threading.Lock()
 
@@ -131,7 +140,14 @@ class FasterWhisperEngine:
                 self.model_size = clean
                 self._model = None
 
-    def _get_model(self) -> Any:
+    def set_initial_prompt(self, prompt: str) -> None:
+        """Update the custom Vietnamese/tech initial prompt for standard Whisper models."""
+        if not isinstance(prompt, str):
+            raise ValueError("initial_prompt must be a string.")
+        with self._load_lock:
+            self.initial_prompt = prompt.strip()
+
+    def _get_model(self, *, local_only: bool = False) -> Any:
         with self._load_lock:
             if self._model is not None:
                 return self._model
@@ -150,11 +166,58 @@ class FasterWhisperEngine:
             if self.device.lower() in ("auto", "cpu"):
                 model_kwargs["cpu_threads"] = min(8, os.cpu_count() or 4)
 
+            t0 = time.perf_counter()
+            try:
+                self._model = WhisperModel(
+                    self.model_size,
+                    local_files_only=True,
+                    **model_kwargs,
+                )
+                logger.info(
+                    "Loaded STT model %r from local offline cache in %.2fs.",
+                    self.model_size,
+                    time.perf_counter() - t0,
+                )
+                return self._model
+            except TypeError:
+                # Fallback for test doubles or custom wrappers without local_files_only kwarg
+                self._model = WhisperModel(
+                    self.model_size,
+                    **model_kwargs,
+                )
+                return self._model
+            except Exception as cache_exc:
+                if local_only:
+                    logger.debug(
+                        "Offline pre-warm skipped for %r (not cached locally: %s).",
+                        self.model_size,
+                        cache_exc,
+                    )
+                    return None
+                logger.info(
+                    "Model %r not found in local cache (%s); downloading from HuggingFace...",
+                    self.model_size,
+                    type(cache_exc).__name__,
+                )
+
+            t1 = time.perf_counter()
             self._model = WhisperModel(
                 self.model_size,
+                local_files_only=False,
                 **model_kwargs,
             )
+            logger.info(
+                "Downloaded & loaded STT model %r in %.2fs.",
+                self.model_size,
+                time.perf_counter() - t1,
+            )
             return self._model
+
+    def prewarm_if_cached(self) -> bool:
+        """Load the configured model into RAM ONLY if already present in local cache."""
+        if self.is_loaded:
+            return True
+        return self._get_model(local_only=True) is not None
 
     def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
         """Transcribe WAV bytes locally using ``faster-whisper``.
@@ -179,8 +242,17 @@ class FasterWhisperEngine:
         buffer = io.BytesIO(bytes(wav_bytes))
         buffer.name = "recording.wav"
 
-        use_vi_prompt = lang == "vi" and not is_phowhisper_model(self.model_size)
-        segments, _info = model.transcribe(
+        with self._load_lock:
+            prompt_text = self.initial_prompt
+            active_model_name = self.model_size
+
+        use_vi_prompt = (
+            lang == "vi"
+            and not is_phowhisper_model(active_model_name)
+            and bool(prompt_text)
+        )
+        t0 = time.perf_counter()
+        segments, info = model.transcribe(
             buffer,
             language=None if lang == "auto" else lang,
             vad_filter=self.vad_filter,
@@ -188,10 +260,21 @@ class FasterWhisperEngine:
             beam_size=self.beam_size,
             temperature=0.0,
             condition_on_previous_text=False,
-            initial_prompt=VIETNAMESE_INITIAL_PROMPT if use_vi_prompt else None,
+            initial_prompt=prompt_text if use_vi_prompt else None,
         )
         parts = [seg.text.strip() for seg in segments if getattr(seg, "text", "").strip()]
-        return " ".join(parts).strip()
+        result = " ".join(parts).strip()
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        detected_lang = getattr(info, "language", lang) if info is not None else lang
+        logger.info(
+            "STT [%s] lang=%s(detected=%s) elapsed=%.0fms chars=%d",
+            active_model_name,
+            lang,
+            detected_lang,
+            elapsed_ms,
+            len(result),
+        )
+        return result
 
 
 def build_multipart_form_data(
@@ -378,6 +461,7 @@ def create_stt_engine(config: DesktopConfig) -> SpeechToTextEngine:
             model_size=config.whisper_model,
             device=config.whisper_device,
             compute_type=config.whisper_compute_type,
+            initial_prompt=config.whisper_initial_prompt,
         )
     if config.stt_backend == "openai_compatible":
         return OpenAICompatibleSTTEngine(
