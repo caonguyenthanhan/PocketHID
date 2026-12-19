@@ -144,7 +144,7 @@ def _com_release(ptr: ctypes.c_void_p | None) -> None:
 class _WindowsComEndpointBackend:
     """Minimal pure-ctypes WASAPI IAudioEndpointVolume backend (Windows 10/11)."""
 
-    def _with_endpoint(self, fn):
+    def _with_endpoint(self, fn, endpoint_id: str | None = None):
         ole32 = ctypes.windll.ole32
         coinit_hr = ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
         did_init = coinit_hr in (0, 1)  # S_OK or S_FALSE
@@ -162,16 +162,28 @@ class _WindowsComEndpointBackend:
             if hr != 0 or not enumerator.value:
                 return None
 
-            # IMMDeviceEnumerator::GetDefaultAudioEndpoint (vtable idx 4)
-            get_default = _vtable_func(
-                enumerator,
-                4,
-                ctypes.c_long,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.POINTER(ctypes.c_void_p),
-            )
-            hr = get_default(enumerator, _E_RENDER, _E_CONSOLE, ctypes.byref(device))
+            if endpoint_id:
+                # IMMDeviceEnumerator::GetDevice (vtable idx 5) targets exact endpoint by ID
+                # even if the user switched default output to headphones mid-recording.
+                get_device = _vtable_func(
+                    enumerator,
+                    5,
+                    ctypes.c_long,
+                    ctypes.c_wchar_p,
+                    ctypes.POINTER(ctypes.c_void_p),
+                )
+                hr = get_device(enumerator, endpoint_id, ctypes.byref(device))
+            else:
+                # IMMDeviceEnumerator::GetDefaultAudioEndpoint (vtable idx 4)
+                get_default = _vtable_func(
+                    enumerator,
+                    4,
+                    ctypes.c_long,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_void_p),
+                )
+                hr = get_default(enumerator, _E_RENDER, _E_CONSOLE, ctypes.byref(device))
             if hr != 0 or not device.value:
                 return None
 
@@ -209,14 +221,14 @@ class _WindowsComEndpointBackend:
                 except Exception:
                     pass
 
-    def get_snapshot(self) -> EndpointSnapshot | None:
+    def get_snapshot(self, endpoint_id: str | None = None) -> EndpointSnapshot | None:
         def _read(device, volume, ole32):
             # IMMDevice::GetId (vtable idx 5)
             id_ptr = ctypes.c_wchar_p()
             get_id = _vtable_func(device, 5, ctypes.c_long, ctypes.POINTER(ctypes.c_wchar_p))
-            endpoint_id = ""
+            resolved_id = ""
             if get_id(device, ctypes.byref(id_ptr)) == 0 and id_ptr.value:
-                endpoint_id = str(id_ptr.value)
+                resolved_id = str(id_ptr.value)
                 ole32.CoTaskMemFree(id_ptr)
 
             # IAudioEndpointVolume::GetMute (vtable idx 15)
@@ -261,23 +273,23 @@ class _WindowsComEndpointBackend:
                 _com_release(prop_store)
 
             return EndpointSnapshot(
-                endpoint_id=endpoint_id,
+                endpoint_id=resolved_id,
                 muted=bool(muted_val.value),
                 volume=max(0.0, min(1.0, float(vol_val.value))),
                 is_headphone=is_headphone,
             )
 
-        return self._with_endpoint(_read)
+        return self._with_endpoint(_read, endpoint_id=endpoint_id)
 
-    def set_mute(self, muted: bool) -> bool:
+    def set_mute(self, muted: bool, endpoint_id: str | None = None) -> bool:
         def _write(_device, volume, _ole32):
             # IAudioEndpointVolume::SetMute (vtable idx 14)
             fn = _vtable_func(volume, 14, ctypes.c_long, ctypes.c_int, ctypes.c_void_p)
             return fn(volume, 1 if muted else 0, None) == 0
 
-        return bool(self._with_endpoint(_write))
+        return bool(self._with_endpoint(_write, endpoint_id=endpoint_id))
 
-    def set_volume(self, level: float) -> bool:
+    def set_volume(self, level: float, endpoint_id: str | None = None) -> bool:
         clamped = max(0.0, min(1.0, float(level)))
 
         def _write(_device, volume, _ole32):
@@ -285,7 +297,7 @@ class _WindowsComEndpointBackend:
             fn = _vtable_func(volume, 7, ctypes.c_long, ctypes.c_float, ctypes.c_void_p)
             return fn(volume, ctypes.c_float(clamped), None) == 0
 
-        return bool(self._with_endpoint(_write))
+        return bool(self._with_endpoint(_write, endpoint_id=endpoint_id))
 
 
 def default_state_path() -> Path:
@@ -336,27 +348,57 @@ class AudioDuckManager:
         except Exception:
             logger.debug("Failed to remove audio duck recovery state", exc_info=True)
 
+    def _backend_get_snapshot(self, endpoint_id: str | None = None) -> EndpointSnapshot | None:
+        if endpoint_id:
+            try:
+                return self._backend.get_snapshot(endpoint_id=endpoint_id)  # type: ignore[call-arg]
+            except TypeError:
+                return self._backend.get_snapshot()
+        return self._backend.get_snapshot()
+
+    def _backend_set_mute(self, muted: bool, endpoint_id: str | None = None) -> bool:
+        if endpoint_id:
+            try:
+                return self._backend.set_mute(muted, endpoint_id=endpoint_id)  # type: ignore[call-arg]
+            except TypeError:
+                return self._backend.set_mute(muted)
+        return self._backend.set_mute(muted)
+
+    def _backend_set_volume(self, level: float, endpoint_id: str | None = None) -> bool:
+        if endpoint_id:
+            try:
+                return self._backend.set_volume(level, endpoint_id=endpoint_id)  # type: ignore[call-arg]
+            except TypeError:
+                return self._backend.set_volume(level)
+        return self._backend.set_volume(level)
+
     def _restore_from_record(self, record: dict, *, context: str) -> tuple[bool, bool]:
-        """Restore endpoint only if same device and untouched by the user.
+        """Restore the exact original endpoint by ``endpoint_id`` without touching a new device.
 
         Returns ``(restored, should_delete_state_file)``. Keeps the recovery
-        file when reading the endpoint or executing the restore call fails so a
-        future release/startup can retry.
+        file when the original endpoint is unreachable or the restore call fails
+        so a future release/startup can retry cleanly.
         """
-        cur = self._backend.get_snapshot()
+        saved_id = str(record.get("endpoint_id", "")).strip()
+        target_id = saved_id or None
+
+        cur = self._backend_get_snapshot(target_id)
         if cur is None:
-            logger.warning("Audio duck (%s): unable to read endpoint; keeping recovery file", context)
+            logger.warning(
+                "Audio duck (%s): original endpoint %r unreachable; keeping recovery file",
+                context,
+                saved_id,
+            )
             return False, False
 
-        saved_id = str(record.get("endpoint_id", ""))
         if saved_id and cur.endpoint_id != saved_id:
             logger.info(
-                "Audio duck (%s): default endpoint changed (%s -> %s); skipping restore",
+                "Audio duck (%s): original endpoint %r not active (got %r); keeping recovery file",
                 context,
                 saved_id,
                 cur.endpoint_id,
             )
-            return False, True
+            return False, False
 
         applied_mode = str(record.get("applied_mode", ""))
         prev_muted = bool(record.get("prev_muted", False))
@@ -379,7 +421,7 @@ class AudioDuckManager:
                     cur.volume,
                 )
                 return False, True
-            if not self._backend.set_mute(False):
+            if not self._backend_set_mute(False, target_id):
                 logger.warning("Audio duck (%s): set_mute(False) failed; keeping recovery file", context)
                 return False, False
             return True, True
@@ -396,7 +438,7 @@ class AudioDuckManager:
                     applied_volume,
                 )
                 return False, True
-            if not self._backend.set_volume(prev_volume):
+            if not self._backend_set_volume(prev_volume, target_id):
                 logger.warning("Audio duck (%s): set_volume(%.2f) failed; keeping recovery file", context, prev_volume)
                 return False, False
             return True, True
@@ -466,7 +508,7 @@ class AudioDuckManager:
                 if not self._write_state_file(record):
                     logger.warning("Audio duck skipped: failed to persist recovery state")
                     return False
-                if not self._backend.set_mute(True):
+                if not self._backend_set_mute(True, snap.endpoint_id or None):
                     self._remove_state_file()
                     return False
                 self._saved = record
@@ -480,7 +522,7 @@ class AudioDuckManager:
             if not self._write_state_file(record):
                 logger.warning("Audio duck skipped: failed to persist recovery state")
                 return False
-            if not self._backend.set_volume(DUCK_TARGET_VOLUME):
+            if not self._backend_set_volume(DUCK_TARGET_VOLUME, snap.endpoint_id or None):
                 self._remove_state_file()
                 return False
             self._saved = record

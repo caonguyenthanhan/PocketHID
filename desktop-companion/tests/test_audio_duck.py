@@ -177,7 +177,7 @@ def test_crash_recovery_skips_changed_endpoint(tmp_path: Path) -> None:
 
     assert mgr.recover_stale_state() is False
     assert backend.muted is True  # Did NOT touch new device!
-    assert not state_file.exists()
+    assert state_file.exists()  # Kept recovery file for when original device returns!
 
 
 def test_crash_recovery_respects_manual_volume_after_crash(tmp_path: Path) -> None:
@@ -585,6 +585,84 @@ def test_toggle_recording_finish_voice_failure_releases_mute_all_modes(tmp_path:
         ctrl.toggle_recording(mode=mode)
         assert backend.muted is False, f"Mute leaked for toggle_recording({mode}, pcm={use_pcm})"
         assert not ctrl.audio_duck.is_active
+
+
+def test_multi_device_switch_restores_original_endpoint_without_touching_new(tmp_path: Path) -> None:
+    class MultiDeviceBackend:
+        def __init__(self) -> None:
+            self.devices: dict[str, EndpointSnapshot] = {
+                "spk-1": EndpointSnapshot("spk-1", muted=False, volume=0.70, is_headphone=False),
+                "hp-1": EndpointSnapshot("hp-1", muted=False, volume=0.55, is_headphone=True),
+            }
+            self.default_id = "spk-1"
+
+        def get_snapshot(self, endpoint_id: str | None = None) -> EndpointSnapshot | None:
+            target = endpoint_id or self.default_id
+            return self.devices.get(target)
+
+        def set_mute(self, muted: bool, endpoint_id: str | None = None) -> bool:
+            target = endpoint_id or self.default_id
+            cur = self.devices.get(target)
+            if cur is None:
+                return False
+            self.devices[target] = EndpointSnapshot(cur.endpoint_id, bool(muted), cur.volume, cur.is_headphone)
+            return True
+
+        def set_volume(self, level: float, endpoint_id: str | None = None) -> bool:
+            target = endpoint_id or self.default_id
+            cur = self.devices.get(target)
+            if cur is None:
+                return False
+            self.devices[target] = EndpointSnapshot(cur.endpoint_id, cur.muted, float(level), cur.is_headphone)
+            return True
+
+    state_file = tmp_path / "duck.json"
+
+    # 1. Mute speakers -> switch to headphones -> stop -> speakers restored, headphones untouched
+    b1 = MultiDeviceBackend()
+    m1 = AudioDuckManager(backend=b1, state_path=state_file)
+    assert m1.acquire("pc", mode="mute") is True
+    assert b1.devices["spk-1"].muted is True
+    b1.default_id = "hp-1"
+    assert m1.release("pc") is True
+    assert b1.devices["spk-1"].muted is False
+    assert b1.devices["hp-1"].muted is False
+    assert abs(b1.devices["hp-1"].volume - 0.55) < 1e-6
+    assert not state_file.exists()
+
+    # 2. Duck speakers 70% -> 10% -> switch to headphones -> stop -> speakers 70%, headphones 55%
+    b2 = MultiDeviceBackend()
+    m2 = AudioDuckManager(backend=b2, state_path=state_file)
+    assert m2.acquire("pc", mode="duck") is True
+    assert abs(b2.devices["spk-1"].volume - 0.10) < 1e-6
+    b2.default_id = "hp-1"
+    assert m2.release("pc") is True
+    assert abs(b2.devices["spk-1"].volume - 0.70) < 1e-6
+    assert abs(b2.devices["hp-1"].volume - 0.55) < 1e-6
+    assert not state_file.exists()
+
+    # 3. Crash while switched to headphones -> restart -> speakers restored, headphones untouched
+    b3 = MultiDeviceBackend()
+    b3.devices["spk-1"] = EndpointSnapshot("spk-1", muted=True, volume=0.70, is_headphone=False)
+    b3.default_id = "hp-1"
+    state_file.write_text(
+        json.dumps(
+            {
+                "endpoint_id": "spk-1",
+                "prev_muted": False,
+                "prev_volume": 0.70,
+                "applied_mode": "mute",
+                "applied_muted": True,
+                "applied_volume": 0.70,
+            }
+        ),
+        encoding="utf-8",
+    )
+    m3 = AudioDuckManager(backend=b3, state_path=state_file)
+    assert m3.recover_stale_state() is True
+    assert b3.devices["spk-1"].muted is False
+    assert b3.devices["hp-1"].muted is False
+    assert not state_file.exists()
 
 
 def test_recorder_stop_error_emits_audio_ducked_false(tmp_path: Path) -> None:
