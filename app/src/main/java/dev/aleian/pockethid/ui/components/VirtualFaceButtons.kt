@@ -144,10 +144,14 @@ fun GamepadFaceButton(
     ) {
         Text(
             text = label,
-            fontSize = 17.sp,
+            fontSize = when {
+                size < 34.dp -> 13.sp
+                size < 40.dp -> 15.sp
+                else -> 17.sp
+            },
             fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Black,
-            color = if (isPressed) accentColor else accentColor.copy(alpha = 0.85f)
+            color = accentColor
         )
     }
 }

@@ -6,7 +6,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -24,6 +26,8 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.model.HidConstants
@@ -40,49 +44,119 @@ import dev.aleian.pockethid.ui.theme.TextPrimary
 fun VirtualSystemButtons(
     onPress: (Int) -> Unit,
     onRelease: (Int) -> Unit,
+    compactStacked: Boolean = false,
+    clusterWidth: Dp = 112.dp,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier.padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SystemButton(
-            label = "SELECT",
-            buttonMask = HidConstants.GAMEPAD_BTN_BACK,
-            onPress = onPress,
-            onRelease = onRelease
-        )
+    if (compactStacked) {
+        val gap = 6.dp
+        val halfBtnWidth = ((clusterWidth - gap) / 2f).coerceAtLeast(40.dp)
+        val guideWidth = (clusterWidth * 0.72f).coerceAtLeast(56.dp)
+        Column(
+            modifier = modifier
+                .width(clusterWidth)
+                .padding(vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SystemButton(
+                    label = "SEL",
+                    buttonMask = HidConstants.GAMEPAD_BTN_BACK,
+                    widthDp = halfBtnWidth,
+                    heightDp = 30.dp,
+                    onPress = onPress,
+                    onRelease = onRelease
+                )
+                SystemButton(
+                    label = "STA",
+                    buttonMask = HidConstants.GAMEPAD_BTN_START,
+                    widthDp = halfBtnWidth,
+                    heightDp = 30.dp,
+                    onPress = onPress,
+                    onRelease = onRelease
+                )
+            }
 
-        SystemButton(
-            label = "L3",
-            buttonMask = HidConstants.GAMEPAD_BTN_L3,
-            width = 40,
-            onPress = onPress,
-            onRelease = onRelease
-        )
+            SystemButton(
+                label = "GUIDE",
+                buttonMask = HidConstants.GAMEPAD_BTN_GUIDE,
+                widthDp = guideWidth,
+                heightDp = 30.dp,
+                onPress = onPress,
+                onRelease = onRelease
+            )
 
-        SystemButton(
-            label = "GUIDE",
-            buttonMask = HidConstants.GAMEPAD_BTN_GUIDE,
-            onPress = onPress,
-            onRelease = onRelease
-        )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SystemButton(
+                    label = "L3",
+                    buttonMask = HidConstants.GAMEPAD_BTN_L3,
+                    widthDp = halfBtnWidth,
+                    heightDp = 30.dp,
+                    onPress = onPress,
+                    onRelease = onRelease
+                )
+                SystemButton(
+                    label = "R3",
+                    buttonMask = HidConstants.GAMEPAD_BTN_R3,
+                    widthDp = halfBtnWidth,
+                    heightDp = 30.dp,
+                    onPress = onPress,
+                    onRelease = onRelease
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = modifier.padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SystemButton(
+                label = "SELECT",
+                buttonMask = HidConstants.GAMEPAD_BTN_BACK,
+                onPress = onPress,
+                onRelease = onRelease
+            )
 
-        SystemButton(
-            label = "R3",
-            buttonMask = HidConstants.GAMEPAD_BTN_R3,
-            width = 40,
-            onPress = onPress,
-            onRelease = onRelease
-        )
+            SystemButton(
+                label = "L3",
+                buttonMask = HidConstants.GAMEPAD_BTN_L3,
+                width = 40,
+                onPress = onPress,
+                onRelease = onRelease
+            )
 
-        SystemButton(
-            label = "START",
-            buttonMask = HidConstants.GAMEPAD_BTN_START,
-            onPress = onPress,
-            onRelease = onRelease
-        )
+            SystemButton(
+                label = "GUIDE",
+                buttonMask = HidConstants.GAMEPAD_BTN_GUIDE,
+                onPress = onPress,
+                onRelease = onRelease
+            )
+
+            SystemButton(
+                label = "R3",
+                buttonMask = HidConstants.GAMEPAD_BTN_R3,
+                width = 40,
+                onPress = onPress,
+                onRelease = onRelease
+            )
+
+            SystemButton(
+                label = "START",
+                buttonMask = HidConstants.GAMEPAD_BTN_START,
+                onPress = onPress,
+                onRelease = onRelease
+            )
+        }
     }
 }
 
@@ -93,14 +167,16 @@ fun SystemButton(
     width: Int = 60,
     onPress: (Int) -> Unit,
     onRelease: (Int) -> Unit,
+    widthDp: Dp = width.dp,
+    heightDp: Dp = 28.dp,
     modifier: Modifier = Modifier
 ) {
     var isPressed by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
-            .width(width.dp)
-            .height(28.dp)
+            .width(widthDp)
+            .height(heightDp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (isPressed) PrimaryBlue.copy(alpha = 0.35f) else DarkSurfaceVariant)
             .border(
@@ -135,7 +211,10 @@ fun SystemButton(
             fontSize = 9.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            color = if (isPressed) PrimaryBlue else TextMuted
+            color = if (isPressed) PrimaryBlue else TextMuted,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip
         )
     }
 }

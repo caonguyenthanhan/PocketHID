@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.model.AppLanguage
@@ -153,16 +154,19 @@ fun PresenterSafeExitButton(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = if (showTapHint) {
-                            "HOLD 1.5s!"
+                            PocketStrings.presenterExitHoldHint(language)
                         } else if (isPressed) {
                             PocketStrings.presenterExitHolding(language)
                         } else {
                             PocketStrings.presenterExitSafe(language)
                         },
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Default,
                         fontWeight = FontWeight.Bold,
-                        color = if (isPressed || showTapHint) AccentRed else TextPrimary
+                        color = if (isPressed || showTapHint) AccentRed else TextPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

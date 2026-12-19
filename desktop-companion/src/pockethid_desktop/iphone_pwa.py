@@ -30,6 +30,46 @@ from urllib.parse import quote
 
 _INVALID_LAN_IPS: frozenset[str] = frozenset({"", "127.0.0.1", "0.0.0.0"})
 
+# Unified Lucide-style inline SVG icon set (1.8px stroke, currentColor, zero xmlns to stay offline/regex-clean)
+_SVG_PATHS: dict[str, str] = {
+    "mic": '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
+    "zap": '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+    "send": '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+    "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    "check": '<path d="M20 6 9 17l-5-5"/>',
+    "check-circle": '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    "clock": '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    "wifi-off": '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+    "alert-triangle": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    "enter": '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
+    "wrap-text": '<line x1="3" x2="21" y1="6" y2="6"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><line x1="3" x2="10" y1="18" y2="18"/>',
+    "space": '<path d="M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1"/>',
+    "delete": '<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>',
+    "mouse": '<rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/>',
+    "keyboard": '<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/>',
+    "arrow-up": '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+    "arrow-down": '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+    "arrow-left": '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    "arrow-right": '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    "volume-2": '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+    "volume-1": '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/>',
+    "volume-x": '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/>',
+    "book-open": '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+    "save": '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+    "key-round": '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
+    "share": '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" x2="12" y1="2" y2="15"/>',
+}
+
+
+def _svg(name: str, cls: str = "ico") -> str:
+    """Return a crisp 1.8px-stroke Lucide-style inline SVG icon."""
+    body = _SVG_PATHS[name]
+    return (
+        f'<svg class="{cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" '
+        f'aria-hidden="true">{body}</svg>'
+    )
+
 
 def build_iphone_pwa_url(
     *,
@@ -56,15 +96,15 @@ def render_pwa_icon_png(size: int = 192) -> bytes:
     from PIL import Image, ImageDraw
 
     px = max(64, min(512, int(size)))
-    img = Image.new("RGBA", (px, px), (9, 9, 11, 255))
+    img = Image.new("RGBA", (px, px), (11, 17, 32, 255))
     draw = ImageDraw.Draw(img)
 
-    # Subtle teal/cyan outer ring
+    # Subtle cyan outer ring on dark slate
     pad = max(6, px // 18)
     draw.rounded_rectangle(
         (pad, pad, px - pad, px - pad),
         radius=px // 5,
-        fill=(15, 23, 42, 255),
+        fill=(19, 28, 46, 255),
         outline=(6, 182, 212, 255),
         width=max(3, px // 36),
     )
@@ -115,8 +155,8 @@ def render_pwa_manifest() -> bytes:
         "scope": "/",
         "display": "standalone",
         "orientation": "portrait",
-        "background_color": "#09090B",
-        "theme_color": "#09090B",
+        "background_color": "#0B1120",
+        "theme_color": "#0B1120",
         "icons": [
             {
                 "src": "/iphone/icon-192.png",
@@ -157,6 +197,38 @@ def render_iphone_pwa_html(*, pc_name: str = "PocketHID PC", version: str = "2.3
     safe_pc = html.escape(pc_name or "PocketHID PC")
     safe_ver = html.escape(version or "2.3.0")
 
+    ico_mic = _svg("mic")
+    ico_mic_sm = _svg("mic", "ico-sm")
+    ico_mic_cyan = _svg("mic", "ico-sm ico-cyan")
+    ico_zap = _svg("zap")
+    ico_zap_sm = _svg("zap", "ico-sm")
+    ico_zap_amber = _svg("zap", "ico-sm ico-amber")
+    ico_send = _svg("send", "ico-sm")
+    ico_x_sm = _svg("x", "ico-sm")
+    ico_check_sm = _svg("check", "ico-sm")
+    ico_wait_xs = _svg("clock", "ico-xs")
+    ico_ok_xs = _svg("check-circle", "ico-xs")
+    ico_err_xs = _svg("wifi-off", "ico-xs")
+    ico_warn_sm = _svg("alert-triangle", "ico-sm")
+    ico_enter_sm = _svg("enter", "ico-sm")
+    ico_wrap_sm = _svg("wrap-text", "ico-sm")
+    ico_space_sm = _svg("space", "ico-sm")
+    ico_delete_sm = _svg("delete", "ico-sm")
+    ico_mouse = _svg("mouse")
+    ico_mouse_lg = _svg("mouse", "ico-lg")
+    ico_keyboard = _svg("keyboard")
+    ico_up_sm = _svg("arrow-up", "ico-sm")
+    ico_down_sm = _svg("arrow-down", "ico-sm")
+    ico_left_sm = _svg("arrow-left", "ico-sm")
+    ico_right_sm = _svg("arrow-right", "ico-sm")
+    ico_vol2_sm = _svg("volume-2", "ico-sm")
+    ico_vol1_sm = _svg("volume-1", "ico-sm")
+    ico_volx_sm = _svg("volume-x", "ico-sm")
+    ico_book_sm = _svg("book-open", "ico-sm")
+    ico_save_sm = _svg("save", "ico-sm")
+    ico_key_sm = _svg("key-round", "ico-sm")
+    ico_share_sm = _svg("share", "ico-sm")
+
     page = f"""<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -165,254 +237,362 @@ def render_iphone_pwa_html(*, pc_name: str = "PocketHID PC", version: str = "2.3
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="PocketHID" />
-<meta name="theme-color" content="#09090B" />
+<meta name="theme-color" content="#0B1120" />
 <link rel="manifest" href="/iphone/manifest.webmanifest" />
 <link rel="apple-touch-icon" sizes="192x192" href="/iphone/icon-192.png" />
 <title>PocketHID — {safe_pc}</title>
 <style>
 :root {{
-  --bg: #09090B;
-  --surface: #18181B;
-  --card: #222228;
-  --border: #32323A;
-  --fg: #F4F4F5;
-  --muted: #A1A1AA;
+  --bg: #0B1120;
+  --surface: #111827;
+  --card: #131C2E;
+  --elevated: #1E293B;
+  --border: #334155;
+  --border-subtle: #1E293B;
+  --fg: #F1F5F9;
+  --fg-secondary: #CBD5E1;
+  --muted: #94A3B8;
+  /* Single primary accent: cyan (#042F2E on #06B6D4 = 5.96:1; #22D3EE on #111827 = 9.82:1) */
   --cyan: #06B6D4;
-  --cyan-dark: #0E7490;
-  --green: #22C55E;
-  --amber: #F59E0B;
-  --amber-dark: #78350F;
-  --red: #EF4444;
-  --purple: #7C3AED;
+  --cyan-border: #22D3EE;
+  --cyan-text: #22D3EE;
+  --cyan-on: #042F2E;
+  --cyan-soft: #112A3A;
+  /* Semantic status colors only (each verified >= 4.5:1) */
+  --emerald-bg: #0B2A24;
+  --emerald-border: #059669;
+  --emerald-fg: #6EE7B7;
+  --emerald-btn: #047857;
+  --emerald-btn-border: #10B981;
+  --amber-bg: #2B210B;
+  --amber-border: #D97706;
+  --amber-fg: #FCD34D;
+  --amber-icon: #FBBF24;
+  --red-bg: #2C1217;
+  --red-border: #B91C1C;
+  --red-fg: #FCA5A5;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }}
 * {{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }}
 html, body {{
   margin: 0; padding: 0; width: 100%; height: 100%;
   background: var(--bg); color: var(--fg);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
   overflow: hidden;
 }}
+button, input, textarea, select {{ font-family: var(--font-sans); }}
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {{
+  outline: 2px solid var(--cyan-text);
+  outline-offset: 2px;
+}}
+.font-mono {{ font-family: var(--font-mono); }}
+.tabular {{ font-variant-numeric: tabular-nums; }}
+.ico {{ width: 18px; height: 18px; flex-shrink: 0; display: block; }}
+.ico-sm {{ width: 15px; height: 15px; flex-shrink: 0; display: block; }}
+.ico-xs {{ width: 13px; height: 13px; flex-shrink: 0; display: block; }}
+.ico-lg {{ width: 28px; height: 28px; flex-shrink: 0; display: block; color: var(--muted); }}
+.ico-cyan {{ color: var(--cyan-text); }}
+.ico-amber {{ color: var(--amber-icon); }}
+
 body {{
   display: flex; flex-direction: column;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }}
 .topbar {{
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }}
-.brand {{ display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }}
-.dot {{ width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }}
-.dot.ok {{ background: var(--green); box-shadow: 0 0 8px var(--green); }}
-.dot.err {{ background: var(--red); }}
-.pill-status {{ font-size: 11px; color: var(--muted); background: var(--card); padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); }}
+.brand-wrap {{ display: flex; flex-direction: column; gap: 1px; min-width: 0; }}
+.brand-name {{ font-weight: 700; font-size: 16px; letter-spacing: -0.01em; color: var(--fg); line-height: 1.2; }}
+.brand-meta {{
+  font-size: 11px; color: var(--muted); line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}}
+.status-badge {{
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  border: 1px solid transparent; white-space: nowrap; line-height: 1;
+}}
+.status-badge .badge-ico {{ display: none; align-items: center; }}
+.status-badge.waiting {{ background: var(--amber-bg); border-color: var(--amber-border); color: var(--amber-fg); }}
+.status-badge.waiting .ico-wait {{ display: inline-flex; }}
+.status-badge.connected {{ background: var(--emerald-bg); border-color: var(--emerald-border); color: var(--emerald-fg); }}
+.status-badge.connected .ico-ok {{ display: inline-flex; }}
+.status-badge.disconnected {{ background: var(--red-bg); border-color: var(--red-border); color: var(--red-fg); }}
+.status-badge.disconnected .ico-err {{ display: inline-flex; }}
+
 .a2hs-banner {{
   display: none; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 12px; background: #0C4A6E; color: #E0F2FE; font-size: 12px; line-height: 1.35;
+  padding: 8px 12px; background: #0C324B; color: #E0F2FE; font-size: 12px; line-height: 1.4;
   border-bottom: 1px solid #0284C7; flex-shrink: 0;
 }}
+.a2hs-lead {{ display: inline-flex; align-items: center; gap: 8px; min-width: 0; }}
 .a2hs-banner button {{
-  background: transparent; border: none; color: #BAE6FD; font-size: 16px; padding: 2px 6px; cursor: pointer;
+  background: transparent; border: none; color: #E0F2FE; min-width: 36px; min-height: 36px;
+  border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
 }}
+
 .toast {{
-  position: fixed; top: calc(env(safe-area-inset-top) + 52px); left: 50%; transform: translateX(-50%);
-  background: rgba(24,24,27,0.96); color: #F8FAFC; border: 1px solid var(--cyan);
+  position: fixed; top: calc(env(safe-area-inset-top) + 60px); left: 50%; transform: translateX(-50%);
+  background: var(--elevated); color: var(--fg); border: 1px solid var(--cyan-border);
   padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
   z-index: 60; opacity: 0; pointer-events: none; transition: opacity 0.18s ease;
   max-width: 90vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }}
 .toast.show {{ opacity: 1; }}
-main {{ flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px; display: flex; flex-direction: column; gap: 10px; }}
-.tab-panel {{ display: none; flex-direction: column; gap: 10px; flex: 1; }}
+
+main {{
+  flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: 14px 12px 16px; display: flex; flex-direction: column; gap: 14px;
+}}
+.tab-panel {{ display: none; flex-direction: column; gap: 14px; flex: 1; }}
 .tab-panel.active {{ display: flex; }}
+
 .seg {{
-  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
   background: var(--surface); padding: 4px; border-radius: 12px; border: 1px solid var(--border);
 }}
 .seg button {{
-  height: 40px; border: none; border-radius: 9px; font-size: 14px; font-weight: 700;
+  height: 44px; border: 1px solid transparent; border-radius: 9px; font-size: 14px; font-weight: 600;
   background: transparent; color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  transition: background 0.14s ease, color 0.14s ease;
 }}
-.seg button.active-dict {{ background: var(--cyan-dark); color: #FFF; }}
-.seg button.active-agent {{ background: #B45309; color: #FEF3C7; }}
+.seg button.active {{
+  background: var(--cyan); border-color: var(--cyan-border); color: var(--cyan-on); font-weight: 700;
+}}
+
 .voice-card {{
-  background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px;
-  display: flex; flex-direction: column; gap: 8px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px;
+  display: flex; flex-direction: column; gap: 10px;
 }}
-.voice-card.agent-mode {{ border-color: var(--amber); }}
-.voice-header {{ display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }}
+.voice-card.agent-mode {{ border-color: var(--cyan-text); }}
+.voice-header {{
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 12px; font-weight: 600; color: var(--fg-secondary);
+}}
 .pause-select {{
-  background: var(--card); color: var(--fg); border: 1px solid var(--border);
-  border-radius: 8px; padding: 4px 8px; font-size: 12px; font-weight: 600;
+  background: var(--elevated); color: var(--fg); border: 1px solid var(--border);
+  border-radius: 8px; min-height: 36px; padding: 4px 10px; font-size: 12px; font-weight: 600;
+  flex-shrink: 0;
 }}
 #voiceInput {{
-  width: 100%; min-height: 92px; max-height: 160px; resize: none;
-  background: #0F0F13; color: #FFFFFF; border: 1.5px solid var(--cyan-dark);
-  border-radius: 12px; padding: 12px; font-size: 17px; line-height: 1.4;
+  width: 100%; min-height: 104px; max-height: 180px; resize: none;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px; font-family: var(--font-sans); font-size: 16px; line-height: 1.45;
   outline: none;
 }}
-#voiceInput:focus {{ border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(6,182,212,0.22); }}
-.agent-mode #voiceInput {{ border-color: #B45309; }}
-.agent-mode #voiceInput:focus {{ border-color: var(--amber); box-shadow: 0 0 0 2px rgba(245,158,11,0.25); }}
+#voiceInput::placeholder {{
+  font-family: var(--font-sans); color: var(--muted); opacity: 1;
+}}
+#voiceInput:focus {{ border-color: var(--cyan-border); box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.2); }}
+
 .voice-actions {{ display: grid; grid-template-columns: 1fr auto; gap: 8px; }}
 .btn {{
-  min-height: 44px; border: 1px solid var(--border); border-radius: 11px;
-  background: var(--card); color: var(--fg); font-size: 13px; font-weight: 700;
+  min-height: 44px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--elevated); color: var(--fg); font-size: 13px; font-weight: 600;
   padding: 0 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   user-select: none; -webkit-user-select: none;
+  transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease;
 }}
-.btn:active {{ transform: scale(0.97); opacity: 0.9; }}
-.btn-primary {{ background: var(--cyan-dark); border-color: var(--cyan); color: #FFF; }}
-.btn-agent {{ background: #B45309; border-color: var(--amber); color: #FEF3C7; }}
-.btn-danger {{ background: #7F1D1D; border-color: #DC2626; color: #FEE2E2; }}
-.btn-green {{ background: #15803D; border-color: #22C55E; color: #FFF; }}
-.btn-purple {{ background: #5B21B6; border-color: #8B5CF6; color: #FFF; }}
+.btn:active {{ transform: scale(0.98); background: #263449; }}
+.btn-primary {{ background: var(--cyan); border-color: var(--cyan-border); color: var(--cyan-on); font-weight: 700; }}
+.btn-primary:active {{ background: #22D3EE; }}
+.btn-danger {{ background: var(--red-bg); border-color: var(--red-border); color: var(--red-fg); }}
+.btn-danger:active {{ background: #3B1820; }}
+.btn-confirm {{ background: var(--emerald-btn); border-color: var(--emerald-btn-border); color: #FFFFFF; font-weight: 700; }}
+.btn-confirm:active {{ background: #059669; }}
+#sendNowBtn .ico-zap-wrap {{ display: none; }}
+#sendNowBtn.is-agent .ico-send-wrap {{ display: none; }}
+#sendNowBtn.is-agent .ico-zap-wrap {{ display: inline-flex; }}
+.ico-send-wrap, .ico-zap-wrap {{ display: inline-flex; align-items: center; }}
+
 .confirm-bar {{
   display: none; align-items: center; justify-content: space-between; gap: 8px;
-  background: #451A03; border: 1px solid var(--amber); border-radius: 12px; padding: 10px 12px;
+  background: var(--amber-bg); border: 1px solid var(--amber-border); border-radius: 12px; padding: 10px 12px;
 }}
 .confirm-bar.show {{ display: flex; }}
-.confirm-label {{ font-size: 13px; font-weight: 700; color: #FDE68A; }}
-.quick-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }}
-.quick-grid-3 {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }}
-.quick-grid .btn, .quick-grid-3 .btn {{ min-height: 44px; font-size: 12px; padding: 0 6px; }}
-.section-label {{ font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }}
+.confirm-label-wrap {{ display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--amber-fg); min-width: 0; }}
+.confirm-actions {{ display: flex; gap: 6px; flex-shrink: 0; }}
+.confirm-actions .btn {{ min-height: 40px; padding: 0 12px; }}
+
+.section-group {{ display: flex; flex-direction: column; gap: 8px; }}
+.section-label {{
+  font-size: 11px; font-weight: 700; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.06em; padding: 0 2px;
+}}
+.quick-grid {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }}
+.quick-grid-actions {{ display: grid; grid-template-columns: 0.92fr 1.32fr 0.86fr 0.96fr; gap: 8px; }}
+.quick-grid-3 {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }}
+.quick-grid .btn, .quick-grid-actions .btn, .quick-grid-3 .btn {{ min-height: 46px; font-size: 12px; padding: 0 5px; gap: 4px; white-space: nowrap; }}
+.quick-grid .btn .ico-sm, .quick-grid-actions .btn .ico-sm {{ width: 13px; height: 13px; }}
+.quick-grid .btn.font-mono, .quick-grid-3 .btn.font-mono {{ font-size: 12px; font-weight: 600; }}
 
 /* Touchpad tab */
 .pad-wrap {{ display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }}
 #touchpad {{
-  flex: 1; min-height: 280px; background: radial-gradient(circle at center, #1E1E26 0%, #121217 100%);
-  border: 1.5px solid var(--border); border-radius: 16px; touch-action: none;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  color: #52525B; font-size: 13px; text-align: center; padding: 16px; user-select: none; -webkit-user-select: none;
+  flex: 1; min-height: 280px;
+  background: radial-gradient(circle at center, #162033 0%, var(--surface) 100%);
+  border: 1px solid var(--border); border-radius: 14px; touch-action: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  color: var(--muted); font-size: 13px; text-align: center; padding: 16px;
+  user-select: none; -webkit-user-select: none;
 }}
+#touchpad strong {{ color: var(--fg-secondary); font-weight: 600; }}
 .mouse-row {{ display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; }}
-.sens-row {{ display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); padding: 0 4px; }}
-.sens-row input {{ flex: 1; accent-color: var(--cyan); }}
+.sens-row {{ display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--fg-secondary); padding: 0 2px; }}
+.sens-row input {{ flex: 1; accent-color: var(--cyan); min-height: 32px; }}
 
-/* D-Pad & Keyboard-Only Gaps tab */
-.dpad {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; max-width: 270px; margin: 0 auto; width: 100%; }}
+/* D-Pad, shortcuts & glossary tab */
+.dpad {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 280px; margin: 0 auto; width: 100%; }}
 .sym-grid {{ display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }}
-.sym-grid .btn {{ min-height: 44px; font-size: 16px; font-family: ui-monospace, SFMono-Regular, monospace; padding: 0; }}
+.sym-grid .btn {{ min-height: 44px; font-size: 15px; font-family: var(--font-mono); padding: 0; }}
 .glossary-card {{
-  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-  padding: 12px; display: flex; flex-direction: column; gap: 8px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  padding: 12px; display: flex; flex-direction: column; gap: 9px;
 }}
-.glossary-title {{ display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; }}
+.glossary-title {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: var(--fg); }}
+.glossary-title-lead {{ display: inline-flex; align-items: center; gap: 7px; }}
 .glossary-meta {{ font-size: 11px; color: var(--muted); font-weight: 500; }}
 .glossary-check {{
-  display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg); cursor: pointer;
+  display: flex; align-items: center; gap: 8px; min-height: 28px;
+  font-size: 13px; color: var(--fg-secondary); cursor: pointer;
 }}
-.glossary-check input {{ width: 16px; height: 16px; accent-color: var(--cyan); flex-shrink: 0; }}
-.glossary-field-label {{ font-size: 11px; color: var(--muted); font-weight: 600; }}
+.glossary-check input {{ width: 17px; height: 17px; accent-color: var(--cyan); flex-shrink: 0; }}
+.glossary-field-label {{ font-size: 12px; color: var(--fg-secondary); font-weight: 600; }}
 .glossary-textarea {{
-  width: 100%; resize: vertical; background: #0F0F13; color: var(--fg);
-  border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
-  font-size: 13px; line-height: 1.35; font-family: inherit; outline: none;
+  width: 100%; resize: vertical; background: var(--bg); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px;
+  font-size: 14px; line-height: 1.4; font-family: var(--font-sans); outline: none;
 }}
-.glossary-textarea:focus {{ border-color: var(--cyan); }}
-.glossary-mono {{ font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }}
+.glossary-textarea::placeholder {{ font-family: var(--font-sans); color: var(--muted); opacity: 1; }}
+.glossary-textarea:focus {{ border-color: var(--cyan-border); box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.2); }}
+.glossary-mono {{ font-family: var(--font-mono); font-size: 13px; }}
+.glossary-mono::placeholder {{ font-family: var(--font-mono); }}
 
 /* Bottom navigation */
 nav {{
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
-  background: var(--surface); border-top: 1px solid var(--border); padding: 6px 10px;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  background: var(--surface); border-top: 1px solid var(--border-subtle); padding: 6px 10px;
   flex-shrink: 0;
 }}
 nav button {{
-  background: transparent; border: none; color: var(--muted); border-radius: 10px;
-  padding: 7px 4px; font-size: 11px; font-weight: 700; display: flex; flex-direction: column;
-  align-items: center; gap: 2px; cursor: pointer;
+  background: transparent; border: 1px solid transparent; color: var(--muted); border-radius: 10px;
+  min-height: 48px; padding: 6px 4px; font-size: 11px; font-weight: 600;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer;
 }}
-nav button span.ico {{ font-size: 18px; line-height: 1; }}
-nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
+nav button.active {{
+  background: var(--cyan-soft); border-color: rgba(34, 211, 238, 0.28); color: var(--cyan-text);
+}}
 
 /* Auth Gate modal */
 #authModal {{
-  position: fixed; inset: 0; background: rgba(9,9,11,0.96); z-index: 80;
+  position: fixed; inset: 0; background: rgba(11, 17, 32, 0.94); z-index: 80;
   display: none; align-items: center; justify-content: center; padding: 20px;
 }}
 #authModal.show {{ display: flex; }}
 .auth-card {{
-  width: 100%; max-width: 360px; background: var(--surface); border: 1px solid var(--border);
-  border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+  width: 100%; max-width: 360px; background: var(--card); border: 1px solid var(--border);
+  border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 12px;
 }}
-.auth-card h2 {{ margin: 0; font-size: 17px; }}
-.auth-card p {{ margin: 0; font-size: 13px; color: var(--muted); line-height: 1.45; }}
+.auth-title {{ display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; color: var(--fg); }}
+.auth-card p {{ margin: 0; font-size: 13px; color: var(--fg-secondary); line-height: 1.5; }}
 .auth-card input {{
   width: 100%; height: 44px; border-radius: 10px; border: 1px solid var(--border);
-  background: #0F0F13; color: #FDE047; padding: 0 12px; font-family: ui-monospace, monospace; font-size: 14px;
+  background: var(--bg); color: var(--fg); padding: 0 12px;
+  font-family: var(--font-mono); font-size: 14px;
 }}
+.auth-card input::placeholder {{ font-family: var(--font-sans); color: var(--muted); opacity: 1; }}
 </style>
 </head>
 <body>
-  <div class="topbar">
-    <div class="brand">
-      <span id="connDot" class="dot"></span>
-      <span>PocketHID</span>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <span class="brand-name">PocketHID</span>
+      <span id="deviceMeta" class="brand-meta font-mono tabular" data-pc="{safe_pc}" data-version="{safe_ver}">{safe_pc} · v{safe_ver}</span>
     </div>
-    <div id="statusBadge" class="pill-status">{safe_pc} • v{safe_ver}</div>
-  </div>
+    <div id="connBadge" class="status-badge waiting" role="status" aria-live="polite">
+      <span class="badge-ico ico-wait">{ico_wait_xs}</span>
+      <span class="badge-ico ico-ok">{ico_ok_xs}</span>
+      <span class="badge-ico ico-err">{ico_err_xs}</span>
+      <span id="connLabel">Chờ kết nối</span>
+    </div>
+  </header>
 
   <div id="a2hsBanner" class="a2hs-banner">
-    <span>📲 <b>Cài như App iPhone (0đ):</b> bấm nút <b>Chia sẻ (↑)</b> ở Safari → <b>Thêm vào MH chính</b></span>
-    <button id="dismissA2hs" aria-label="Đóng">✕</button>
+    <span class="a2hs-lead">{ico_share_sm}<span><b>Cài như ứng dụng iPhone:</b> bấm <b>Chia sẻ</b> trên Safari, chọn <b>Thêm vào MH chính</b>.</span></span>
+    <button id="dismissA2hs" aria-label="Đóng">{ico_x_sm}</button>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <main>
     <!-- TAB 1: VOICE + AGENT -->
     <section id="tab-voice" class="tab-panel active">
-      <div class="seg">
-        <button id="modeDictBtn" class="active-dict">🎙 Gõ văn bản</button>
-        <button id="modeAgentBtn">⚡ Lệnh Agent</button>
+      <div class="seg" role="tablist" aria-label="Chế độ nhập">
+        <button id="modeDictBtn" class="active" role="tab" aria-selected="true">{ico_mic_sm}<span>Gõ văn bản</span></button>
+        <button id="modeAgentBtn" role="tab" aria-selected="false">{ico_zap_sm}<span>Lệnh Agent</span></button>
       </div>
 
-      <div id="confirmBar" class="confirm-bar">
-        <span id="confirmLabel" class="confirm-label">⚠️ Xác nhận lệnh?</span>
-        <div style="display:flex;gap:6px;">
-          <button id="confirmYesBtn" class="btn btn-green" style="min-height:36px;padding:0 12px;">✓ Chạy</button>
-          <button id="confirmNoBtn" class="btn btn-danger" style="min-height:36px;padding:0 10px;">✕</button>
+      <div id="confirmBar" class="confirm-bar" role="alertdialog" aria-live="assertive">
+        <span class="confirm-label-wrap">{ico_warn_sm}<span id="confirmLabel">Xác nhận lệnh?</span></span>
+        <div class="confirm-actions">
+          <button id="confirmYesBtn" class="btn btn-confirm">{ico_check_sm}<span>Chạy</span></button>
+          <button id="confirmNoBtn" class="btn btn-danger" aria-label="Từ chối">{ico_x_sm}</button>
         </div>
       </div>
 
       <div id="voiceCard" class="voice-card">
         <div class="voice-header">
-          <span id="voiceHint">Chạm ô dưới → bấm nút 🎙 trên bàn phím iPhone</span>
-          <select id="pauseSelect" class="pause-select" aria-label="Tự gửi khi ngừng nói">
+          <label id="voiceHint" for="voiceInput">Nhập giọng nói hoặc văn bản</label>
+          <select id="pauseSelect" class="pause-select" aria-label="Chế độ gửi">
             <option value="1500">Tự gửi 1.5s</option>
             <option value="3000">Tự gửi 3.0s</option>
             <option value="5000">Tự gửi 5.0s</option>
-            <option value="0" selected>Thủ công (không tự gửi)</option>
+            <option value="0" selected>Gửi thủ công</option>
           </select>
         </div>
         <textarea id="voiceInput" autocomplete="off" autocorrect="on" spellcheck="true"
-          placeholder="Chạm vào đây rồi bấm Micro (🎙) góc dưới bàn phím iPhone... Chữ sẽ hiện trực tiếp tại con trỏ PC!"></textarea>
+          placeholder="Nói hoặc nhập nội dung, sau đó bấm Gửi đến máy tính."></textarea>
         <div class="voice-actions">
-          <button id="sendNowBtn" class="btn btn-primary">⏎ Gửi ngay lên PC</button>
-          <button id="clearBtn" class="btn btn-danger">✕ Hủy</button>
+          <button id="sendNowBtn" class="btn btn-primary">
+            <span class="ico-send-wrap">{ico_send}</span>
+            <span class="ico-zap-wrap">{ico_zap_sm}</span>
+            <span id="sendNowLabel">Gửi đến máy tính</span>
+          </button>
+          <button id="clearBtn" class="btn btn-danger">{ico_x_sm}<span>Hủy</span></button>
         </div>
       </div>
 
-      <div class="section-label">Thao tác nhanh 1 tay</div>
-      <div class="quick-grid">
-        <button class="btn" data-agent="mở windows v">Win+V</button>
-        <button class="btn" data-agent="sao chép">Ctrl+C</button>
-        <button class="btn" data-agent="dán">Ctrl+V</button>
-        <button class="btn" data-agent="hoàn tác">Ctrl+Z</button>
-        <button class="btn" data-agent="xuống hàng">↵ Enter</button>
-        <button class="btn" data-agent="xuống hàng không gửi">⇧↵ Mềm</button>
-        <button class="btn" data-agent="khoảng cách">␣ Cách</button>
-        <button class="btn" data-agent="xóa từ">⌫ Xóa từ</button>
+      <div class="section-group">
+        <div class="section-label">Thao tác nhanh một tay</div>
+        <div class="quick-grid">
+          <button class="btn font-mono" data-agent="mở windows v">Win+V</button>
+          <button class="btn font-mono" data-agent="sao chép">Ctrl+C</button>
+          <button class="btn font-mono" data-agent="dán">Ctrl+V</button>
+          <button class="btn font-mono" data-agent="hoàn tác">Ctrl+Z</button>
+        </div>
+        <div class="quick-grid-actions">
+          <button class="btn" data-agent="xuống hàng">{ico_enter_sm}<span>Enter</span></button>
+          <button class="btn" data-agent="xuống hàng không gửi">{ico_wrap_sm}<span>Xuống dòng</span></button>
+          <button class="btn" data-agent="khoảng cách">{ico_space_sm}<span>Cách</span></button>
+          <button class="btn" data-agent="xóa từ">{ico_delete_sm}<span>Xóa từ</span></button>
+        </div>
       </div>
 
-      <div class="section-label">Điều khiển Mic trên PC từ xa</div>
-      <div class="quick-grid-3">
-        <button id="pcMicBtn" class="btn btn-purple">🎙 Mic PC</button>
-        <button id="pcAgentBtn" class="btn btn-agent">⚡ Lệnh PC</button>
-        <button class="btn" data-agent="chuyển cửa sổ">Alt+Tab</button>
+      <div class="section-group">
+        <div class="section-label">Điều khiển Mic trên PC từ xa</div>
+        <div class="quick-grid-3">
+          <button id="pcMicBtn" class="btn">{ico_mic_cyan}<span>Mic PC</span></button>
+          <button id="pcAgentBtn" class="btn">{ico_zap_amber}<span>Lệnh PC</span></button>
+          <button class="btn font-mono" data-agent="chuyển cửa sổ">Alt+Tab</button>
+        </div>
       </div>
     </section>
 
@@ -420,14 +600,14 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
     <section id="tab-mouse" class="tab-panel">
       <div class="pad-wrap">
         <div id="touchpad">
-          <div style="font-size:28px;margin-bottom:6px;">🖱</div>
-          <div><b>1 ngón:</b> Di chuột / Chạm = Click trái</div>
-          <div style="margin-top:4px;"><b>2 ngón:</b> Vuốt dọc = Cuộn trang / Chạm = Click phải</div>
+          {ico_mouse_lg}
+          <div><strong>1 ngón:</strong> Di chuột / Chạm để click trái</div>
+          <div><strong>2 ngón:</strong> Vuốt dọc để cuộn / Chạm để click phải</div>
         </div>
         <div class="sens-row">
-          <span>Tốc độ chuột</span>
+          <label for="sensSlider">Tốc độ chuột</label>
           <input id="sensSlider" type="range" min="0.8" max="2.8" step="0.1" value="1.5" />
-          <span id="sensVal">1.5x</span>
+          <span id="sensVal" class="font-mono tabular">1.5x</span>
         </div>
         <div class="mouse-row">
           <button id="leftClickBtn" class="btn btn-primary">Chuột trái</button>
@@ -435,59 +615,65 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
           <button id="rightClickBtn" class="btn">Chuột phải</button>
         </div>
         <div class="quick-grid-3">
-          <button id="scrollUpBtn" class="btn">⬆ Cuộn lên</button>
+          <button id="scrollUpBtn" class="btn">{ico_up_sm}<span>Cuộn lên</span></button>
           <button id="dblClickBtn" class="btn">Click đúp</button>
-          <button id="scrollDownBtn" class="btn">⬇ Cuộn xuống</button>
+          <button id="scrollDownBtn" class="btn">{ico_down_sm}<span>Cuộn xuống</span></button>
         </div>
       </div>
     </section>
 
     <!-- TAB 3: KEYBOARD-ONLY GAPS & SYSTEM -->
     <section id="tab-keys" class="tab-panel">
-      <div class="section-label">Điều hướng chính xác</div>
-      <div class="dpad">
-        <button class="btn" data-agent="đầu dòng">Home</button>
-        <button class="btn" data-agent="lên">↑</button>
-        <button class="btn" data-agent="lên trang">PgUp</button>
-        <button class="btn" data-agent="trái">←</button>
-        <button class="btn" data-agent="xuống hàng">↵</button>
-        <button class="btn" data-agent="phải">→</button>
-        <button class="btn" data-agent="cuối dòng">End</button>
-        <button class="btn" data-agent="xuống">↓</button>
-        <button class="btn" data-agent="xuống trang">PgDn</button>
+      <div class="section-group">
+        <div class="section-label">Điều hướng chính xác</div>
+        <div class="dpad">
+          <button class="btn font-mono" data-agent="đầu dòng">Home</button>
+          <button class="btn" data-agent="lên" aria-label="Lên">{ico_up_sm}</button>
+          <button class="btn font-mono" data-agent="lên trang">PgUp</button>
+          <button class="btn" data-agent="trái" aria-label="Trái">{ico_left_sm}</button>
+          <button class="btn" data-agent="xuống hàng" aria-label="Enter">{ico_enter_sm}</button>
+          <button class="btn" data-agent="phải" aria-label="Phải">{ico_right_sm}</button>
+          <button class="btn font-mono" data-agent="cuối dòng">End</button>
+          <button class="btn" data-agent="xuống" aria-label="Xuống">{ico_down_sm}</button>
+          <button class="btn font-mono" data-agent="xuống trang">PgDn</button>
+        </div>
       </div>
 
-      <div class="section-label">Ký tự đặc biệt</div>
-      <div class="sym-grid">
-        <button class="btn" data-agent="a còng">@</button>
-        <button class="btn" data-agent="dấu thăng">#</button>
-        <button class="btn" data-agent="gạch chéo">/</button>
-        <button class="btn" data-agent="gạch ngược">\\</button>
-        <button class="btn" data-agent="gạch dưới">_</button>
-        <button class="btn" data-agent="dấu sao">*</button>
-        <button class="btn" data-agent="dấu bằng">=</button>
+      <div class="section-group">
+        <div class="section-label">Ký tự đặc biệt</div>
+        <div class="sym-grid">
+          <button class="btn" data-agent="a còng">@</button>
+          <button class="btn" data-agent="dấu thăng">#</button>
+          <button class="btn" data-agent="gạch chéo">/</button>
+          <button class="btn" data-agent="gạch ngược">\\</button>
+          <button class="btn" data-agent="gạch dưới">_</button>
+          <button class="btn" data-agent="dấu sao">*</button>
+          <button class="btn" data-agent="dấu bằng">=</button>
+        </div>
       </div>
 
-      <div class="section-label">Phím tắt hay dùng</div>
-      <div class="quick-grid">
-        <button class="btn" data-agent="thụt lề">Tab</button>
-        <button class="btn" data-agent="lùi lề">⇧Tab</button>
-        <button class="btn" data-agent="thoát">Esc</button>
-        <button class="btn" data-agent="đổi bộ gõ">VI/EN</button>
-        <button class="btn" data-agent="chọn tất cả">Ctrl+A</button>
-        <button class="btn" data-agent="lưu">Ctrl+S</button>
-        <button class="btn" data-agent="chụp màn hình">Chụp MH</button>
-        <button class="btn" data-agent="về màn hình chính">Desktop</button>
-        <button class="btn" data-agent="tăng âm lượng">🔊 +</button>
-        <button class="btn" data-agent="giảm âm lượng">🔉 -</button>
-        <button class="btn" data-agent="tắt tiếng">🔇 Mute</button>
-        <button class="btn" data-agent="xóa nguyên dòng">Xóa dòng</button>
+      <div class="section-group">
+        <div class="section-label">Phím tắt hay dùng</div>
+        <div class="quick-grid">
+          <button class="btn font-mono" data-agent="thụt lề">Tab</button>
+          <button class="btn font-mono" data-agent="lùi lề">Shift+Tab</button>
+          <button class="btn font-mono" data-agent="thoát">Esc</button>
+          <button class="btn font-mono" data-agent="đổi bộ gõ">VI/EN</button>
+          <button class="btn font-mono" data-agent="chọn tất cả">Ctrl+A</button>
+          <button class="btn font-mono" data-agent="lưu">Ctrl+S</button>
+          <button class="btn" data-agent="chụp màn hình">Chụp MH</button>
+          <button class="btn" data-agent="về màn hình chính">Desktop</button>
+          <button class="btn" data-agent="tăng âm lượng">{ico_vol2_sm}<span>+</span></button>
+          <button class="btn" data-agent="giảm âm lượng">{ico_vol1_sm}<span>-</span></button>
+          <button class="btn" data-agent="tắt tiếng">{ico_volx_sm}<span>Mute</span></button>
+          <button class="btn" data-agent="xóa nguyên dòng">Xóa dòng</button>
+        </div>
       </div>
 
       <div class="glossary-card">
         <div class="glossary-title">
-          <span>📖 Từ điển &amp; Ngữ cảnh PC</span>
-          <span id="glossaryMeta" class="glossary-meta"></span>
+          <span class="glossary-title-lead">{ico_book_sm}<span>Từ điển &amp; Ngữ cảnh PC</span></span>
+          <span id="glossaryMeta" class="glossary-meta font-mono tabular"></span>
         </div>
         <label class="glossary-check">
           <input id="glossaryEnabled" type="checkbox" checked />
@@ -499,27 +685,27 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
         </label>
         <label class="glossary-field-label" for="glossaryKeywords">Từ khóa ưu tiên (ngăn bằng dấu phẩy)</label>
         <textarea id="glossaryKeywords" class="glossary-textarea" rows="2" placeholder="Tiny LLM, Context Window, PocketHID..."></textarea>
-        <label class="glossary-field-label" for="glossaryAliases">Từ nghe nhầm → từ đúng (mỗi dòng 1 cặp)</label>
+        <label class="glossary-field-label" for="glossaryAliases">Từ nghe nhầm sang từ đúng (mỗi dòng 1 cặp)</label>
         <textarea id="glossaryAliases" class="glossary-textarea glossary-mono" rows="3" placeholder="nghe nhầm = từ đúng"></textarea>
-        <button id="saveGlossaryBtn" class="btn btn-primary" style="width:100%;">💾 Lưu &amp; Đồng bộ PC</button>
+        <button id="saveGlossaryBtn" class="btn btn-primary" style="width:100%;">{ico_save_sm}<span>Lưu &amp; Đồng bộ PC</span></button>
       </div>
 
-      <div style="margin-top:auto;padding-top:8px;">
-        <button id="reauthBtn" class="btn" style="width:100%;">🔑 Đổi Token / Ghép đôi lại</button>
+      <div style="margin-top:auto;padding-top:4px;">
+        <button id="reauthBtn" class="btn" style="width:100%;">{ico_key_sm}<span>Đổi Token / Ghép đôi lại</span></button>
       </div>
     </section>
   </main>
 
-  <nav>
-    <button class="active" data-tab="voice"><span class="ico">🎙</span><span>Giọng nói</span></button>
-    <button data-tab="mouse"><span class="ico">🖱</span><span>Chuột</span></button>
-    <button data-tab="keys"><span class="ico">⌨</span><span>Phím nhanh</span></button>
+  <nav aria-label="Điều hướng chính">
+    <button class="active" data-tab="voice" aria-current="page">{ico_mic}<span>Giọng nói</span></button>
+    <button data-tab="mouse">{ico_mouse}<span>Chuột</span></button>
+    <button data-tab="keys">{ico_keyboard}<span>Phím nhanh</span></button>
   </nav>
 
-  <div id="authModal">
+  <div id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
     <div class="auth-card">
-      <h2>🔑 Kết nối PocketHID PC</h2>
-      <p>Mở <b>PocketHID Desktop → ⚙ Mã QR &amp; Cài đặt → tab 🍎 iPhone (Safari)</b> rồi quét mã QR, hoặc dán Token 32 ký tự bên dưới.</p>
+      <h2 id="authModalTitle" class="auth-title">{ico_key_sm}<span>Kết nối PocketHID PC</span></h2>
+      <p>Mở <b>PocketHID Desktop</b>, vào <b>Mã QR &amp; Cài đặt</b> rồi chọn <b>iPhone (Safari)</b> để quét mã QR, hoặc dán Token 32 ký tự bên dưới.</p>
       <input id="tokenInput" type="text" placeholder="Dán Token LAN..." autocomplete="off" />
       <button id="saveTokenBtn" class="btn btn-primary">Kết nối ngay</button>
     </div>
@@ -543,8 +729,11 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
   let dragLocked = false;
 
   const $ = (id) => document.getElementById(id);
-  const connDot = $("connDot");
-  const statusBadge = $("statusBadge");
+  const deviceMeta = $("deviceMeta");
+  const pcName = deviceMeta.dataset.pc || "PocketHID PC";
+  const defaultVer = deviceMeta.dataset.version || "2.3.0";
+  const connBadge = $("connBadge");
+  const connLabel = $("connLabel");
   const toastEl = $("toast");
   const voiceCard = $("voiceCard");
   const voiceInput = $("voiceInput");
@@ -552,6 +741,8 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
   const pauseSelect = $("pauseSelect");
   const modeDictBtn = $("modeDictBtn");
   const modeAgentBtn = $("modeAgentBtn");
+  const sendNowBtn = $("sendNowBtn");
+  const sendNowLabel = $("sendNowLabel");
   const confirmBar = $("confirmBar");
   const confirmLabel = $("confirmLabel");
   const authModal = $("authModal");
@@ -562,6 +753,19 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
   const glossaryAliases = $("glossaryAliases");
   const glossaryMeta = $("glossaryMeta");
   const saveGlossaryBtn = $("saveGlossaryBtn");
+
+  function setConnState(state) {{
+    if (state === "connected") {{
+      connBadge.className = "status-badge connected";
+      connLabel.textContent = "Đã kết nối";
+    }} else if (state === "disconnected") {{
+      connBadge.className = "status-badge disconnected";
+      connLabel.textContent = "Mất kết nối";
+    }} else {{
+      connBadge.className = "status-badge waiting";
+      connLabel.textContent = "Chờ kết nối";
+    }}
+  }}
 
   let toastTimer = null;
   function showToast(msg) {{
@@ -587,7 +791,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
       token = hashToken;
       try {{ localStorage.setItem(TOKEN_KEY, token); }} catch (_e) {{}}
       // In standalone Home Screen mode, clean hash immediately.
-      // In regular Safari, keep #token in hash so "Add to Home Screen" preserves login!
+      // In regular Safari, keep #token in hash so "Add to Home Screen" preserves login.
       if (isStandalone()) {{
         try {{ history.replaceState(null, "", "/iphone"); }} catch (_e) {{}}
       }}
@@ -598,6 +802,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
 
   async function api(path, method = "GET", body = null) {{
     if (!token) {{
+      setConnState("waiting");
       authModal.classList.add("show");
       throw new Error("missing_token");
     }}
@@ -612,7 +817,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
     }}
     const res = await fetch(path, opts);
     if (res.status === 401) {{
-      connDot.className = "dot err";
+      setConnState("disconnected");
       authModal.classList.add("show");
       throw new Error("unauthorized");
     }}
@@ -670,30 +875,45 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
       if (res && res.ok) {{
         if (res.glossary) renderGlossaryForm(res.glossary);
         if (res.action === "keep_local") {{
-          showToast("ℹ️ Đã giữ bản từ điển mới hơn trên PC");
+          showToast("Đã giữ bản từ điển mới hơn trên PC");
         }} else {{
-          showToast("✅ Đã lưu & đồng bộ PC");
+          showToast("Đã lưu và đồng bộ PC");
         }}
       }} else {{
-        showToast("❌ Không đồng bộ được từ điển");
+        showToast("Không đồng bộ được từ điển");
       }}
     }} catch (_e) {{
-      showToast("❌ Lỗi lưu từ điển lên PC");
+      showToast("Lỗi lưu từ điển lên PC");
     }}
   }}
 
   async function checkHealthAndRegister() {{
+    setConnState("waiting");
     try {{
       const h = await api("/health", "GET");
       if (h && h.ok) {{
-        connDot.className = "dot ok";
-        statusBadge.textContent = `LAN v${{h.version || "{safe_ver}"}}`;
+        setConnState("connected");
+        deviceMeta.textContent = `${{pcName}} · v${{h.version || defaultVer}}`;
         authModal.classList.remove("show");
         await api("/phone/register", "POST", {{ device_name: "iPhone Safari" }});
         loadGlossary();
       }}
     }} catch (_e) {{
-      connDot.className = "dot err";
+      setConnState("disconnected");
+    }}
+  }}
+
+  function updateVoiceCopy() {{
+    if (mode === "agent") {{
+      voiceHint.textContent = "Lệnh điều khiển Windows";
+      voiceInput.placeholder = pauseMs === 0
+        ? "Nói hoặc nhập lệnh Windows, sau đó bấm Chạy lệnh."
+        : "Ví dụ: mở windows v, xóa 2 từ; tự chạy sau khi ngừng nói.";
+    }} else {{
+      voiceHint.textContent = "Nhập giọng nói hoặc văn bản";
+      voiceInput.placeholder = pauseMs === 0
+        ? "Nói hoặc nhập nội dung, sau đó bấm Gửi đến máy tính."
+        : "Nói hoặc nhập nội dung; tự gửi sau khi ngừng nói.";
     }}
   }}
 
@@ -703,19 +923,22 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
     mode = nextMode;
     if (mode === "agent") {{
       modeDictBtn.className = "";
-      modeAgentBtn.className = "active-agent";
+      modeDictBtn.setAttribute("aria-selected", "false");
+      modeAgentBtn.className = "active";
+      modeAgentBtn.setAttribute("aria-selected", "true");
       voiceCard.classList.add("agent-mode");
-      voiceHint.textContent = "⚡ Nói lệnh Windows (vd: mở windows v, xuống hàng không gửi, xóa 2 từ)";
-      $("sendNowBtn").className = "btn btn-agent";
-      $("sendNowBtn").textContent = "⚡ Chạy lệnh ngay";
+      sendNowBtn.className = "btn btn-primary is-agent";
+      sendNowLabel.textContent = "Chạy lệnh";
     }} else {{
-      modeDictBtn.className = "active-dict";
+      modeDictBtn.className = "active";
+      modeDictBtn.setAttribute("aria-selected", "true");
       modeAgentBtn.className = "";
+      modeAgentBtn.setAttribute("aria-selected", "false");
       voiceCard.classList.remove("agent-mode");
-      voiceHint.textContent = "Chạm ô dưới → bấm nút 🎙 trên bàn phím iPhone (gõ trực tiếp vào PC!)";
-      $("sendNowBtn").className = "btn btn-primary";
-      $("sendNowBtn").textContent = "⏎ Gửi ngay lên PC";
+      sendNowBtn.className = "btn btn-primary";
+      sendNowLabel.textContent = "Gửi đến máy tính";
     }}
+    updateVoiceCopy();
   }}
 
   function sendPartialThrottled(text) {{
@@ -739,27 +962,28 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
       if (mode === "agent") {{
         const res = await api("/agent/execute", "POST", {{ text }});
         if (res.action === "agent_confirm") {{
-          confirmLabel.textContent = `⚠️ Xác nhận bấm ${{res.summary}}?`;
+          confirmLabel.textContent = `Xác nhận bấm ${{res.summary}}?`;
           confirmBar.classList.add("show");
-          showToast(`⚠️ Cần xác nhận: ${{res.summary}}`);
+          showToast(`Cần xác nhận: ${{res.summary}}`);
         }} else if (res.action === "agent_blocked") {{
-          showToast(`🛑 ${{res.reason || "Đã chặn lệnh nguy hiểm"}}`);
+          showToast(res.reason || "Đã chặn lệnh nguy hiểm");
         }} else if (res.action === "agent_executed") {{
           confirmBar.classList.remove("show");
-          showToast(`⚡ ${{res.summary}}`);
+          showToast(`Đã chạy: ${{res.summary}}`);
         }} else {{
-          showToast("⚡ Chưa hiểu lệnh");
+          showToast("Chưa hiểu lệnh");
         }}
       }} else {{
         const res = await api("/inject/text", "POST", {{ text, auto_commands: true }});
         if (res.action === "command") {{
-          showToast(`✓ Lệnh: ${{res.command}}`);
+          showToast(`Lệnh: ${{res.command}}`);
         }} else if (res.action === "text") {{
-          showToast("✓ Đã gõ lên PC");
+          showToast("Đã gửi đến máy tính");
         }}
       }}
     }} catch (_e) {{
-      showToast("❌ Mất kết nối tới PC");
+      setConnState("disconnected");
+      showToast("Mất kết nối tới máy tính");
     }}
   }}
 
@@ -779,7 +1003,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
     }}
   }});
 
-  $("sendNowBtn").addEventListener("click", () => commitCurrentInput());
+  sendNowBtn.addEventListener("click", () => commitCurrentInput());
   $("clearBtn").addEventListener("click", () => {{
     clearTimeout(pauseTimer);
     voiceInput.value = "";
@@ -789,6 +1013,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
   }});
 
   pauseSelect.value = String(pauseMs);
+  updateVoiceCopy();
   pauseSelect.addEventListener("change", () => {{
     const parsed = Number(pauseSelect.value);
     pauseMs = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
@@ -797,6 +1022,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
       clearTimeout(pauseTimer);
       pauseTimer = null;
     }}
+    updateVoiceCopy();
   }});
 
   saveGlossaryBtn.addEventListener("click", () => saveGlossary());
@@ -808,7 +1034,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
     confirmBar.classList.remove("show");
     try {{
       const res = await api("/agent/confirm", "POST", {{}});
-      showToast(`⚡ Đã chạy ${{res.summary || ""}}`);
+      showToast(`Đã chạy ${{res.summary || "lệnh"}}`);
     }} catch (_e) {{}}
   }});
   $("confirmNoBtn").addEventListener("click", async () => {{
@@ -823,13 +1049,13 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
       if (!phrase) return;
       try {{
         const res = await api("/agent/execute", "POST", {{ text: phrase }});
-        if (res.action === "agent_executed") showToast(`⚡ ${{res.summary}}`);
+        if (res.action === "agent_executed") showToast(`Đã chạy: ${{res.summary}}`);
         else if (res.action === "agent_confirm") {{
-          confirmLabel.textContent = `⚠️ Xác nhận bấm ${{res.summary}}?`;
+          confirmLabel.textContent = `Xác nhận bấm ${{res.summary}}?`;
           confirmBar.classList.add("show");
         }}
       }} catch (_e) {{
-        showToast("❌ Không gửi được lệnh");
+        showToast("Không gửi được lệnh");
       }}
     }});
   }});
@@ -837,14 +1063,14 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
   $("pcMicBtn").addEventListener("click", async () => {{
     try {{
       const res = await api("/trigger/toggle", "POST", {{}});
-      showToast(res.state === "recording" ? "🎙 PC đang nghe..." : "⏳ Đang xử lý Mic PC");
-    }} catch (_e) {{ showToast("❌ Lỗi Mic PC"); }}
+      showToast(res.state === "recording" ? "PC đang nghe..." : "Đang xử lý Mic PC");
+    }} catch (_e) {{ showToast("Lỗi Mic PC"); }}
   }});
   $("pcAgentBtn").addEventListener("click", async () => {{
     try {{
       const res = await api("/trigger/agent", "POST", {{}});
-      showToast(res.state === "recording" ? "⚡ Agent PC đang nghe..." : "⏳ Đang xử lý lệnh");
-    }} catch (_e) {{ showToast("❌ Lỗi Agent PC"); }}
+      showToast(res.state === "recording" ? "Agent PC đang nghe..." : "Đang xử lý lệnh");
+    }} catch (_e) {{ showToast("Lỗi Agent PC"); }}
   }});
 
   // Multi-touch Trackpad
@@ -932,15 +1158,20 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
   $("dragLockBtn").addEventListener("click", () => {{
     dragLocked = !dragLocked;
     sendMouseAction(dragLocked ? "left_down" : "left_up");
-    $("dragLockBtn").className = dragLocked ? "btn btn-agent" : "btn";
-    $("dragLockBtn").textContent = dragLocked ? "Đang giữ..." : "Kéo giữ";
+    $("dragLockBtn").className = dragLocked ? "btn btn-primary" : "btn";
+    $("dragLockBtn").textContent = dragLocked ? "Đang giữ" : "Kéo giữ";
   }});
 
   // Bottom tabs
   document.querySelectorAll("nav button[data-tab]").forEach((btn) => {{
     btn.addEventListener("click", () => {{
       const name = btn.getAttribute("data-tab");
-      document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll("nav button").forEach((b) => {{
+        const isCurrent = b === btn;
+        b.classList.toggle("active", isCurrent);
+        if (isCurrent) b.setAttribute("aria-current", "page");
+        else b.removeAttribute("aria-current");
+      }});
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${{name}}`));
       if (name === "keys" && token) loadGlossary();
     }});
@@ -976,11 +1207,12 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
     setInterval(() => {{
       if (!document.hidden && token) {{
         api("/health", "GET").then((h) => {{
-          if (h && h.ok) connDot.className = "dot ok";
-        }}).catch(() => {{ connDot.className = "dot err"; }});
+          if (h && h.ok) setConnState("connected");
+        }}).catch(() => {{ setConnState("disconnected"); }});
       }}
     }}, 15000);
   }} else {{
+    setConnState("waiting");
     authModal.classList.add("show");
   }}
 }})();

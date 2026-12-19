@@ -1,24 +1,27 @@
 import type { ReactNode } from 'react';
 
-export type BadgeTone = 'success' | 'warning' | 'error' | 'info' | 'idle';
+export type BadgeTone = 'success' | 'warning' | 'error' | 'info' | 'idle' | 'chrome';
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  warning: 'bg-amber-50 text-amber-700 border-amber-200',
-  error: 'bg-red-50 text-red-700 border-red-200',
-  info: 'bg-blue-50 text-blue-700 border-blue-100',
-  idle: 'bg-slate-100 text-slate-500 border-slate-200',
+  success: 'bg-success-bg text-success border-success-border',
+  warning: 'bg-warning-bg text-warning border-warning-border',
+  error: 'bg-danger-bg text-danger border-danger-border',
+  info: 'bg-info-bg text-info border-info-border',
+  idle: 'bg-neutral-bg text-neutral-text border-neutral-border',
+  chrome: 'bg-chrome-hover text-chrome-muted border-chrome-border',
 };
 
 export interface BadgeProps {
   tone: BadgeTone;
   children: ReactNode;
   className?: string;
+  title?: string;
 }
 
-export function Badge({ tone, children, className = '' }: BadgeProps) {
+export function Badge({ tone, children, className = '', title }: BadgeProps) {
   return (
     <span
+      title={title}
       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-medium whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`.trim()}
     >
       {children}

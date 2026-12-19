@@ -68,7 +68,7 @@ export function Dialog({ open, title, onClose, children, footer }: DialogProps) 
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-overlay/60 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -78,19 +78,19 @@ export function Dialog({ open, title, onClose, children, footer }: DialogProps) 
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="bg-white rounded-lg shadow-2xl w-full modal-panel-width border border-slate-200"
+        className="bg-surface rounded-lg shadow-2xl w-full modal-panel-width border border-line"
       >
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-          <h2 id={titleId} className="text-lg font-semibold text-slate-900">
+        <div className="px-6 py-4 border-b border-line flex items-center justify-between gap-3">
+          <h2 id={titleId} className="text-lg font-semibold text-ink">
             {title}
           </h2>
           <Button variant="icon" aria-label="Đóng hộp thoại" onClick={onClose}>
             <X className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
-        <div className="px-6 py-4 text-sm text-slate-700">{children}</div>
+        <div className="px-6 py-4 text-sm text-ink-body">{children}</div>
         {footer && (
-          <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-2">
+          <div className="px-6 py-4 border-t border-line flex justify-end gap-2">
             {footer}
           </div>
         )}

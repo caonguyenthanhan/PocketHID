@@ -26,14 +26,14 @@ val OnPrimaryContainer = Color(0xFF00354A)
 
 val AccentGreen = Color(0xFF10B981)
 val AccentAmber = Color(0xFFF59E0B)
-val AccentRed = Color(0xFFEF4444)
+val AccentRed = Color(0xFFF87171) // High-contrast error red (>= 5.2:1 on dark cards)
 val ErrorContainer = Color(0xFF93000A)
 
 val StatusConnected = Color(0xFF10B981)
 val StatusConnecting = Color(0xFFF59E0B)
-val StatusDisconnected = Color(0xFF6B7280)
+val StatusDisconnected = Color(0xFF94A3B8) // >= 6.4:1 on DarkSurfaceVariant
 
 val TextPrimary = Color(0xFFF8FAFC)
-val TextSecondary = Color(0xFF94A3B8)
-val TextMuted = Color(0xFF64748B)
+val TextSecondary = Color(0xFFCBD5E1) // >= 6.9:1 on SurfaceRaised, >= 11.5:1 on DarkSurface
+val TextMuted = Color(0xFF9FB0C7)     // >= 4.69:1 on SurfaceRaised, >= 7.7:1 on DarkSurface
 

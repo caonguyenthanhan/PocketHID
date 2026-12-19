@@ -498,7 +498,7 @@ def test_iphone_pwa_v24_human_control_and_glossary_editor() -> None:
     assert '<option value="1500">Tự gửi 1.5s</option>' in html_text
     assert '<option value="3000">Tự gửi 3.0s</option>' in html_text
     assert '<option value="5000">Tự gửi 5.0s</option>' in html_text
-    assert '<option value="0" selected>Thủ công (không tự gửi)</option>' in html_text
+    assert '<option value="0" selected>Gửi thủ công</option>' in html_text
 
     # In-PWA Glossary editor card inside tab-keys above reauthBtn
     card_idx = html_text.index("Từ điển &amp; Ngữ cảnh PC")

@@ -131,8 +131,8 @@ fun MultiTouchTrackpad(
         }
 
         val feedback = when (gesture) {
-            GestureType.TWO_FINGER_PINCH_OUT -> "Zoom In 🔍+"
-            GestureType.TWO_FINGER_PINCH_IN -> "Zoom Out 🔍-"
+            GestureType.TWO_FINGER_PINCH_OUT -> "Zoom In (+)"
+            GestureType.TWO_FINGER_PINCH_IN -> "Zoom Out (-)"
             GestureType.THREE_FINGER_TAP -> "3-Finger Tap: Middle Click"
             GestureType.THREE_FINGER_SWIPE_LEFT -> "◀ Prev Desktop"
             GestureType.THREE_FINGER_SWIPE_RIGHT -> "Next Desktop ▶"
@@ -318,21 +318,21 @@ fun MultiTouchTrackpad(
                 Text(
                     text = "PRECISION TRACKPAD",
                     fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FontFamily.Default,
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary.copy(alpha = 0.5f),
-                    letterSpacing = 1.2.sp
+                    color = TextSecondary,
+                    letterSpacing = 1.sp
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
                     text = "1 finger · Move / Tap\n2 fingers · Scroll / Pinch Zoom / Right click\n3 fingers · Middle click / Desktop\n4 fingers · Command / Switch",
-                    fontSize = 9.sp,
-                    fontFamily = FontFamily.Monospace,
-                    lineHeight = 13.sp,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Default,
+                    lineHeight = 16.sp,
                     textAlign = TextAlign.Center,
-                    color = TextMuted.copy(alpha = 0.6f)
+                    color = TextMuted
                 )
             }
 
@@ -372,15 +372,15 @@ fun MultiTouchTrackpad(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .background(PrimaryBlue.copy(alpha = 0.85f))
+                        .background(PrimaryBlue.copy(alpha = 0.90f))
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = gestureBannerText ?: "",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        fontFamily = FontFamily.Monospace
+                        color = SurfaceContainerLowest,
+                        fontFamily = FontFamily.Default
                     )
                 }
             }
@@ -423,7 +423,7 @@ fun MultiTouchTrackpad(
                     ) {
                         Text(
                             text = "⋮\n⋮",
-                            color = if (isFastScrollActive) PrimaryBlue.copy(alpha = 0.9f) else TextMuted.copy(alpha = 0.35f),
+                            color = if (isFastScrollActive) PrimaryBlue else TextMuted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
@@ -432,7 +432,7 @@ fun MultiTouchTrackpad(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "↕",
-                            color = if (isFastScrollActive) PrimaryBlue else TextSecondary.copy(alpha = 0.6f),
+                            color = if (isFastScrollActive) PrimaryBlue else TextSecondary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
@@ -440,7 +440,7 @@ fun MultiTouchTrackpad(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "FAST",
-                            color = if (isFastScrollActive) PrimaryBlue else TextMuted.copy(alpha = 0.4f),
+                            color = if (isFastScrollActive) PrimaryBlue else TextMuted,
                             fontSize = 8.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -449,7 +449,7 @@ fun MultiTouchTrackpad(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "⋮\n⋮",
-                            color = if (isFastScrollActive) PrimaryBlue.copy(alpha = 0.9f) else TextMuted.copy(alpha = 0.35f),
+                            color = if (isFastScrollActive) PrimaryBlue else TextMuted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
@@ -676,7 +676,7 @@ private fun GestureGuideRow(gesture: String, action: String) {
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = PrimaryBlue,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Default
         )
         Text(
             text = action,

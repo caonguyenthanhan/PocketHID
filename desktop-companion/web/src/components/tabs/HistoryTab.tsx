@@ -50,8 +50,8 @@ export function HistoryTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Lịch sử văn bản</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
+          <h1 className="text-2xl font-bold text-ink">Lịch sử văn bản</h1>
+          <p className="text-sm text-muted mt-0.5">
             Lưu cục bộ tối đa 30 đoạn văn bản đã phiên âm gần nhất (không lưu bản ghi âm).
           </p>
         </div>
@@ -79,9 +79,9 @@ export function HistoryTab({
         <div
           role="region"
           aria-label="Xác nhận xoá lịch sử văn bản"
-          className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          className="bg-danger-bg border border-danger-border rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3"
         >
-          <div className="flex items-center gap-2 text-sm text-red-700">
+          <div className="flex items-center gap-2 text-sm text-danger">
             <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Xoá vĩnh viễn toàn bộ văn bản đã phiên âm lưu cục bộ?</span>
           </div>
@@ -103,12 +103,12 @@ export function HistoryTab({
       {items.length === 0 ? (
         <Card>
           <div className="py-12 flex flex-col items-center justify-center text-center gap-3">
-            <History className="w-10 h-10 text-slate-400" aria-hidden="true" />
+            <History className="w-10 h-10 text-muted" aria-hidden="true" />
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-slate-900">
+              <p className="text-sm font-semibold text-ink">
                 Chưa có văn bản đã phiên âm
               </p>
-              <p className="text-sm text-slate-500">
+              <p className="text-sm text-muted">
                 Mỗi lần ghi âm xong, văn bản sẽ được lưu cục bộ tại đây để tránh mất dữ liệu.
               </p>
             </div>
@@ -120,16 +120,16 @@ export function HistoryTab({
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-          <div className="md:col-span-5 bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden flex flex-col">
-            <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+          <div className="md:col-span-5 bg-surface border border-line rounded-lg shadow-sm overflow-hidden flex flex-col">
+            <div className="bg-surface2 border-b border-line px-4 py-2.5 flex items-center justify-between">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 Danh sách gần nhất
               </span>
-              <span className="text-xs text-slate-500 tabular-nums">
+              <span className="text-xs text-muted tabular-nums">
                 {formatNumber(items.length)} mục
               </span>
             </div>
-            <div className="overflow-y-auto h-96 divide-y divide-slate-100">
+            <div className="overflow-y-auto h-96 divide-y divide-line-subtle">
               {items.map((entry, idx) => {
                 const isPhone = entry.source.toLowerCase() === 'phone';
                 const active = idx === selectedIndex;
@@ -139,8 +139,10 @@ export function HistoryTab({
                     type="button"
                     aria-current={active ? 'true' : undefined}
                     onClick={() => setSelectedIndex(idx)}
-                    className={`w-full text-left px-4 py-3 transition block focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                      active ? 'bg-blue-50' : 'bg-white hover:bg-slate-50'
+                    className={`w-full text-left px-4 py-3 transition block border-l-2 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-focus ${
+                      active
+                        ? 'bg-selected border-primary'
+                        : 'bg-surface border-transparent hover:bg-surface2'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
@@ -160,11 +162,17 @@ export function HistoryTab({
                           </Badge>
                         )}
                       </div>
-                      <span className="text-xs text-slate-500 tabular-nums shrink-0">
+                      <span className="text-xs text-muted tabular-nums shrink-0">
                         {formatTimestamp(entry.timestamp)}
                       </span>
                     </div>
-                    <p className="text-sm text-slate-700 truncate">{entry.text}</p>
+                    <p
+                      className={`text-sm truncate ${
+                        active ? 'text-selected-text font-medium' : 'text-ink-body'
+                      }`}
+                    >
+                      {entry.text}
+                    </p>
                   </button>
                 );
               })}
@@ -177,7 +185,7 @@ export function HistoryTab({
             subtitle={
               selected
                 ? `${formatTimestamp(selected.timestamp)} · ${formatNumber(selected.char_count || selected.text.length)} ký tự`
-                : 'Chọn một mục bên trái để xem chi tiết.'
+                : undefined
             }
             actions={
               selected ? (
@@ -206,7 +214,7 @@ export function HistoryTab({
                   )}
                   {selected.window_title && (
                     <span
-                      className="text-xs font-mono text-slate-600 bg-slate-100 border border-slate-200 rounded px-2 py-0.5 truncate"
+                      className="text-xs font-mono text-muted bg-surface3 border border-line rounded px-2 py-0.5 truncate"
                       title={selected.window_title}
                     >
                       {selected.window_title}
@@ -214,8 +222,8 @@ export function HistoryTab({
                   )}
                 </div>
 
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 h-72 overflow-y-auto">
-                  <p className="text-sm text-slate-900 whitespace-pre-wrap break-words leading-relaxed">
+                <div className="bg-surface2 border border-line rounded-lg p-4 h-72 overflow-y-auto">
+                  <p className="text-sm text-ink whitespace-pre-wrap break-words leading-relaxed">
                     {selected.text}
                   </p>
                 </div>

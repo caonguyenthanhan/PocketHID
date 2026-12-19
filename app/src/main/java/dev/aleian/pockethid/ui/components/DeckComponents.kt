@@ -64,6 +64,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -148,12 +149,14 @@ fun TopCommandBar(
             is ConnectionState.Connected -> Pair(StatusConnected, connectionState.device.name ?: "Connected Host")
             is ConnectionState.Connecting -> Pair(StatusConnecting, "Connecting…")
             is ConnectionState.Disconnecting -> Pair(StatusConnecting, "Disconnecting…")
-            is ConnectionState.Error -> Pair(Color(0xFFEF4444), "Connection Error")
-            is ConnectionState.Disconnected -> Pair(StatusDisconnected, "Disconnected (Tap to Connect)")
+            is ConnectionState.Error -> Pair(dev.aleian.pockethid.ui.theme.AccentRed, "Error")
+            is ConnectionState.Disconnected -> Pair(StatusDisconnected, "Disconnected")
         }
 
         Box(
             modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(horizontal = 4.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(DarkSurfaceVariant)
                 .border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
@@ -176,10 +179,12 @@ fun TopCommandBar(
                 Text(
                     text = hostTitle,
                     fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FontFamily.Default,
                     fontWeight = FontWeight.SemiBold,
                     color = TextPrimary,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -314,6 +319,8 @@ fun DeckModeSwitcher(
         settings.modeOneHandVisible,
         settings.modeDrawVisible
     )
+    val visibleCount = modeVisibilities.count { it }
+    val tabFontSize = if (visibleCount >= 6) 9.5.sp else 10.5.sp
 
     Row(
         modifier = modifier
@@ -332,7 +339,7 @@ fun DeckModeSwitcher(
                     label = "ModeBgAnim"
                 )
                 val textColor by animateColorAsState(
-                    targetValue = if (isSelected) dev.aleian.pockethid.ui.theme.CyanAccent else if (isFocusLocked) TextMuted.copy(alpha = 0.5f) else TextMuted,
+                    targetValue = if (isSelected) dev.aleian.pockethid.ui.theme.CyanAccent else if (isFocusLocked) TextMuted.copy(alpha = 0.75f) else TextMuted,
                     label = "ModeTextAnim"
                 )
     
@@ -355,12 +362,13 @@ fun DeckModeSwitcher(
                 ) {
                     Text(
                         text = title,
-                        fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontSize = tabFontSize,
+                        fontFamily = FontFamily.Default,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         color = textColor,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

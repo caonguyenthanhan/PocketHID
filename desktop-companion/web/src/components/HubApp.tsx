@@ -40,6 +40,7 @@ import { GlossaryTab } from './tabs/GlossaryTab';
 import { HistoryTab } from './tabs/HistoryTab';
 import { SystemTab } from './tabs/SystemTab';
 import { VoiceAiTab } from './tabs/VoiceAiTab';
+import { AppearanceMenu } from './ui/AppearanceMenu';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { ErrorBanner } from './ui/ErrorBanner';
@@ -87,6 +88,7 @@ export function HubApp() {
 
   const noticeTimerRef = useRef<number | null>(null);
   const prevAppStateRef = useRef<string>('idle');
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const api = useMemo(() => {
     if (!bootstrap?.port || !bootstrap.token) return null;
@@ -619,16 +621,19 @@ export function HubApp() {
 
   if (bootstrap?.error || !api || loadError || !stateData) {
     return (
-      <div className="min-h-screen flex flex-col">
-        <header className="bg-white border-b border-slate-200 shadow-sm h-16 flex items-center px-4 sm:px-6 lg:px-8">
-          <div className="ins-content flex items-center gap-3">
-            <div className="w-8 h-8 bg-blue-600 text-white rounded-md flex items-center justify-center shrink-0">
-              <Mic className="w-4 h-4" aria-hidden="true" />
+      <div className="min-h-screen flex flex-col bg-bg">
+        <header className="bg-chrome border-b border-chrome-border shadow-sm h-16 flex items-center px-4 sm:px-6 lg:px-8">
+          <div className="ins-content flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 bg-logo-bg text-logo-text border border-chrome-border rounded-md flex items-center justify-center shrink-0">
+                <Mic className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <span className="text-sm font-semibold text-chrome-text">PocketHID Desktop</span>
+              <Badge tone="chrome">
+                <span className="font-mono">v{bootstrap?.version || '3.0.0'}</span>
+              </Badge>
             </div>
-            <span className="text-sm font-semibold text-slate-900">PocketHID Desktop</span>
-            <Badge tone="idle">
-              <span className="font-mono">v{bootstrap?.version || '3.0.0'}</span>
-            </Badge>
+            <AppearanceMenu />
           </div>
         </header>
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-8">
@@ -662,30 +667,46 @@ export function HubApp() {
   const handleTabKeyDown = (event: React.KeyboardEvent, idx: number) => {
     if (event.key === 'ArrowRight') {
       event.preventDefault();
-      setActiveTab(TABS[(idx + 1) % TABS.length].id);
+      const nextIdx = (idx + 1) % TABS.length;
+      setActiveTab(TABS[nextIdx].id);
+      tabRefs.current[nextIdx]?.focus();
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      setActiveTab(TABS[(idx - 1 + TABS.length) % TABS.length].id);
+      const nextIdx = (idx - 1 + TABS.length) % TABS.length;
+      setActiveTab(TABS[nextIdx].id);
+      tabRefs.current[nextIdx]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setActiveTab(TABS[0].id);
+      tabRefs.current[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      const lastIdx = TABS.length - 1;
+      setActiveTab(TABS[lastIdx].id);
+      tabRefs.current[lastIdx]?.focus();
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="bg-white border-b border-slate-200 shadow-sm px-4 sm:px-6 lg:px-8 sticky top-0 z-30">
+    <div className="min-h-screen flex flex-col bg-bg">
+      <header className="bg-chrome border-b border-chrome-border shadow-sm px-4 sm:px-6 lg:px-8 sticky top-0 z-30">
         <div className="ins-content h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 bg-blue-600 text-white rounded-md flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 bg-logo-bg text-logo-text border border-chrome-border rounded-md flex items-center justify-center shrink-0">
               <Mic className="w-4 h-4" aria-hidden="true" />
             </div>
-            <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+            <span className="text-sm font-semibold text-chrome-text whitespace-nowrap">
               PocketHID
             </span>
-            <Badge tone="idle">
+            <Badge tone="chrome">
               <span className="font-mono">v{versionLabel}</span>
             </Badge>
             <div className="hidden sm:flex items-center gap-2 ml-1">
               {status.phone_connected ? (
-                <Badge tone={status.phone_transport === 'bluetooth' ? 'success' : 'info'}>
+                <Badge
+                  tone={status.phone_transport === 'bluetooth' ? 'success' : 'info'}
+                  title={status.phone_device || undefined}
+                >
                   {status.phone_transport === 'bluetooth' ? (
                     <Bluetooth className="w-3.5 h-3.5" aria-hidden="true" />
                   ) : (
@@ -696,7 +717,7 @@ export function HubApp() {
                   </span>
                 </Badge>
               ) : (
-                <Badge tone="idle">
+                <Badge tone="chrome">
                   <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Chờ ĐT</span>
                 </Badge>
@@ -712,13 +733,14 @@ export function HubApp() {
 
           <div className="flex items-center gap-2 shrink-0">
             {isRecording && !isAgentRecording ? (
-              <Button variant="destructive" onClick={() => void handleQuickRecord()}>
+              <Button variant="destructive" onChrome onClick={() => void handleQuickRecord()}>
                 <Square className="w-4 h-4" aria-hidden="true" />
                 <span className="tabular-nums">Dừng {formatTimer(elapsedSeconds)}</span>
               </Button>
             ) : (
               <Button
                 variant="primary"
+                onChrome
                 disabled={isTranscribing || isAgentRecording}
                 onClick={() => void handleQuickRecord()}
               >
@@ -732,7 +754,8 @@ export function HubApp() {
             )}
 
             <Button
-              variant={isAgentRecording ? 'destructive' : 'secondary'}
+              variant={isAgentRecording ? 'destructive' : 'chrome'}
+              onChrome
               disabled={isTranscribing || (isRecording && !isAgentRecording)}
               onClick={() => void handleQuickAgent()}
             >
@@ -745,12 +768,14 @@ export function HubApp() {
                 {isAgentRecording ? `Dừng ${formatTimer(elapsedSeconds)}` : 'Agent'}
               </span>
             </Button>
+
+            <AppearanceMenu />
           </div>
         </div>
 
         <nav
           aria-label="Điều hướng chính"
-          className="ins-content flex items-center gap-1 overflow-x-auto border-t border-slate-100 py-1.5"
+          className="ins-content flex items-center gap-1 overflow-x-auto border-t border-chrome-border py-1.5"
         >
           <div role="tablist" aria-label="Các mục cấu hình" className="flex items-center gap-1">
             {TABS.map((tab, idx) => {
@@ -759,6 +784,9 @@ export function HubApp() {
               return (
                 <button
                   key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[idx] = el;
+                  }}
                   id={`tab-${tab.id}`}
                   type="button"
                   role="tab"
@@ -767,10 +795,10 @@ export function HubApp() {
                   tabIndex={selected ? 0 : -1}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-2 rounded-md text-sm font-medium whitespace-nowrap inline-flex items-center gap-2 transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                  className={`px-3 py-2 rounded-t-md border-b-2 text-sm whitespace-nowrap inline-flex items-center gap-2 transition focus:outline-none focus:ring-2 focus:ring-chrome-focus ${
                     selected
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                      ? 'bg-chrome-active text-chrome-active-text border-chrome-active-border font-semibold'
+                      : 'text-chrome-muted hover:bg-chrome-hover hover:text-chrome-text border-transparent font-medium'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -787,14 +815,14 @@ export function HubApp() {
           {status.pending_confirm_label && (
             <div
               role="alert"
-              className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+              className="bg-warning-bg border border-warning-border rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <AlertTriangle
-                  className="w-4 h-4 text-amber-700 shrink-0"
+                  className="w-4 h-4 text-warning shrink-0"
                   aria-hidden="true"
                 />
-                <span className="text-sm font-medium text-amber-700 truncate">
+                <span className="text-sm font-medium text-warning truncate">
                   Xác nhận thao tác Agent: {status.pending_confirm_label}
                 </span>
               </div>
@@ -816,12 +844,12 @@ export function HubApp() {
               role="status"
               className={`rounded-lg border px-4 py-2.5 flex items-center justify-between gap-3 text-sm ${
                 notice.tone === 'error'
-                  ? 'bg-red-50 border-red-200 text-red-700'
+                  ? 'bg-danger-bg border-danger-border text-danger'
                   : notice.tone === 'warning'
-                    ? 'bg-amber-50 border-amber-200 text-amber-700'
+                    ? 'bg-warning-bg border-warning-border text-warning'
                     : notice.tone === 'success'
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : 'bg-blue-50 border-blue-100 text-blue-700'
+                      ? 'bg-success-bg border-success-border text-success'
+                      : 'bg-info-bg border-info-border text-info'
               }`}
             >
               <span className="min-w-0 break-words">{notice.text}</span>
@@ -829,7 +857,7 @@ export function HubApp() {
                 type="button"
                 aria-label="Đóng thông báo"
                 onClick={() => setNotice(null)}
-                className="p-1 rounded hover:bg-white/60 transition focus:outline-none focus:ring-2 focus:ring-blue-500 shrink-0"
+                className="p-1 rounded hover:bg-surface/60 transition focus:outline-none focus:ring-2 focus:ring-focus shrink-0"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -855,6 +883,7 @@ export function HubApp() {
                 onRetryPairing={() => void fetchPairing(pairingMode)}
                 onToggleLan={(enabled) => void handleToggleLan(enabled)}
                 onRotateToken={handleRotateToken}
+                onOpenVoiceTab={() => setActiveTab('voice')}
               />
             )}
 

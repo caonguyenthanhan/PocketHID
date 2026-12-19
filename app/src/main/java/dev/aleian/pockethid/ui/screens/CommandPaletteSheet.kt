@@ -698,7 +698,7 @@ fun CommandPaletteSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "★ SHOW DESKTOP (Win+D)",
+                        text = "SHOW DESKTOP (Win+D)",
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,

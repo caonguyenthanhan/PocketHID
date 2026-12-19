@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.SportsEsports
@@ -89,6 +90,7 @@ import dev.aleian.pockethid.update.UpdateUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import dev.aleian.pockethid.ui.theme.AccentAmber
+import dev.aleian.pockethid.ui.theme.AccentRed
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
 import dev.aleian.pockethid.ui.theme.DarkSurface
@@ -542,7 +544,7 @@ fun MainScreen(
                                     .padding(horizontal = 16.dp, vertical = 4.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(ErrorContainer.copy(alpha = 0.25f))
-                                    .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                    .border(1.dp, AccentRed.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                                     .pocketClickable(onClickLabel = PocketStrings.a11yOpenHostPairing(lang)) {
                                         showPairingSheet = true
                                     }
@@ -561,14 +563,14 @@ fun MainScreen(
                                         Icon(
                                             imageVector = Icons.Default.ErrorOutline,
                                             contentDescription = null,
-                                            tint = Color(0xFFEF4444),
+                                            tint = AccentRed,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = state.message,
                                             fontSize = 11.sp,
-                                            color = Color(0xFFEF4444)
+                                            color = AccentRed
                                         )
                                     }
                                     Text(
@@ -632,12 +634,23 @@ fun MainScreen(
                             )
                         }
                         if (isFocusLocked) {
-                            Text(
-                                text = "🔒 FOCUS",
-                                color = CyanAccent,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "FOCUS",
+                                    color = CyanAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         } else {
                             Text(
                                 text = "MODES ⌃",
@@ -649,7 +662,20 @@ fun MainScreen(
                     }
                 }
             } else {
-                val showNavLabels = configuration.screenWidthDp >= 360
+                val showNavLabels = true
+                val visibleModeCount = listOf(
+                    settings.modeKeyboardVisible,
+                    settings.modeMouseVisible,
+                    settings.modeGamepadVisible,
+                    settings.modePresenterVisible,
+                    settings.modeOneHandVisible,
+                    settings.modeDrawVisible
+                ).count { it }
+                val navLabelFontSize = when {
+                    configuration.screenWidthDp < 360 || visibleModeCount >= 6 -> 8.5.sp
+                    visibleModeCount == 5 -> 9.sp
+                    else -> 10.sp
+                }
                 val onSelectTab: (Int) -> Unit = { targetIndex ->
                     val resolved = FocusLockController.resolveModeSwitch(selectedTab, targetIndex)
                     if (resolved != selectedTab) {
@@ -667,8 +693,8 @@ fun MainScreen(
                     val navItemColors = NavigationBarItemDefaults.colors(
                         selectedIconColor = CyanAccent,
                         selectedTextColor = CyanAccent,
-                        unselectedIconColor = if (isFocusLocked) TextMuted.copy(alpha = 0.4f) else TextMuted,
-                        unselectedTextColor = if (isFocusLocked) TextMuted.copy(alpha = 0.4f) else TextMuted,
+                        unselectedIconColor = if (isFocusLocked) TextMuted.copy(alpha = 0.75f) else TextMuted,
+                        unselectedTextColor = if (isFocusLocked) TextMuted.copy(alpha = 0.75f) else TextMuted,
                         indicatorColor = CyanAccent.copy(alpha = 0.16f)
                     )
 
@@ -677,12 +703,12 @@ fun MainScreen(
                             selected = selectedTab == 0,
                             alwaysShowLabel = showNavLabels,
                             onClick = { onSelectTab(0) },
-                            icon = { Icon(Icons.Default.Keyboard, contentDescription = "Keyboard") },
+                            icon = { Icon(Icons.Default.Keyboard, contentDescription = PocketStrings.navKeyboard(settings.language)) },
                             label = {
                                 Text(
                                     text = PocketStrings.navKeyboard(settings.language),
                                     fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp,
+                                    fontSize = navLabelFontSize,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -696,12 +722,12 @@ fun MainScreen(
                             selected = selectedTab == 1,
                             alwaysShowLabel = showNavLabels,
                             onClick = { onSelectTab(1) },
-                            icon = { Icon(Icons.Default.Mouse, contentDescription = "Mouse") },
+                            icon = { Icon(Icons.Default.Mouse, contentDescription = PocketStrings.navMouse(settings.language)) },
                             label = {
                                 Text(
                                     text = PocketStrings.navMouse(settings.language),
                                     fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp,
+                                    fontSize = navLabelFontSize,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -715,12 +741,12 @@ fun MainScreen(
                             selected = selectedTab == 2,
                             alwaysShowLabel = showNavLabels,
                             onClick = { onSelectTab(2) },
-                            icon = { Icon(Icons.Default.SportsEsports, contentDescription = "Gamepad") },
+                            icon = { Icon(Icons.Default.SportsEsports, contentDescription = PocketStrings.navGamepad(settings.language)) },
                             label = {
                                 Text(
                                     text = PocketStrings.navGamepad(settings.language),
                                     fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp,
+                                    fontSize = navLabelFontSize,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -734,12 +760,12 @@ fun MainScreen(
                             selected = selectedTab == 3,
                             alwaysShowLabel = showNavLabels,
                             onClick = { onSelectTab(3) },
-                            icon = { Icon(Icons.Default.Slideshow, contentDescription = "Presenter") },
+                            icon = { Icon(Icons.Default.Slideshow, contentDescription = PocketStrings.navPresenter(settings.language)) },
                             label = {
                                 Text(
                                     text = PocketStrings.navPresenter(settings.language),
                                     fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp,
+                                    fontSize = navLabelFontSize,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -753,12 +779,12 @@ fun MainScreen(
                             selected = selectedTab == 4,
                             alwaysShowLabel = showNavLabels,
                             onClick = { onSelectTab(4) },
-                            icon = { Icon(Icons.Default.TouchApp, contentDescription = "1-Hand") },
+                            icon = { Icon(Icons.Default.TouchApp, contentDescription = PocketStrings.navOneHand(settings.language)) },
                             label = {
                                 Text(
                                     text = PocketStrings.navOneHand(settings.language),
                                     fontWeight = if (selectedTab == 4) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp,
+                                    fontSize = navLabelFontSize,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -772,12 +798,12 @@ fun MainScreen(
                             selected = selectedTab == 5,
                             alwaysShowLabel = showNavLabels,
                             onClick = { onSelectTab(5) },
-                            icon = { Icon(Icons.Default.Gesture, contentDescription = "Draw") },
+                            icon = { Icon(Icons.Default.Gesture, contentDescription = PocketStrings.navDraw(settings.language)) },
                             label = {
                                 Text(
                                     text = PocketStrings.navDraw(settings.language),
                                     fontWeight = if (selectedTab == 5) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp,
+                                    fontSize = navLabelFontSize,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis

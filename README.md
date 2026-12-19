@@ -53,18 +53,23 @@ Lần đầu dùng micro PC có thể cần tải mô hình nhận diện giọn
 </p>
 
 <details>
-<summary>Xem thêm giao diện Desktop v3.0.0 (Giọng nói & AI, Từ điển, Lịch sử, Hệ thống, QR iPhone)</summary>
+<summary>Xem thêm giao diện Desktop (Light, Dark, INS Mode & các tab)</summary>
 
+<p align="center">
+  <img src="image/screenshot_desktop_hub_connect_ins.png" alt="Desktop INS Mode — Kết nối" width="48%" />
+  <img src="image/screenshot_desktop_hub_connect_dark.png" alt="Desktop Dark Mode — Kết nối nâng cao" width="48%" />
+</p>
 <p align="center">
   <img src="image/screenshot_desktop_hub_voice.png" alt="Giọng nói và AI" width="48%" />
   <img src="image/screenshot_desktop_hub_glossary.png" alt="Từ điển cá nhân" width="48%" />
 </p>
 <p align="center">
   <img src="image/screenshot_desktop_hub_history.png" alt="Lịch sử văn bản" width="48%" />
-  <img src="image/screenshot_desktop_hub_system.png" alt="Hệ thống và thống kê" width="48%" />
+  <img src="image/screenshot_desktop_hub_system_ins.png" alt="Hệ thống và thống kê (INS Mode)" width="48%" />
 </p>
 <p align="center">
-  <img src="image/screenshot_desktop_hub_connect_iphone.png" alt="Ghép nối iPhone Safari" width="60%" />
+  <img src="image/screenshot_desktop_hub_system.png" alt="Hệ thống và thống kê (Light Mode)" width="48%" />
+  <img src="image/screenshot_desktop_hub_connect_iphone.png" alt="Ghép nối iPhone Safari" width="48%" />
 </p>
 
 </details>

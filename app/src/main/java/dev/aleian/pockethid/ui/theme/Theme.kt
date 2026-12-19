@@ -12,7 +12,7 @@ import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
     primary = PrimaryBlue,
-    onPrimary = TextPrimary,
+    onPrimary = SurfaceContainerLowest,
     secondary = AccentGreen,
     onSecondary = DarkBg,
     background = DarkBg,
@@ -22,7 +22,7 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = TextSecondary,
     error = AccentRed,
-    onError = TextPrimary
+    onError = SurfaceContainerLowest
 )
 
 @Composable

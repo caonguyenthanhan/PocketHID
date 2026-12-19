@@ -77,8 +77,8 @@ export function GlossaryTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Từ điển cá nhân</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
+          <h1 className="text-2xl font-bold text-ink">Từ điển cá nhân</h1>
+          <p className="text-sm text-muted mt-0.5">
             Tự sửa lỗi nhận diện tức thời (0 ms) và đồng bộ hai chiều ĐT ↔ PC.
           </p>
         </div>
@@ -97,7 +97,7 @@ export function GlossaryTab({
           subtitle="Mỗi dòng một mục; từ điển áp dụng ngay mà không tốn thêm RAM."
         >
           <div className="space-y-4">
-            <div className="divide-y divide-slate-100 border-b border-slate-100 pb-2">
+            <div className="divide-y divide-line-subtle border-b border-line-subtle pb-2">
               <Toggle
                 checked={glossaryEnabled}
                 onChange={setGlossaryEnabled}
@@ -117,11 +117,11 @@ export function GlossaryTab({
                 <div className="flex items-baseline justify-between mb-1">
                   <label
                     htmlFor="glossary-keywords"
-                    className="text-xs font-semibold text-slate-500 uppercase tracking-wider"
+                    className="text-xs font-semibold text-muted uppercase tracking-wider"
                   >
                     Từ khóa chuyên ngành
                   </label>
-                  <span className="text-xs text-slate-500 tabular-nums">
+                  <span className="text-xs text-muted tabular-nums">
                     {parsedKeywords.length}/80
                   </span>
                 </div>
@@ -131,7 +131,7 @@ export function GlossaryTab({
                   value={keywordsText}
                   onChange={(e) => setKeywordsText(e.target.value)}
                   placeholder="Mỗi từ khóa trên một dòng..."
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink placeholder:text-muted font-mono focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
                 />
               </div>
 
@@ -139,11 +139,11 @@ export function GlossaryTab({
                 <div className="flex items-baseline justify-between mb-1">
                   <label
                     htmlFor="glossary-aliases"
-                    className="text-xs font-semibold text-slate-500 uppercase tracking-wider"
+                    className="text-xs font-semibold text-muted uppercase tracking-wider"
                   >
                     Sửa lỗi (nghe nhầm = từ đúng)
                   </label>
-                  <span className="text-xs text-slate-500 tabular-nums">
+                  <span className="text-xs text-muted tabular-nums">
                     {Object.keys(parsedAliases.aliases).length}/150
                   </span>
                 </div>
@@ -154,14 +154,14 @@ export function GlossaryTab({
                   onChange={(e) => setAliasesText(e.target.value)}
                   placeholder="nghe nhầm = từ đúng"
                   aria-invalid={hasAliasError}
-                  className={`w-full px-3 py-2 text-sm rounded-lg border bg-white text-slate-900 placeholder:text-slate-400 font-mono focus:outline-none focus:ring-2 ${
+                  className={`w-full px-3 py-2 text-sm rounded-lg border bg-surface text-ink placeholder:text-muted font-mono focus:outline-none focus:ring-2 ${
                     hasAliasError
-                      ? 'border-red-500 focus:ring-red-500 focus:border-red-500'
-                      : 'border-slate-200 focus:ring-blue-500 focus:border-blue-500'
+                      ? 'border-danger-solid focus:ring-danger-solid focus:border-danger-solid'
+                      : 'border-control-border focus:ring-focus focus:border-focus'
                   }`}
                 />
                 {hasAliasError && (
-                  <p className="mt-1 text-xs text-red-600">
+                  <p className="mt-1 text-xs text-danger">
                     Sai cú pháp tại dòng {parsedAliases.invalidLines.join(', ')}. Dùng định dạng{' '}
                     <span className="font-mono">nghe nhầm = từ đúng</span>.
                   </p>
@@ -170,13 +170,13 @@ export function GlossaryTab({
             </div>
 
             {defaultsLoadedNotice && (
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              <p className="text-xs text-warning bg-warning-bg border border-warning-border rounded-lg px-3 py-2">
                 Đã nạp bộ từ điển mặc định vào ô soạn thảo. Bấm &ldquo;Lưu &amp; Đồng bộ
                 ĐT↔PC&rdquo; để ghi đè và gửi sang điện thoại.
               </p>
             )}
 
-            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
+            <div className="pt-2 border-t border-line-subtle flex flex-wrap items-center justify-end gap-2">
               <Button
                 variant="secondary"
                 loading={restoring}
@@ -207,7 +207,7 @@ export function GlossaryTab({
             <div>
               <label
                 htmlFor="active-window-title"
-                className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1"
+                className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
               >
                 Cửa sổ đang mở
               </label>
@@ -216,27 +216,27 @@ export function GlossaryTab({
                 readOnly
                 value={glossary.window_title || 'Chưa ghi nhận cửa sổ'}
                 title={glossary.window_title || 'Chưa ghi nhận cửa sổ'}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-slate-50 text-slate-900 font-mono truncate focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface2 text-ink font-mono truncate focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
               />
             </div>
 
             <div>
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1">
                 Lần đồng bộ cuối
               </span>
-              <p className="text-sm text-slate-700 tabular-nums">
+              <p className="text-sm text-ink-body tabular-nums">
                 {formatRelativeTime(glossary.updated_at)}
               </p>
             </div>
 
             <div>
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-2">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider block mb-2">
                 3 câu gần nhất
               </span>
               {glossary.recent_sentences.length === 0 ? (
-                <div className="border border-dashed border-slate-200 rounded-lg p-4 text-center space-y-1.5">
-                  <BookOpen className="w-5 h-5 text-slate-400 mx-auto" aria-hidden="true" />
-                  <p className="text-xs text-slate-500">
+                <div className="border border-dashed border-line rounded-lg p-4 text-center space-y-1.5">
+                  <BookOpen className="w-5 h-5 text-muted mx-auto" aria-hidden="true" />
+                  <p className="text-xs text-muted">
                     Chưa có câu ngữ cảnh nào trong phiên này.
                   </p>
                 </div>
@@ -245,7 +245,7 @@ export function GlossaryTab({
                   {glossary.recent_sentences.slice(-3).map((sentence, idx) => (
                     <li
                       key={`${idx}-${sentence.slice(0, 16)}`}
-                      className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 leading-relaxed break-words"
+                      className="text-xs text-ink-body bg-surface2 border border-line rounded-lg px-3 py-2 leading-relaxed break-words"
                     >
                       {sentence}
                     </li>

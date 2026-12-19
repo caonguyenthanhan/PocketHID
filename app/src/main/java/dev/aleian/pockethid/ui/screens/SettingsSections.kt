@@ -565,7 +565,7 @@ fun SettingsTelemetryBanner(
     } ?: "-- MB"
     val liveBatteryLabel = phoneTelemetry?.let { snap ->
         when {
-            snap.charging -> "${snap.batteryPct}% ⚡"
+            snap.charging -> "${snap.batteryPct}% (${if (language == AppLanguage.VIETNAMESE) "Sạc" else "AC"})"
             snap.batteryDrainPerHr != null -> String.format(Locale.US, "%d%% (%.1f%%/h)", snap.batteryPct, snap.batteryDrainPerHr)
             else -> "${snap.batteryPct}% (${if (language == AppLanguage.VIETNAMESE) "đang đo" else "meas."})"
         }
@@ -1222,12 +1222,12 @@ fun OneHandSettingsSection(
                     )
                     Text(
                         text = if (oneHandHandedness == "Right") {
-                            if (language == AppLanguage.VIETNAMESE) "Tay Phải ✋" else "Right Hand ✋"
+                            if (language == AppLanguage.VIETNAMESE) "Tay Phải" else "Right Hand"
                         } else {
-                            if (language == AppLanguage.VIETNAMESE) "✋ Tay Trái" else "✋ Left Hand"
+                            if (language == AppLanguage.VIETNAMESE) "Tay Trái" else "Left Hand"
                         },
                         fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FontFamily.Default,
                         fontWeight = FontWeight.Bold,
                         color = PrimaryBlue
                     )
@@ -3115,7 +3115,7 @@ fun UsageStatsSettingsSection(
                     val batText = buildString {
                         append("${p.batteryPct}%")
                         if (p.charging) {
-                            append(if (isVi) " (Đang sạc ⚡)" else " (Charging ⚡)")
+                            append(if (isVi) " (Đang sạc)" else " (Charging)")
                         } else if (p.batteryDrainPerHr != null) {
                             append(String.format(Locale.US, " • %.1f%%/h", p.batteryDrainPerHr))
                         } else {
@@ -3164,7 +3164,7 @@ fun UsageStatsSettingsSection(
                 val pc = pcSnap
                 if (pc != null) {
                     val pcBat = if (pc.batteryPct >= 0) {
-                        val suffix = if (pc.charging) " ⚡" else ""
+                        val suffix = if (pc.charging) " (AC)" else ""
                         "${pc.batteryPct}%$suffix"
                     } else {
                         if (isVi) "Nguồn điện trực tiếp" else "AC Power"

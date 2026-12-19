@@ -67,11 +67,47 @@ def _click_tab(label: str) -> Callable[[Any], None]:
     return _run
 
 
+def _select_theme(page: Any, theme_label: str) -> None:
+    page.get_by_role("button", name="Giao diện").click()
+    page.wait_for_timeout(120)
+    page.get_by_role("menuitemradio", name=theme_label).click()
+    page.wait_for_timeout(200)
+
+
+def _click_tab_with_theme(label: str, theme_label: str | None = None) -> Callable[[Any], None]:
+    def _run(page: Any) -> None:
+        if theme_label is not None:
+            _select_theme(page, theme_label)
+        page.get_by_role("tab", name=label).click()
+        page.wait_for_timeout(260)
+
+    return _run
+
+
 def _click_iphone_qr_tab(page: Any) -> None:
     page.get_by_role("tab", name="Kết nối").click()
     page.wait_for_timeout(160)
+    toggle = page.get_by_role("button", name="Đổi / thêm thiết bị")
+    if toggle.count() > 0:
+        toggle.first.click()
+        page.wait_for_timeout(160)
     page.get_by_role("button", name="iPhone Safari PWA").click()
     page.wait_for_timeout(300)
+
+
+def _click_connect_expanded(page: Any, theme_label: str | None = None) -> None:
+    if theme_label is not None:
+        _select_theme(page, theme_label)
+    page.get_by_role("tab", name="Kết nối").click()
+    page.wait_for_timeout(180)
+    toggle = page.get_by_role("button", name="Đổi / thêm thiết bị")
+    if toggle.count() > 0:
+        toggle.first.click()
+        page.wait_for_timeout(160)
+    adv = page.get_by_role("button", name="Cấu hình nâng cao")
+    if adv.count() > 0:
+        adv.first.click()
+        page.wait_for_timeout(180)
 
 
 SNAPSHOT_REGISTRY: tuple[SnapshotSpec, ...] = (
@@ -81,8 +117,27 @@ SNAPSHOT_REGISTRY: tuple[SnapshotSpec, ...] = (
         filename="screenshot_desktop_hub_connect.png",
         viewport_w=1080,
         viewport_h=700,
-        description="Desktop v3.0.0 Hub — Kết nối (Android QR)",
-        action=_click_tab("Kết nối"),
+        description="Desktop v3.0.0 Hub — Kết nối (Light Mode, đã kết nối)",
+        action=_click_tab_with_theme("Kết nối", "Sáng (Light)"),
+    ),
+    SnapshotSpec(
+        key="connect-dark",
+        target="desktop",
+        filename="screenshot_desktop_hub_connect_dark.png",
+        viewport_w=1080,
+        viewport_h=700,
+        full_page=True,
+        description="Desktop v3.0.0 Hub — Kết nối (Dark Mode)",
+        action=lambda page: _click_connect_expanded(page, "Tối (Dark)"),
+    ),
+    SnapshotSpec(
+        key="connect-ins",
+        target="desktop",
+        filename="screenshot_desktop_hub_connect_ins.png",
+        viewport_w=1080,
+        viewport_h=700,
+        description="Desktop v3.0.0 Hub — Kết nối (INS Mode)",
+        action=_click_tab_with_theme("Kết nối", "INS Mode"),
     ),
     SnapshotSpec(
         key="connect-iphone",
@@ -90,6 +145,7 @@ SNAPSHOT_REGISTRY: tuple[SnapshotSpec, ...] = (
         filename="screenshot_desktop_hub_connect_iphone.png",
         viewport_w=1080,
         viewport_h=700,
+        full_page=True,
         description="Desktop v3.0.0 Hub — Kết nối (iPhone Safari PWA QR)",
         action=_click_iphone_qr_tab,
     ),
@@ -127,8 +183,18 @@ SNAPSHOT_REGISTRY: tuple[SnapshotSpec, ...] = (
         viewport_w=1080,
         viewport_h=700,
         full_page=True,
-        description="Desktop v3.0.0 Hub — Hệ thống, RAM/Pin & Biểu đồ ROI",
-        action=_click_tab("Hệ thống"),
+        description="Desktop v3.0.0 Hub — Hệ thống, RAM/Pin & Biểu đồ ROI (Light Mode)",
+        action=_click_tab_with_theme("Hệ thống", "Sáng (Light)"),
+    ),
+    SnapshotSpec(
+        key="system-ins",
+        target="desktop",
+        filename="screenshot_desktop_hub_system_ins.png",
+        viewport_w=1080,
+        viewport_h=700,
+        full_page=True,
+        description="Desktop v3.0.0 Hub — Hệ thống (INS Mode)",
+        action=_click_tab_with_theme("Hệ thống", "INS Mode"),
     ),
     SnapshotSpec(
         key="pill",
@@ -491,6 +557,9 @@ def _run_captures(
                             page.wait_for_timeout(450)
                             if spec.action is not None:
                                 spec.action(page)
+                            if spec.full_page:
+                                page.evaluate("window.scrollTo(0, 0)")
+                                page.wait_for_timeout(120)
                         else:
                             assert iphone_html_path is not None
                             page.goto(

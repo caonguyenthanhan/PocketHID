@@ -2,14 +2,197 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --ins-app-bg: #f9fafb;
-  --ins-app-text-color: #0f172a;
-  --ins-app-input-text-color: #0f172a;
+/* Light Mode (default — do not auto-switch to INS Mode) */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
   --ins-app-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --ins-app-base-font-size: 14px;
   --ins-app-content-max: 1440px;
   --ins-app-workspace-max: 1600px;
+
+  --th-bg: 249 250 251;             /* #F9FAFB */
+  --th-surface: 255 255 255;        /* #FFFFFF */
+  --th-surface2: 248 250 252;       /* #F8FAFC */
+  --th-surface3: 241 245 249;       /* #F1F5F9 */
+  --th-text: 15 23 42;              /* #0F172A */
+  --th-text-body: 51 65 85;         /* #334155 */
+  --th-muted: 71 85 105;            /* #475569 (>= 6.9:1 on all light surfaces) */
+  --th-line: 226 232 240;           /* #E2E8F0 */
+  --th-line-subtle: 241 245 249;    /* #F1F5F9 */
+  --th-control-border: 125 142 163; /* #7D8EA3 (>= 3.1:1 on white/surface2) */
+
+  --th-chrome: 255 255 255;             /* #FFFFFF */
+  --th-chrome-text: 15 23 42;           /* #0F172A */
+  --th-chrome-muted: 71 85 105;         /* #475569 */
+  --th-chrome-hover: 241 245 249;       /* #F1F5F9 */
+  --th-chrome-active: 239 246 255;      /* #EFF6FF */
+  --th-chrome-active-text: 29 78 216;   /* #1D4ED8 */
+  --th-chrome-active-border: 37 99 235; /* #2563EB */
+  --th-chrome-border: 226 232 240;      /* #E2E8F0 */
+  --th-chrome-focus: 37 99 235;         /* #2563EB */
+  --th-logo-bg: 37 99 235;              /* #2563EB */
+  --th-logo-text: 255 255 255;          /* #FFFFFF */
+
+  --th-primary: 37 99 235;          /* #2563EB */
+  --th-primary-hover: 29 78 216;    /* #1D4ED8 */
+  --th-primary-text: 255 255 255;   /* #FFFFFF */
+  --th-selected: 239 246 255;       /* #EFF6FF */
+  --th-selected-text: 29 78 216;    /* #1D4ED8 */
+  --th-selected-border: 191 219 254;/* #BFDBFE */
+  --th-focus: 37 99 235;            /* #2563EB */
+
+  --th-chart-primary: 37 99 235;    /* #2563EB */
+  --th-chart-secondary: 100 116 139;/* #64748B */
+  --th-chart-grid: 226 232 240;     /* #E2E8F0 */
+
+  --th-success: 22 101 52;          /* #166534 */
+  --th-success-bg: 220 252 231;     /* #DCFCE7 */
+  --th-success-border: 134 239 172; /* #86EFAC */
+  --th-warning: 146 64 14;          /* #92400E */
+  --th-warning-bg: 254 243 199;     /* #FEF3C7 */
+  --th-warning-border: 252 211 77;  /* #FCD34D */
+  --th-danger: 153 27 27;           /* #991B1B */
+  --th-danger-bg: 254 226 226;      /* #FEE2E2 */
+  --th-danger-border: 252 165 165;  /* #FCA5A5 */
+  --th-danger-solid: 220 38 38;     /* #DC2626 */
+  --th-danger-solid-hover: 185 28 28;/* #B91C1C */
+  --th-danger-solid-text: 255 255 255;/* #FFFFFF */
+  --th-info: 29 78 216;             /* #1D4ED8 */
+  --th-info-bg: 239 246 255;        /* #EFF6FF */
+  --th-info-border: 191 219 254;    /* #BFDBFE */
+  --th-neutral-bg: 241 245 249;     /* #F1F5F9 */
+  --th-neutral-text: 71 85 105;     /* #475569 */
+  --th-neutral-border: 203 213 225; /* #CBD5E1 */
+
+  --th-overlay: 15 23 42;           /* #0F172A */
+  --th-qr-bg: 255 255 255;          /* #FFFFFF */
+
+  --ins-app-bg: rgb(var(--th-bg));
+  --ins-app-text-color: rgb(var(--th-text));
+  --ins-app-input-text-color: rgb(var(--th-text));
+}
+
+/* Dark Mode — Technical Utility */
+[data-theme='dark'] {
+  color-scheme: dark;
+  --th-bg: 11 17 32;                /* #0B1120 */
+  --th-surface: 17 24 39;           /* #111827 */
+  --th-surface2: 30 41 59;          /* #1E293B */
+  --th-surface3: 39 52 73;          /* #273449 */
+  --th-text: 241 245 249;           /* #F1F5F9 */
+  --th-text-body: 226 232 240;      /* #E2E8F0 */
+  --th-muted: 176 189 208;          /* #B0BDD0 (>= 6.5:1 on all dark surfaces) */
+  --th-line: 51 65 85;              /* #334155 */
+  --th-line-subtle: 30 41 59;       /* #1E293B */
+  --th-control-border: 100 116 139; /* #64748B (>= 3.07:1 on surface/surface2) */
+
+  --th-chrome: 17 24 39;               /* #111827 */
+  --th-chrome-text: 241 245 249;       /* #F1F5F9 */
+  --th-chrome-muted: 176 189 208;      /* #B0BDD0 */
+  --th-chrome-hover: 30 41 59;         /* #1E293B */
+  --th-chrome-active: 23 37 84;        /* #172554 */
+  --th-chrome-active-text: 147 197 253;/* #93C5FD */
+  --th-chrome-active-border: 56 189 248;/* #38BDF8 */
+  --th-chrome-border: 51 65 85;        /* #334155 */
+  --th-chrome-focus: 56 189 248;       /* #38BDF8 */
+  --th-logo-bg: 37 99 235;             /* #2563EB */
+  --th-logo-text: 255 255 255;         /* #FFFFFF */
+
+  --th-primary: 37 99 235;          /* #2563EB */
+  --th-primary-hover: 29 78 216;    /* #1D4ED8 */
+  --th-primary-text: 255 255 255;   /* #FFFFFF */
+  --th-selected: 23 37 84;          /* #172554 */
+  --th-selected-text: 147 197 253;  /* #93C5FD */
+  --th-selected-border: 29 78 216;  /* #1D4ED8 */
+  --th-focus: 56 189 248;           /* #38BDF8 */
+
+  --th-chart-primary: 56 189 248;   /* #38BDF8 */
+  --th-chart-secondary: 148 163 184;/* #94A3B8 */
+  --th-chart-grid: 51 65 85;        /* #334155 */
+
+  --th-success: 134 239 172;        /* #86EFAC */
+  --th-success-bg: 5 46 22;         /* #052E16 */
+  --th-success-border: 22 101 52;   /* #166534 */
+  --th-warning: 252 211 77;         /* #FCD34D */
+  --th-warning-bg: 69 26 3;         /* #451A03 */
+  --th-warning-border: 180 83 9;    /* #B45309 */
+  --th-danger: 252 165 165;         /* #FCA5A5 */
+  --th-danger-bg: 69 10 10;         /* #450A0A */
+  --th-danger-border: 185 28 28;    /* #B91C1C */
+  --th-danger-solid: 220 38 38;     /* #DC2626 */
+  --th-danger-solid-hover: 185 28 28;/* #B91C1C */
+  --th-danger-solid-text: 255 255 255;/* #FFFFFF */
+  --th-info: 147 197 253;           /* #93C5FD */
+  --th-info-bg: 23 37 84;           /* #172554 */
+  --th-info-border: 29 78 216;      /* #1D4ED8 */
+  --th-neutral-bg: 30 41 59;        /* #1E293B */
+  --th-neutral-text: 203 213 225;   /* #CBD5E1 */
+  --th-neutral-border: 71 85 105;   /* #475569 */
+
+  --th-overlay: 2 6 23;             /* #020617 */
+  --th-qr-bg: 255 255 255;          /* #FFFFFF (always light quiet zone for scanners) */
+}
+
+/* INS Mode — Corporate Engineering Theme (INS_MODE.md §3) */
+[data-theme='ins'] {
+  color-scheme: light;
+  --th-bg: 243 246 250;             /* #F3F6FA */
+  --th-surface: 255 255 255;        /* #FFFFFF */
+  --th-surface2: 248 250 252;       /* #F8FAFC */
+  --th-surface3: 235 240 246;       /* #EBF0F6 */
+  --th-text: 23 36 58;              /* #17243A */
+  --th-text-body: 44 62 88;         /* #2C3E58 */
+  --th-muted: 82 98 122;            /* #52627A (>= 5.4:1 on all INS surfaces) */
+  --th-line: 214 223 235;           /* #D6DFEB */
+  --th-line-subtle: 230 236 243;    /* #E6ECF3 */
+  --th-control-border: 125 142 163; /* #7D8EA3 (>= 3.1:1 on white/surface2) */
+
+  --th-chrome: 6 44 128;               /* #062C80 */
+  --th-chrome-text: 255 255 255;       /* #FFFFFF */
+  --th-chrome-muted: 198 214 245;      /* #C6D6F5 */
+  --th-chrome-hover: 23 61 142;        /* #173D8E */
+  --th-chrome-active: 37 74 156;       /* #254A9C */
+  --th-chrome-active-text: 255 255 255;/* #FFFFFF */
+  --th-chrome-active-border: 96 165 250;/* #60A5FA */
+  --th-chrome-border: 66 97 165;       /* #4261A5 */
+  --th-chrome-focus: 255 255 255;      /* #FFFFFF (light focus ring on navy chrome) */
+  --th-logo-bg: 23 61 142;             /* #173D8E */
+  --th-logo-text: 255 255 255;         /* #FFFFFF */
+
+  --th-primary: 37 99 235;          /* #2563EB (blue-600 — NOT navy) */
+  --th-primary-hover: 29 78 216;    /* #1D4ED8 */
+  --th-primary-text: 255 255 255;   /* #FFFFFF */
+  --th-selected: 232 240 255;       /* #E8F0FF */
+  --th-selected-text: 23 73 173;    /* #1749AD */
+  --th-selected-border: 184 204 245;/* #B8CCF5 */
+  --th-focus: 37 99 235;            /* #2563EB */
+
+  --th-chart-primary: 37 99 235;    /* #2563EB */
+  --th-chart-secondary: 82 98 122;  /* #52627A */
+  --th-chart-grid: 214 223 235;     /* #D6DFEB */
+
+  --th-success: 22 101 52;          /* #166534 */
+  --th-success-bg: 220 252 231;     /* #DCFCE7 */
+  --th-success-border: 134 239 172; /* #86EFAC */
+  --th-warning: 146 64 14;          /* #92400E */
+  --th-warning-bg: 254 243 199;     /* #FEF3C7 */
+  --th-warning-border: 252 211 77;  /* #FCD34D */
+  --th-danger: 153 27 27;           /* #991B1B */
+  --th-danger-bg: 254 226 226;      /* #FEE2E2 */
+  --th-danger-border: 252 165 165;  /* #FCA5A5 */
+  --th-danger-solid: 220 38 38;     /* #DC2626 */
+  --th-danger-solid-hover: 185 28 28;/* #B91C1C */
+  --th-danger-solid-text: 255 255 255;/* #FFFFFF */
+  --th-info: 23 73 173;             /* #1749AD */
+  --th-info-bg: 232 240 255;        /* #E8F0FF */
+  --th-info-border: 184 204 245;    /* #B8CCF5 */
+  --th-neutral-bg: 235 240 246;     /* #EBF0F6 */
+  --th-neutral-text: 82 98 122;     /* #52627A */
+  --th-neutral-border: 203 213 225; /* #CBD5E1 */
+
+  --th-overlay: 23 36 58;           /* #17243A */
+  --th-qr-bg: 255 255 255;          /* #FFFFFF */
 }
 
 @layer base {

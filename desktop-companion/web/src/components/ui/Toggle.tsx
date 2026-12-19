@@ -21,11 +21,11 @@ export function Toggle({
       <div className="min-w-0">
         <label
           htmlFor={id}
-          className={`text-sm font-medium block ${disabled ? 'text-slate-400 cursor-not-allowed' : 'text-slate-700 cursor-pointer'}`}
+          className={`text-sm font-medium block ${disabled ? 'text-muted opacity-60 cursor-not-allowed' : 'text-ink-body cursor-pointer'}`}
         >
           {label}
         </label>
-        {description && <p className="text-xs text-slate-500 mt-0.5">{description}</p>}
+        {description && <p className="text-xs text-muted mt-0.5">{description}</p>}
       </div>
       <button
         id={id}
@@ -34,15 +34,15 @@ export function Toggle({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed ${
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition focus:outline-none focus:ring-2 focus:ring-focus disabled:opacity-60 disabled:cursor-not-allowed ${
           checked
-            ? 'bg-blue-600 border-blue-600'
-            : 'bg-slate-200 border-slate-300 hover:bg-slate-300'
+            ? 'bg-primary border-primary'
+            : 'bg-surface3 border-control-border hover:bg-neutral-border'
         }`}
       >
         <span
           aria-hidden="true"
-          className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+          className={`inline-block h-4 w-4 rounded-full bg-primary-text shadow-sm transition-transform duration-150 ${
             checked ? 'translate-x-6' : 'translate-x-1'
           }`}
         />

@@ -194,7 +194,7 @@ fun DeckKeyboardZone(
                         }
 
                         DeckKey(
-                            text = if (shiftState == ModifierToggleState.LOCKED) "SHIFT 🔒" else "SHIFT",
+                            text = if (shiftState == ModifierToggleState.LOCKED) "SHIFT LOCK" else "SHIFT",
                             modifier = Modifier.weight(1.1f).fillMaxHeight(),
                             containerColor = if (isShiftActive) PrimaryBlue.copy(alpha = 0.35f) else DarkSurfaceVariant,
                             textColor = if (isShiftActive) PrimaryBlue else TextPrimary,
@@ -295,7 +295,7 @@ fun DeckKeyboardZone(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         DeckKey(
-                            text = "⏮  PREV",
+                            text = "PREV",
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             fontSize = 13.sp
                         ) {
@@ -303,7 +303,7 @@ fun DeckKeyboardZone(
                         }
 
                         DeckKey(
-                            text = "⏯  PLAY / PAUSE",
+                            text = "PLAY / PAUSE",
                             modifier = Modifier.weight(1.4f).fillMaxHeight(),
                             containerColor = PrimaryBlue.copy(alpha = 0.2f),
                             textColor = PrimaryBlue,
@@ -313,7 +313,7 @@ fun DeckKeyboardZone(
                         }
 
                         DeckKey(
-                            text = "NEXT  ⏭",
+                            text = "NEXT",
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             fontSize = 13.sp
                         ) {
@@ -340,10 +340,10 @@ fun DeckKeyboardZone(
                         )
 
                         DeckRepeatKey(
-                            text = "MUTE 🔇",
+                            text = "MUTE",
                             modifier = Modifier.weight(1f).fillMaxHeight(),
-                            containerColor = Color(0xFFEF4444).copy(alpha = 0.15f),
-                            textColor = Color(0xFFEF4444),
+                            containerColor = dev.aleian.pockethid.ui.theme.AccentRed.copy(alpha = 0.15f),
+                            textColor = dev.aleian.pockethid.ui.theme.AccentRed,
                             fontSize = 14.sp,
                             hapticFeedback = hapticsEnabled,
                             enableRepeat = false, // Single tap only, no hold repeat!
@@ -435,7 +435,7 @@ fun DeckKeyboardZone(
                             val mods = (HidConstants.MOD_LEFT_CTRL.toInt() or HidConstants.MOD_LEFT_GUI.toInt()).toByte()
                             onSendRawKey(HidConstants.KEY_D, mods, "NewDesktop")
                         }
-                        DeckKey(text = "✕ CLOSE DESK", modifier = Modifier.weight(1.2f).fillMaxHeight(), textColor = Color(0xFFEF4444)) {
+                        DeckKey(text = "CLOSE DESK", modifier = Modifier.weight(1.2f).fillMaxHeight(), textColor = dev.aleian.pockethid.ui.theme.AccentRed) {
                             val mods = (HidConstants.MOD_LEFT_CTRL.toInt() or HidConstants.MOD_LEFT_GUI.toInt()).toByte()
                             onSendRawKey(HidConstants.KEY_F4, mods, "CloseDesktop")
                         }

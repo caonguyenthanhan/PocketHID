@@ -49,27 +49,27 @@ function BatteryLine({
   tempC?: number | null;
 }) {
   if (pct < 0) {
-    return <span className="text-sm text-slate-500">Không có thông tin pin</span>;
+    return <span className="text-sm text-muted">Không có thông tin pin</span>;
   }
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700 tabular-nums">
+    <div className="flex flex-wrap items-center gap-2 text-sm text-ink-body tabular-nums">
       {charging ? (
-        <BatteryCharging className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+        <BatteryCharging className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
       ) : (
         <BatteryMedium
-          className={`w-4 h-4 shrink-0 ${pct <= 20 ? 'text-red-700' : 'text-slate-600'}`}
+          className={`w-4 h-4 shrink-0 ${pct <= 20 ? 'text-danger' : 'text-muted'}`}
           aria-hidden="true"
         />
       )}
-      <span className="font-semibold text-slate-900">{formatNumber(pct)}%</span>
+      <span className="font-semibold text-ink">{formatNumber(pct)}%</span>
       {charging && <Badge tone="success">Đang sạc</Badge>}
       {!charging && drainPerHr !== null && (
-        <span className="text-xs text-slate-500">
+        <span className="text-xs text-muted">
           {formatNumber(drainPerHr, 1)}%/giờ
         </span>
       )}
       {tempC !== undefined && tempC !== null && (
-        <span className="text-xs text-slate-500">{formatNumber(tempC, 1)}°C</span>
+        <span className="text-xs text-muted">{formatNumber(tempC, 1)}°C</span>
       )}
     </div>
   );
@@ -77,9 +77,10 @@ function BatteryLine({
 
 function RamBar({ pct }: { pct: number }) {
   const clamped = Math.max(0, Math.min(100, pct));
-  const barTone = clamped >= 85 ? 'bg-red-600' : clamped >= 70 ? 'bg-amber-600' : 'bg-blue-600';
+  const barTone =
+    clamped >= 85 ? 'bg-danger-solid' : clamped >= 70 ? 'bg-warning' : 'bg-chart-primary';
   return (
-    <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+    <div className="h-1.5 w-full rounded-full bg-surface3 overflow-hidden">
       <div
         className={`h-full rounded-full transition-all duration-200 ${barTone}`}
         style={{ width: `${clamped}%` }}
@@ -107,7 +108,17 @@ export function SystemTab({
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const series = stats.daily_series ?? [];
-  const maxWords = Math.max(10, ...series.map((d) => d.words));
+  const rawMax = Math.max(10, ...series.map((d) => d.words));
+  const maxWords = Math.ceil(rawMax / 2) * 2;
+  const totalSeriesWords = series.reduce((sum, d) => sum + d.words, 0);
+
+  const plotLeft = 44;
+  const plotRight = 388;
+  const plotTop = 28;
+  const plotBottom = 238;
+  const plotW = plotRight - plotLeft;
+  const plotH = plotBottom - plotTop;
+  const plotMidY = plotTop + plotH / 2;
 
   const tableRows: Array<{ label: string; today: string; week: string; total: string }> = [
     {
@@ -179,17 +190,11 @@ export function SystemTab({
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Hệ thống &amp; Thống kê</h1>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Theo dõi RAM, pin, hiệu quả tiết kiệm thời gian và quản lý nhật ký ứng dụng.
-        </p>
-      </div>
+      <h1 className="text-2xl font-bold text-ink">Hệ thống &amp; Thống kê</h1>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card
           title="Máy tính (Laptop)"
-          subtitle="Bộ nhớ tiến trình PocketHID và pin hệ thống."
           actions={
             <Button
               variant="secondary"
@@ -203,20 +208,20 @@ export function SystemTab({
         >
           <div className="space-y-3">
             <div className="flex items-baseline justify-between">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 RAM tiến trình
               </span>
-              <span className="text-sm font-semibold text-slate-900 tabular-nums">
+              <span className="text-sm font-semibold text-ink tabular-nums">
                 {formatNumber(stats.laptop.app_ram_mb, 1)} MB
               </span>
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between">
-                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                   RAM hệ thống
                 </span>
-                <span className="text-xs text-slate-700 tabular-nums">
+                <span className="text-xs text-ink-body tabular-nums">
                   {formatNumber(stats.laptop.sys_ram_used_gb, 1)} /{' '}
                   {formatNumber(stats.laptop.sys_ram_total_gb, 1)} GB (
                   {formatNumber(stats.laptop.sys_ram_used_pct, 0)}%)
@@ -225,8 +230,8 @@ export function SystemTab({
               <RamBar pct={stats.laptop.sys_ram_used_pct} />
             </div>
 
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+            <div className="pt-2 border-t border-line-subtle flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 Pin Laptop
               </span>
               {stats.laptop.has_battery ? (
@@ -236,7 +241,7 @@ export function SystemTab({
                   drainPerHr={stats.laptop.battery_drain_per_hr}
                 />
               ) : (
-                <span className="text-sm text-slate-500">Nguồn điện trực tiếp</span>
+                <span className="text-sm text-muted">Nguồn điện trực tiếp</span>
               )}
             </div>
           </div>
@@ -244,7 +249,6 @@ export function SystemTab({
 
         <Card
           title="Điện thoại"
-          subtitle="Số liệu trực tiếp gửi về từ thiết bị đã kết nối."
           actions={
             <Badge tone={stats.phone.connected ? 'success' : 'idle'}>
               <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
@@ -255,39 +259,37 @@ export function SystemTab({
           {stats.phone.connected ? (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-900 truncate">
-                  {stats.phone.device_name || 'Điện thoại'}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {stats.phone.screen_locked && (
-                    <Badge tone="warning">
-                      <Lock className="w-3 h-3" aria-hidden="true" />
-                      <span>Đang khóa màn</span>
-                    </Badge>
-                  )}
-                  <Badge tone="info">
-                    <span>
-                      {stats.phone.transport === 'bluetooth' ? 'Bluetooth' : 'LAN'}
-                    </span>
-                  </Badge>
+                <div className="min-w-0">
+                  <span className="text-sm font-semibold text-ink truncate block">
+                    {stats.phone.device_name || 'Điện thoại'}
+                  </span>
+                  <span className="text-xs text-muted">
+                    {stats.phone.transport === 'bluetooth' ? 'Qua Bluetooth' : 'Qua Wi-Fi LAN'}
+                  </span>
                 </div>
+                {stats.phone.screen_locked && (
+                  <Badge tone="warning">
+                    <Lock className="w-3 h-3" aria-hidden="true" />
+                    <span>Đang khóa màn</span>
+                  </Badge>
+                )}
               </div>
 
               <div className="flex items-baseline justify-between">
-                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                   RAM ứng dụng
                 </span>
-                <span className="text-sm font-semibold text-slate-900 tabular-nums">
+                <span className="text-sm font-semibold text-ink tabular-nums">
                   {formatNumber(stats.phone.app_ram_mb, 1)} MB
                 </span>
               </div>
 
               <div className="space-y-1.5">
                 <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                  <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                     RAM điện thoại
                   </span>
-                  <span className="text-xs text-slate-700 tabular-nums">
+                  <span className="text-xs text-ink-body tabular-nums">
                     {formatNumber(stats.phone.sys_ram_used_gb, 1)} /{' '}
                     {formatNumber(stats.phone.sys_ram_total_gb, 1)} GB (
                     {formatNumber(stats.phone.sys_ram_used_pct, 0)}%)
@@ -296,8 +298,8 @@ export function SystemTab({
                 <RamBar pct={stats.phone.sys_ram_used_pct} />
               </div>
 
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              <div className="pt-2 border-t border-line-subtle flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                   Pin ĐT
                 </span>
                 <BatteryLine
@@ -310,8 +312,8 @@ export function SystemTab({
             </div>
           ) : (
             <div className="py-6 flex flex-col items-center justify-center text-center gap-2">
-              <Smartphone className="w-8 h-8 text-slate-400" aria-hidden="true" />
-              <p className="text-sm text-slate-600">
+              <Smartphone className="w-8 h-8 text-muted" aria-hidden="true" />
+              <p className="text-sm text-muted">
                 Kết nối điện thoại để theo dõi RAM, pin và nhiệt độ trực tiếp.
               </p>
             </div>
@@ -319,51 +321,12 @@ export function SystemTab({
         </Card>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
-            Tiết kiệm hôm nay
-          </span>
-          <p className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
-            {formatNumber(stats.today.estimated_minutes_saved, 1)}{' '}
-            <span className="text-xs font-medium text-slate-500">phút</span>
-          </p>
-        </Card>
-        <Card>
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
-            Tổng từ hôm nay
-          </span>
-          <p className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
-            {formatNumber(stats.today.total_words)}
-          </p>
-        </Card>
-        <Card>
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
-            Lệnh giọng nói (7 ngày)
-          </span>
-          <p className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
-            {formatNumber(stats.last_7_days.commands_count)}
-          </p>
-        </Card>
-        <Card>
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
-            Tiết kiệm tổng cộng
-          </span>
-          <p className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
-            {formatNumber(stats.all_time.estimated_minutes_saved, 1)}{' '}
-            <span className="text-xs font-medium text-slate-500">phút</span>
-          </p>
-        </Card>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">
-                Bảng thống kê chi tiết (ROI so với gõ 40 WPM)
-              </h2>
-            </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-7 bg-surface border border-line rounded-lg shadow-sm overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-line flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-ink">
+              Bảng thống kê chi tiết (ROI so với gõ 40 WPM)
+            </h2>
             <div className="flex items-center gap-2">
               <Button variant="secondary" loading={exportingCsv} onClick={() => void onExportCsv()}>
                 {!exportingCsv && <Download className="w-4 h-4" aria-hidden="true" />}
@@ -381,44 +344,44 @@ export function SystemTab({
           </div>
 
           {exportedCsvPath && (
-            <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center gap-2">
-              <span className="text-xs text-emerald-700 shrink-0">Đã xuất CSV:</span>
+            <div className="px-4 py-2 bg-success-bg border-b border-success-border flex items-center gap-2">
+              <span className="text-xs text-success shrink-0">Đã xuất CSV:</span>
               <input
                 readOnly
                 value={exportedCsvPath}
                 title={exportedCsvPath}
                 aria-label="Đường dẫn tệp CSV đã xuất"
-                className="w-full px-2 py-1 text-xs rounded border border-emerald-200 bg-white text-slate-900 font-mono truncate focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                className="w-full px-2 py-1 text-xs rounded border border-success-border bg-surface text-ink font-mono truncate focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
               />
               <CopyButton value={exportedCsvPath} label="đường dẫn CSV" />
             </div>
           )}
 
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto flex-1">
             <table className="w-full border-collapse">
-              <thead className="bg-slate-50 border-b border-slate-200">
+              <thead className="bg-surface2 border-b border-line">
                 <tr>
                   <th
                     scope="col"
-                    className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider"
+                    className="px-4 py-3 text-left text-xs font-semibold text-muted uppercase tracking-wider"
                   >
                     Chỉ số
                   </th>
                   <th
                     scope="col"
-                    className="px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider"
+                    className="px-4 py-3 text-right text-xs font-semibold text-muted uppercase tracking-wider"
                   >
                     Hôm nay
                   </th>
                   <th
                     scope="col"
-                    className="px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider"
+                    className="px-4 py-3 text-right text-xs font-semibold text-muted uppercase tracking-wider"
                   >
                     7 ngày qua
                   </th>
                   <th
                     scope="col"
-                    className="px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider"
+                    className="px-4 py-3 text-right text-xs font-semibold text-muted uppercase tracking-wider"
                   >
                     Tổng cộng
                   </th>
@@ -426,17 +389,17 @@ export function SystemTab({
               </thead>
               <tbody>
                 {tableRows.map((row) => (
-                  <tr key={row.label} className="hover:bg-slate-50 transition">
-                    <td className="px-4 py-2.5 text-sm text-slate-700 border-b border-slate-100">
+                  <tr key={row.label} className="hover:bg-surface2 transition">
+                    <td className="px-4 py-2.5 text-sm text-ink-body border-b border-line-subtle">
                       {row.label}
                     </td>
-                    <td className="px-4 py-2.5 text-sm text-slate-900 border-b border-slate-100 text-right tabular-nums font-medium">
+                    <td className="px-4 py-2.5 text-sm text-ink border-b border-line-subtle text-right tabular-nums font-medium">
                       {row.today}
                     </td>
-                    <td className="px-4 py-2.5 text-sm text-slate-700 border-b border-slate-100 text-right tabular-nums">
+                    <td className="px-4 py-2.5 text-sm text-ink-body border-b border-line-subtle text-right tabular-nums">
                       {row.week}
                     </td>
-                    <td className="px-4 py-2.5 text-sm text-slate-700 border-b border-slate-100 text-right tabular-nums">
+                    <td className="px-4 py-2.5 text-sm text-ink-body border-b border-line-subtle text-right tabular-nums">
                       {row.total}
                     </td>
                   </tr>
@@ -446,114 +409,173 @@ export function SystemTab({
           </div>
         </div>
 
-        <Card
-          className="lg:col-span-5 flex flex-col justify-between"
-          title="Số từ 7 ngày qua"
-          subtitle="Phân tách giữa micro Điện thoại và micro PC."
-        >
-          <div className="space-y-4">
-            <div className="flex items-center gap-4 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-blue-600 inline-block" />
-                <span>Điện thoại</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-slate-400 inline-block" />
-                <span>PC</span>
+        <Card className="lg:col-span-5 flex flex-col h-full" title="Số từ 7 ngày qua">
+          <div className="flex flex-col flex-1 gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <div className="flex items-center gap-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-chart-primary inline-block" />
+                  <span>Điện thoại</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-chart-secondary inline-block" />
+                  <span>PC</span>
+                </span>
+              </div>
+              <span className="tabular-nums font-medium text-ink-body">
+                Tổng: {formatNumber(totalSeriesWords)} từ
               </span>
             </div>
 
             {series.length === 0 ? (
-              <p className="text-sm text-slate-500 py-12 text-center">
-                Chưa có dữ liệu biểu đồ 7 ngày.
-              </p>
+              <div className="flex-1 flex items-center justify-center min-h-[260px]">
+                <p className="text-sm text-muted text-center">
+                  Chưa có dữ liệu biểu đồ 7 ngày.
+                </p>
+              </div>
             ) : (
-              <svg
-                viewBox="0 0 360 190"
-                className="w-full h-48"
-                role="img"
-                aria-label="Biểu đồ cột số từ phiên âm trong 7 ngày qua"
-              >
-                <line x1="12" y1="150" x2="348" y2="150" className="stroke-slate-200" strokeWidth="1" />
-                <line x1="12" y1="90" x2="348" y2="90" className="stroke-slate-100" strokeWidth="1" />
-                <line x1="12" y1="30" x2="348" y2="30" className="stroke-slate-100" strokeWidth="1" />
-                {series.map((point, idx) => {
-                  const slotW = 336 / Math.max(1, series.length);
-                  const barW = Math.min(28, slotW - 14);
-                  const cx = 12 + idx * slotW + slotW / 2;
-                  const x = cx - barW / 2;
-                  const chartH = 120;
-                  const phoneH = (point.words_phone / maxWords) * chartH;
-                  const pcH = (point.words_pc / maxWords) * chartH;
-                  const phoneY = 150 - phoneH;
-                  const pcY = phoneY - pcH;
-                  return (
-                    <g key={point.date}>
-                      <title>
-                        {`${point.label}: ${formatNumber(point.words)} từ (ĐT: ${formatNumber(point.words_phone)}, PC: ${formatNumber(point.words_pc)})`}
-                      </title>
-                      {point.words_phone > 0 && (
-                        <rect
-                          x={x}
-                          y={phoneY}
-                          width={barW}
-                          height={Math.max(2, phoneH)}
-                          rx="2"
-                          className="fill-blue-600"
-                        />
-                      )}
-                      {point.words_pc > 0 && (
-                        <rect
-                          x={x}
-                          y={pcY}
-                          width={barW}
-                          height={Math.max(2, pcH)}
-                          rx="2"
-                          className="fill-slate-400"
-                        />
-                      )}
-                      {point.words === 0 && (
-                        <rect
-                          x={x}
-                          y={148}
-                          width={barW}
-                          height={2}
-                          rx="1"
-                          className="fill-slate-200"
-                        />
-                      )}
-                      <text
-                        x={cx}
-                        y={Math.max(16, pcY - 6)}
-                        textAnchor="middle"
-                        className="fill-slate-500 text-xs tabular-nums"
-                        fontSize="10"
-                      >
-                        {point.words > 0 ? formatNumber(point.words) : ''}
-                      </text>
-                      <text
-                        x={cx}
-                        y={170}
-                        textAnchor="middle"
-                        className="fill-slate-500 tabular-nums"
-                        fontSize="11"
-                      >
-                        {point.label}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
+              <div className="flex-1 flex items-center justify-center min-h-[260px]">
+                <svg
+                  viewBox="0 0 400 280"
+                  preserveAspectRatio="xMidYMid meet"
+                  className="w-full h-full max-h-[380px]"
+                  role="img"
+                  aria-label="Biểu đồ cột số từ phiên âm trong 7 ngày qua"
+                >
+                  <line
+                    x1={plotLeft}
+                    y1={plotTop}
+                    x2={plotRight}
+                    y2={plotTop}
+                    className="stroke-chart-grid"
+                    strokeWidth="1"
+                    strokeDasharray="3 3"
+                  />
+                  <line
+                    x1={plotLeft}
+                    y1={plotMidY}
+                    x2={plotRight}
+                    y2={plotMidY}
+                    className="stroke-chart-grid"
+                    strokeWidth="1"
+                    strokeDasharray="3 3"
+                  />
+                  <line
+                    x1={plotLeft}
+                    y1={plotBottom}
+                    x2={plotRight}
+                    y2={plotBottom}
+                    className="stroke-chart-grid"
+                    strokeWidth="1.2"
+                  />
+
+                  <text
+                    x={plotLeft - 8}
+                    y={plotTop}
+                    textAnchor="end"
+                    dominantBaseline="middle"
+                    className="fill-muted tabular-nums"
+                    fontSize="11"
+                  >
+                    {formatNumber(maxWords)}
+                  </text>
+                  <text
+                    x={plotLeft - 8}
+                    y={plotMidY}
+                    textAnchor="end"
+                    dominantBaseline="middle"
+                    className="fill-muted tabular-nums"
+                    fontSize="11"
+                  >
+                    {formatNumber(maxWords / 2)}
+                  </text>
+                  <text
+                    x={plotLeft - 8}
+                    y={plotBottom}
+                    textAnchor="end"
+                    dominantBaseline="middle"
+                    className="fill-muted tabular-nums"
+                    fontSize="11"
+                  >
+                    0
+                  </text>
+
+                  {series.map((point, idx) => {
+                    const slotW = plotW / Math.max(1, series.length);
+                    const barW = Math.min(32, slotW - 14);
+                    const cx = plotLeft + idx * slotW + slotW / 2;
+                    const x = cx - barW / 2;
+                    const phoneH = (point.words_phone / maxWords) * plotH;
+                    const pcH = (point.words_pc / maxWords) * plotH;
+                    const phoneY = plotBottom - phoneH;
+                    const pcY = phoneY - pcH;
+                    return (
+                      <g key={point.date}>
+                        <title>
+                          {`${point.label}: ${formatNumber(point.words)} từ (ĐT: ${formatNumber(point.words_phone)}, PC: ${formatNumber(point.words_pc)})`}
+                        </title>
+                        {point.words_phone > 0 && (
+                          <rect
+                            x={x}
+                            y={phoneY}
+                            width={barW}
+                            height={Math.max(2, phoneH)}
+                            rx="2"
+                            className="fill-chart-primary"
+                          />
+                        )}
+                        {point.words_pc > 0 && (
+                          <rect
+                            x={x}
+                            y={pcY}
+                            width={barW}
+                            height={Math.max(2, pcH)}
+                            rx="2"
+                            className="fill-chart-secondary"
+                          />
+                        )}
+                        {point.words === 0 && (
+                          <rect
+                            x={x}
+                            y={plotBottom - 3}
+                            width={barW}
+                            height={3}
+                            rx="1"
+                            className="fill-chart-grid"
+                          />
+                        )}
+                        {point.words > 0 && (
+                          <text
+                            x={cx}
+                            y={Math.max(14, pcY - 7)}
+                            textAnchor="middle"
+                            className="fill-muted tabular-nums"
+                            fontSize="10.5"
+                          >
+                            {formatNumber(point.words)}
+                          </text>
+                        )}
+                        <text
+                          x={cx}
+                          y={plotBottom + 20}
+                          textAnchor="middle"
+                          className="fill-muted tabular-nums"
+                          fontSize="11"
+                        >
+                          {point.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
             )}
           </div>
         </Card>
       </div>
 
-      <Card
-        title="Khởi động &amp; Nhật ký"
-        subtitle="Thiết lập chạy cùng Windows và mở nhanh tệp nhật ký chẩn đoán."
-      >
-        <div className="space-y-4">
+      <Card title="Khởi động &amp; Nhật ký">
+        <div className="space-y-3">
           <Toggle
             checked={startupEnabled}
             disabled={updatingStartup}
@@ -562,27 +584,31 @@ export function SystemTab({
             description="Tự động mở PocketHID Desktop ở chế độ khay hệ thống khi đăng nhập."
           />
 
-          <div className="pt-2 border-t border-slate-100">
+          <div className="pt-3 border-t border-line-subtle flex flex-wrap sm:flex-nowrap items-center gap-2">
             <label
               htmlFor="system-log-path"
-              className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1"
+              className="text-xs font-semibold text-muted uppercase tracking-wider shrink-0"
             >
-              Đường dẫn tệp nhật ký
+              Nhật ký
             </label>
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-              <input
-                id="system-log-path"
-                readOnly
-                value={logPath}
-                title={logPath}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white text-slate-900 font-mono truncate focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-              />
+            <input
+              id="system-log-path"
+              readOnly
+              value={logPath}
+              title={logPath}
+              className="flex-1 min-w-0 px-3 py-1.5 text-xs rounded-lg border border-control-border bg-surface2 text-ink font-mono truncate focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
+            />
+            <div className="flex items-center gap-2 shrink-0">
               <CopyButton value={logPath} label="đường dẫn nhật ký" />
-              <Button variant="secondary" className="shrink-0" onClick={() => void onOpenLog()}>
+              <Button variant="secondary" className="px-3 py-1.5" onClick={() => void onOpenLog()}>
                 <ExternalLink className="w-4 h-4" aria-hidden="true" />
                 <span>Mở nhật ký</span>
               </Button>
-              <Button variant="secondary" className="shrink-0" onClick={() => void onOpenLogDir()}>
+              <Button
+                variant="secondary"
+                className="px-3 py-1.5"
+                onClick={() => void onOpenLogDir()}
+              >
                 <FolderOpen className="w-4 h-4" aria-hidden="true" />
                 <span>Mở thư mục</span>
               </Button>
@@ -611,7 +637,7 @@ export function SystemTab({
           </>
         }
       >
-        <p className="text-sm text-slate-700 leading-relaxed">
+        <p className="text-sm text-ink-body leading-relaxed">
           Toàn bộ lịch sử số từ, thời gian hoạt động và ước tính tiết kiệm thời gian sẽ về 0.
           Hành động này không ảnh hưởng đến cài đặt hay lịch sử văn bản.
         </p>

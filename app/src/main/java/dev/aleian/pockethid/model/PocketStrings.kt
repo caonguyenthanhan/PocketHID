@@ -113,6 +113,41 @@ object PocketStrings {
         AppLanguage.VIETNAMESE -> "CON TRỎ"
     }
 
+    fun presenterPointerOn(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "POINTER ON"
+        AppLanguage.VIETNAMESE -> "CON TRỎ BẬT"
+    }
+
+    fun presenterPointerTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "LASER POINTER TRACKPAD"
+        AppLanguage.VIETNAMESE -> "BÀN RÊ CON TRỎ LASER"
+    }
+
+    fun presenterPointerHint(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Glide thumb to guide laser cursor on slide"
+        AppLanguage.VIETNAMESE -> "Vuốt nhẹ để điều khiển con trỏ trên slide"
+    }
+
+    fun presenterPrevious(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "PREVIOUS"
+        AppLanguage.VIETNAMESE -> "TRANG TRƯỚC"
+    }
+
+    fun presenterNext(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "NEXT"
+        AppLanguage.VIETNAMESE -> "TRANG TIẾP"
+    }
+
+    fun presenterModeFooter(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "PRESENTER REMOTE MODE"
+        AppLanguage.VIETNAMESE -> "CHẾ ĐỘ THUYẾT TRÌNH"
+    }
+
+    fun presenterExitHoldHint(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "HOLD 1.5s!"
+        AppLanguage.VIETNAMESE -> "GIỮ 1.5s!"
+    }
+
     // --- Gamepad Guidance ---
     fun gamepadLandscapeHint(lang: AppLanguage) = when (lang) {
         AppLanguage.ENGLISH -> "GAMEPAD works best in landscape"
@@ -221,8 +256,8 @@ object PocketStrings {
     }
 
     fun oneHandFeedbackPlayPause(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "Play / Pause ⏯"
-        AppLanguage.VIETNAMESE -> "Phát / Tạm dừng ⏯"
+        AppLanguage.ENGLISH -> "Play / Pause"
+        AppLanguage.VIETNAMESE -> "Phát / Tạm dừng"
     }
 
     fun oneHandSwipeDownScroll(lang: AppLanguage) = when (lang) {
@@ -454,13 +489,13 @@ object PocketStrings {
     }
 
     fun oneHandVoiceTriggered(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "PC Recording Toggled 🎙️"
-        AppLanguage.VIETNAMESE -> "Đã bật/tắt ghi âm PC 🎙️"
+        AppLanguage.ENGLISH -> "PC Recording Toggled"
+        AppLanguage.VIETNAMESE -> "Đã bật/tắt ghi âm PC"
     }
 
     fun oneHandVoiceLanSent(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "Sent Unicode to PC ✓"
-        AppLanguage.VIETNAMESE -> "Đã gửi chữ sang PC ✓"
+        AppLanguage.ENGLISH -> "Sent Unicode to PC"
+        AppLanguage.VIETNAMESE -> "Đã gửi chữ sang PC"
     }
 
     fun oneHandVoiceLanFailed(lang: AppLanguage, reason: String) = when (lang) {
@@ -504,8 +539,8 @@ object PocketStrings {
     }
 
     fun settingsDesktopBridgeTestOk(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "Desktop companion connected ✓"
-        AppLanguage.VIETNAMESE -> "Đã kết nối App phụ Desktop ✓"
+        AppLanguage.ENGLISH -> "Desktop companion connected"
+        AppLanguage.VIETNAMESE -> "Đã kết nối App phụ Desktop"
     }
 
     fun settingsDesktopBridgeTestFail(lang: AppLanguage, reason: String) = when (lang) {
@@ -545,8 +580,8 @@ object PocketStrings {
     }
 
     fun oneHandBtDeskMicReady(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "🟢 Bluetooth Mic Ready — Click 'Record' on PC & speak"
-        AppLanguage.VIETNAMESE -> "🟢 Bluetooth Mic Sẵn Sàng — Bấm 'Ghi âm' trên PC rồi nói"
+        AppLanguage.ENGLISH -> "Bluetooth Mic Ready — Click 'Record' on PC & speak"
+        AppLanguage.VIETNAMESE -> "Bluetooth Mic sẵn sàng — Bấm 'Ghi âm' trên PC rồi nói"
     }
 
     fun oneHandBtDeskMicWaiting(lang: AppLanguage) = when (lang) {
@@ -580,8 +615,8 @@ object PocketStrings {
     }
 
     fun settingsDiscoverPcFound(lang: AppLanguage, name: String, ip: String) = when (lang) {
-        AppLanguage.ENGLISH -> "Found $name ($ip) ✓"
-        AppLanguage.VIETNAMESE -> "Đã tìm thấy $name ($ip) ✓"
+        AppLanguage.ENGLISH -> "Found $name ($ip)"
+        AppLanguage.VIETNAMESE -> "Đã tìm thấy $name ($ip)"
     }
 
     fun settingsDiscoverPcNone(lang: AppLanguage) = when (lang) {
@@ -814,13 +849,13 @@ object PocketStrings {
     }
 
     fun voiceBtnFinishCommit(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "✓ Finish & Send"
-        AppLanguage.VIETNAMESE -> "✓ Chốt & Xuất"
+        AppLanguage.ENGLISH -> "Finish & Send"
+        AppLanguage.VIETNAMESE -> "Chốt & Xuất"
     }
 
     fun voiceBtnCancel(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "✕ Cancel"
-        AppLanguage.VIETNAMESE -> "✕ Hủy"
+        AppLanguage.ENGLISH -> "Cancel"
+        AppLanguage.VIETNAMESE -> "Hủy"
     }
 
     fun settingsInlinePunctuationTitle(lang: AppLanguage) = when (lang) {
@@ -905,33 +940,33 @@ object PocketStrings {
     }
 
     fun voiceBtnRunAgent(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "⚡ Run Command"
-        AppLanguage.VIETNAMESE -> "⚡ Chạy lệnh"
+        AppLanguage.ENGLISH -> "Run Command"
+        AppLanguage.VIETNAMESE -> "Chạy lệnh"
     }
 
     fun notifActionAgent(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "⚡ Agent"
-        AppLanguage.VIETNAMESE -> "⚡ Lệnh"
+        AppLanguage.ENGLISH -> "Agent"
+        AppLanguage.VIETNAMESE -> "Lệnh"
     }
 
     fun notifAgentListening(lang: AppLanguage, lockScreenStream: Boolean) = when (lang) {
-        AppLanguage.ENGLISH -> if (lockScreenStream) "⚡ Streaming Agent command (locked)..." else "⚡ Listening for Agent command..."
-        AppLanguage.VIETNAMESE -> if (lockScreenStream) "⚡ Đang thu lệnh Agent (khóa màn hình)..." else "⚡ Đang nghe lệnh Agent..."
+        AppLanguage.ENGLISH -> if (lockScreenStream) "Streaming Agent command (locked)..." else "Listening for Agent command..."
+        AppLanguage.VIETNAMESE -> if (lockScreenStream) "Đang thu lệnh Agent (khóa màn hình)..." else "Đang nghe lệnh Agent..."
     }
 
     fun agentCommandSent(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "⚡ Sent command to PC Agent"
-        AppLanguage.VIETNAMESE -> "⚡ Đã gửi lệnh tới Agent PC"
+        AppLanguage.ENGLISH -> "Sent command to PC Agent"
+        AppLanguage.VIETNAMESE -> "Đã gửi lệnh tới Agent PC"
     }
 
     fun agentHidExecuted(lang: AppLanguage, summary: String) = when (lang) {
-        AppLanguage.ENGLISH -> "⚡ Pressed $summary"
-        AppLanguage.VIETNAMESE -> "⚡ Đã bấm $summary"
+        AppLanguage.ENGLISH -> "Pressed $summary"
+        AppLanguage.VIETNAMESE -> "Đã bấm $summary"
     }
 
     fun agentUnmatched(lang: AppLanguage) = when (lang) {
-        AppLanguage.ENGLISH -> "⚡ Command not recognized"
-        AppLanguage.VIETNAMESE -> "⚡ Chưa nhận diện được lệnh"
+        AppLanguage.ENGLISH -> "Command not recognized"
+        AppLanguage.VIETNAMESE -> "Chưa nhận diện được lệnh"
     }
 
     // --- v2.2.0 Voice Silence Timeout & Continuous Dictation ---

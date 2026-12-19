@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.model.HidConstants
@@ -153,7 +154,8 @@ fun PresenterScreen(
 
             PresenterUtilityButton(
                 icon = Icons.Default.Highlight,
-                label = if (showPointerPad) "POINTER ON" else PocketStrings.presenterPointer(settings.language),
+                label = if (showPointerPad) PocketStrings.presenterPointerOn(settings.language) else PocketStrings.presenterPointer(settings.language),
+                isActive = showPointerPad,
                 modifier = Modifier.weight(1f)
             ) {
                 triggerHaptic()
@@ -201,16 +203,16 @@ fun PresenterScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "LASER POINTER TRACKPAD",
+                        text = PocketStrings.presenterPointerTitle(settings.language),
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FontFamily.Default,
                         fontWeight = FontWeight.Bold,
                         color = PrimaryBlue
                     )
                     Text(
-                        text = "Glide thumb to guide laser cursor on slide",
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
+                        text = PocketStrings.presenterPointerHint(settings.language),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Default,
                         color = TextMuted
                     )
                 }
@@ -227,7 +229,7 @@ fun PresenterScreen(
             // Previous Slide Button (Left Half)
             PresenterSlideButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
-                title = "PREVIOUS",
+                title = PocketStrings.presenterPrevious(settings.language),
                 subtitle = "Page Up / Left Arrow",
                 modifier = Modifier
                     .weight(1f)
@@ -239,7 +241,7 @@ fun PresenterScreen(
             // Next Slide Button (Right Half - Primary Highlight)
             PresenterSlideButton(
                 icon = Icons.AutoMirrored.Filled.ArrowForward,
-                title = "NEXT",
+                title = PocketStrings.presenterNext(settings.language),
                 subtitle = "Space / Right Arrow",
                 isPrimary = true,
                 modifier = Modifier
@@ -270,9 +272,9 @@ fun PresenterScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "PRESENTER REMOTE MODE",
+                    text = PocketStrings.presenterModeFooter(settings.language),
                     fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = FontFamily.Default,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
                 )
@@ -280,7 +282,7 @@ fun PresenterScreen(
             Text(
                 text = "Keynote / PPT / Slides",
                 fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = FontFamily.Default,
                 color = TextMuted
             )
         }
@@ -326,10 +328,12 @@ private fun PresenterSlideButton(
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = title,
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = if (isPrimary) PrimaryBlue else TextPrimary
+                fontFamily = FontFamily.Default,
+                color = if (isPrimary) PrimaryBlue else TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -347,16 +351,17 @@ private fun PresenterUtilityButton(
     icon: ImageVector,
     label: String,
     modifier: Modifier = Modifier,
+    isActive: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(DarkSurfaceVariant)
-            .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+            .background(if (isActive) PrimaryBlue.copy(alpha = 0.2f) else DarkSurfaceVariant)
+            .border(1.dp, if (isActive) PrimaryBlue else DarkBorder, RoundedCornerShape(10.dp))
             .pocketClickable(onClickLabel = label, onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -369,13 +374,16 @@ private fun PresenterUtilityButton(
                 tint = PrimaryBlue,
                 modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                fontFamily = FontFamily.Default,
                 fontWeight = FontWeight.Bold,
-                color = TextPrimary
+                color = if (isActive) PrimaryBlue else TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

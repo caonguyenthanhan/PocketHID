@@ -727,12 +727,12 @@ fun KeyboardScreen(
                                         else -> "Not Connected"
                                     },
                                     fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.SemiBold,
                                     color = when {
                                         isConnected -> AccentGreen
                                         isConnecting -> PrimaryBlue
-                                        else -> Color(0xFFEF4444)
+                                        else -> dev.aleian.pockethid.ui.theme.AccentRed
                                     }
                                 )
                             }
@@ -752,7 +752,7 @@ fun KeyboardScreen(
                                 text = if (isConnected) "PHONE KEYBOARD READY" else "KEYBOARD OFFLINE",
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = FontFamily.Default
                                 ),
                                 color = TextPrimary
                             )
@@ -967,11 +967,11 @@ fun KeyboardScreen(
                 ) {
                     // Row 1: Playback Controls
                     Row(modifier = Modifier.fillMaxWidth().weight(1.2f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DeckKey(text = "⏮ PREV", modifier = Modifier.weight(1f).fillMaxHeight(), textColor = PrimaryBlue) {
+                        DeckKey(text = "PREV", modifier = Modifier.weight(1f).fillMaxHeight(), textColor = PrimaryBlue) {
                             sendConsumerKey(HidConstants.CONSUMER_SCAN_PREV, "PrevTrack")
                         }
                         DeckKey(
-                            text = "⏯ PLAY / PAUSE",
+                            text = "PLAY / PAUSE",
                             modifier = Modifier.weight(2f).fillMaxHeight(),
                             containerColor = SurfaceCard,
                             textColor = Color(0xFF10B981),
@@ -979,7 +979,7 @@ fun KeyboardScreen(
                         ) {
                             sendConsumerKey(HidConstants.CONSUMER_PLAY_PAUSE, "Play/Pause")
                         }
-                        DeckKey(text = "NEXT ⏭", modifier = Modifier.weight(1f).fillMaxHeight(), textColor = PrimaryBlue) {
+                        DeckKey(text = "NEXT", modifier = Modifier.weight(1f).fillMaxHeight(), textColor = PrimaryBlue) {
                             sendConsumerKey(HidConstants.CONSUMER_SCAN_NEXT, "NextTrack")
                         }
                     }
@@ -990,7 +990,7 @@ fun KeyboardScreen(
                             sendConsumerKey(HidConstants.CONSUMER_VOLUME_DOWN, "Vol-")
                         }
                         DeckKey(
-                            text = "🔇 MUTE AUDIO",
+                            text = "MUTE AUDIO",
                             modifier = Modifier.weight(1.6f).fillMaxHeight(),
                             containerColor = SurfaceCard,
                             textColor = Color(0xFFF59E0B),
@@ -1066,7 +1066,7 @@ fun KeyboardScreen(
                                 (HidConstants.MOD_LEFT_CTRL.toInt() or HidConstants.MOD_LEFT_GUI.toInt()).toByte()
                             )
                         }
-                        DeckKey(text = "✕ CLOSE", modifier = Modifier.weight(1f).fillMaxHeight(), textColor = Color(0xFFEF4444)) {
+                        DeckKey(text = "CLOSE", modifier = Modifier.weight(1f).fillMaxHeight(), textColor = dev.aleian.pockethid.ui.theme.AccentRed) {
                             sendKey(
                                 HidConstants.KEY_F4,
                                 (HidConstants.MOD_LEFT_CTRL.toInt() or HidConstants.MOD_LEFT_GUI.toInt()).toByte()
@@ -1184,14 +1184,14 @@ private fun ModifierButton(
 ) {
     val (bgColor, textColor) = when (state) {
         ModifierState.OFF -> Pair(DarkSurfaceVariant, TextSecondary)
-        ModifierState.STICKY -> Pair(PrimaryBlue, TextPrimary)
+        ModifierState.STICKY -> Pair(PrimaryBlue, dev.aleian.pockethid.ui.theme.SurfaceContainerLowest)
         ModifierState.LOCKED -> Pair(AccentGreen, DarkBg)
     }
 
     val stateIndicator = when (state) {
         ModifierState.OFF -> ""
         ModifierState.STICKY -> " •"
-        ModifierState.LOCKED -> " 🔒"
+        ModifierState.LOCKED -> " ●"
     }
 
     Box(

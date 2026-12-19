@@ -30,6 +30,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.gamepad.GamepadMath
@@ -54,40 +55,52 @@ fun VirtualShoulderCluster(
     onReleaseButton: (Int) -> Unit,
     onLeftTriggerChange: (Byte) -> Unit,
     onRightTriggerChange: (Byte) -> Unit,
+    bumperWidth: Dp = 68.dp,
+    triggerWidth: Dp = 84.dp,
+    buttonHeight: Dp = 34.dp,
+    horizontalPadding: Dp = 8.dp,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .padding(horizontal = horizontalPadding, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         // LEFT SHOULDER PAIR (LB + LT)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DigitalBumper(
                 label = "LB",
                 buttonMask = HidConstants.GAMEPAD_BTN_LB,
+                width = bumperWidth,
+                height = buttonHeight,
                 onPress = onPressButton,
                 onRelease = onReleaseButton
             )
             AnalogTrigger(
                 label = "LT",
                 sensitivity = triggerSensitivity,
+                width = triggerWidth,
+                height = buttonHeight,
                 onValueChange = onLeftTriggerChange
             )
         }
 
         // RIGHT SHOULDER PAIR (RT + RB)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AnalogTrigger(
                 label = "RT",
                 sensitivity = triggerSensitivity,
+                width = triggerWidth,
+                height = buttonHeight,
                 onValueChange = onRightTriggerChange
             )
             DigitalBumper(
                 label = "RB",
                 buttonMask = HidConstants.GAMEPAD_BTN_RB,
+                width = bumperWidth,
+                height = buttonHeight,
                 onPress = onPressButton,
                 onRelease = onReleaseButton
             )
@@ -101,14 +114,16 @@ fun DigitalBumper(
     buttonMask: Int,
     onPress: (Int) -> Unit,
     onRelease: (Int) -> Unit,
+    width: Dp = 68.dp,
+    height: Dp = 34.dp,
     modifier: Modifier = Modifier
 ) {
     var isPressed by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
-            .width(68.dp)
-            .height(34.dp)
+            .width(width)
+            .height(height)
             .clip(RoundedCornerShape(6.dp))
             .background(if (isPressed) PrimaryBlue.copy(alpha = 0.3f) else DarkSurfaceVariant)
             .border(
@@ -153,14 +168,16 @@ fun AnalogTrigger(
     label: String,
     sensitivity: Float = 1.0f,
     onValueChange: (Byte) -> Unit,
+    width: Dp = 84.dp,
+    height: Dp = 34.dp,
     modifier: Modifier = Modifier
 ) {
     var fraction by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
-            .width(84.dp)
-            .height(34.dp)
+            .width(width)
+            .height(height)
             .clip(RoundedCornerShape(6.dp))
             .background(DarkSurfaceVariant)
             .border(

@@ -31,7 +31,7 @@ export function CopyButton({ value, label, compact = true, disabled = false }: C
         onClick={() => void handleCopy()}
       >
         {copied ? (
-          <Check className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+          <Check className="w-4 h-4 text-success" aria-hidden="true" />
         ) : (
           <Copy className="w-4 h-4" aria-hidden="true" />
         )}
@@ -46,7 +46,7 @@ export function CopyButton({ value, label, compact = true, disabled = false }: C
       onClick={() => void handleCopy()}
     >
       {copied ? (
-        <Check className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+        <Check className="w-4 h-4 text-success" aria-hidden="true" />
       ) : (
         <Copy className="w-4 h-4" aria-hidden="true" />
       )}

@@ -162,12 +162,7 @@ export function VoiceAiTab({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Giọng nói &amp; AI</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            Tùy chỉnh nguồn micro, nhận diện ngôn ngữ, mô hình STT trên PC và Tiny AI.
-          </p>
-        </div>
+        <h1 className="text-2xl font-bold text-ink">Giọng nói &amp; AI</h1>
         <div className="flex items-center gap-2">
           {isDirty ? (
             <Badge tone="warning">
@@ -183,13 +178,10 @@ export function VoiceAiTab({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card
-          title="Nguồn Micro &amp; Hành vi gõ"
-          subtitle="Chọn nguồn thu âm mặc định và cách chèn văn bản vào ứng dụng."
-        >
+        <Card title="Nguồn Micro &amp; Hành vi gõ">
           <div className="space-y-4">
             <fieldset>
-              <legend className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-2">
+              <legend className="text-xs font-semibold text-muted uppercase tracking-wider block mb-2">
                 Nguồn micro ưu tiên
               </legend>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -201,10 +193,10 @@ export function VoiceAiTab({
                       type="button"
                       aria-pressed={selected}
                       onClick={() => setMicSource(opt.value)}
-                      className={`text-left p-3 rounded-lg border transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                      className={`text-left p-3 rounded-lg border transition focus:outline-none focus:ring-2 focus:ring-focus ${
                         selected
-                          ? 'bg-blue-50 border-blue-200 text-blue-700'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                          ? 'bg-selected border-selected-border text-selected-text'
+                          : 'bg-surface border-control-border text-ink-body hover:bg-surface2'
                       }`}
                     >
                       <div className="flex items-center gap-1.5 text-sm font-semibold">
@@ -217,7 +209,7 @@ export function VoiceAiTab({
                         )}
                         <span>{opt.label}</span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-1 leading-snug">{opt.desc}</p>
+                      <p className="text-xs text-muted mt-1 leading-snug">{opt.desc}</p>
                     </button>
                   );
                 })}
@@ -227,7 +219,7 @@ export function VoiceAiTab({
             <div>
               <label
                 htmlFor="language-select"
-                className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1"
+                className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
               >
                 Ngôn ngữ nhận diện
               </label>
@@ -235,7 +227,7 @@ export function VoiceAiTab({
                 id="language-select"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as LanguageCode)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
               >
                 {LANGUAGE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -245,7 +237,7 @@ export function VoiceAiTab({
               </select>
             </div>
 
-            <div className="pt-2 border-t border-slate-100 divide-y divide-slate-100">
+            <div className="pt-2 border-t border-line-subtle divide-y divide-line-subtle">
               <Toggle
                 checked={liveType}
                 onChange={setLiveType}
@@ -277,7 +269,7 @@ export function VoiceAiTab({
               <div>
                 <label
                   htmlFor="whisper-model-select"
-                  className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1"
+                  className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
                 >
                   Mô hình Whisper / PhoWhisper
                 </label>
@@ -285,7 +277,7 @@ export function VoiceAiTab({
                   id="whisper-model-select"
                   value={whisperModel}
                   onChange={(e) => setWhisperModel(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink font-mono focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
                 >
                   {sttChoices.map((modelName) => (
                     <option key={modelName} value={modelName}>
@@ -298,7 +290,7 @@ export function VoiceAiTab({
               <div>
                 <label
                   htmlFor="audio-device-select"
-                  className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1"
+                  className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
                 >
                   Thiết bị micro PC
                 </label>
@@ -307,7 +299,7 @@ export function VoiceAiTab({
                     id="audio-device-select"
                     value={audioDevice}
                     onChange={(e) => setAudioDevice(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white text-slate-900 truncate focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink truncate focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
                   >
                     <option value="">Mặc định của Windows</option>
                     {audioDevice && !audioDevices.includes(audioDevice) && (
@@ -337,7 +329,7 @@ export function VoiceAiTab({
               <div>
                 <label
                   htmlFor="whisper-prompt-input"
-                  className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1"
+                  className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
                 >
                   Prompt định hướng song ngữ VI + EN
                 </label>
@@ -347,7 +339,7 @@ export function VoiceAiTab({
                   value={initialPrompt}
                   onChange={(e) => setInitialPrompt(e.target.value)}
                   placeholder="Ví dụ: Tiếng Việt có dấu chuẩn xác, xen thuật ngữ kỹ thuật..."
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
                 />
               </div>
             </div>
@@ -355,7 +347,6 @@ export function VoiceAiTab({
 
           <Card
             title="Tiny AI &amp; Agent"
-            subtitle="Biên tập câu văn nội bộ và phân tích lệnh Agent."
             actions={
               <Badge tone={tinyAiMode === 'off' ? 'idle' : 'info'}>
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
@@ -368,7 +359,7 @@ export function VoiceAiTab({
                 <div>
                   <label
                     htmlFor="tiny-ai-mode-select"
-                    className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1"
+                    className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
                   >
                     Chế độ Tiny AI
                   </label>
@@ -376,7 +367,7 @@ export function VoiceAiTab({
                     id="tiny-ai-mode-select"
                     value={tinyAiMode}
                     onChange={(e) => setTinyAiMode(e.target.value as TinyAiMode)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
                   >
                     {TINY_AI_MODES.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -389,7 +380,7 @@ export function VoiceAiTab({
                 <div>
                   <label
                     htmlFor="tiny-ai-model-select"
-                    className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1"
+                    className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
                   >
                     Mô hình Tiny AI
                   </label>
@@ -398,7 +389,7 @@ export function VoiceAiTab({
                     value={tinyAiModel}
                     onChange={(e) => setTinyAiModel(e.target.value)}
                     disabled={tinyAiMode === 'off'}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface disabled:bg-surface2 disabled:text-muted disabled:opacity-70 disabled:cursor-not-allowed text-ink font-mono focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
                   >
                     {tinyChoices.map((modelName) => (
                       <option key={modelName} value={modelName}>
@@ -409,7 +400,7 @@ export function VoiceAiTab({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-100">
+              <div className="pt-2 border-t border-line-subtle">
                 <Toggle
                   checked={agentAiFallback}
                   onChange={setAgentAiFallback}
@@ -422,8 +413,8 @@ export function VoiceAiTab({
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-3 bg-white border border-slate-200 rounded-lg shadow-sm px-4 py-3">
-        <span className="text-xs text-slate-500 mr-auto">
+      <div className="flex items-center justify-end gap-3 bg-surface border border-line rounded-lg shadow-sm px-4 py-3">
+        <span className="text-xs text-muted mr-auto">
           Các thay đổi áp dụng ngay sau khi lưu cấu hình.
         </span>
         <Button

@@ -104,6 +104,7 @@ import dev.aleian.pockethid.time.SystemMonotonicClock
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.ui.theme.AccentAmber
+import dev.aleian.pockethid.ui.theme.AccentRed
 import dev.aleian.pockethid.ui.theme.CyanAccent
 import dev.aleian.pockethid.ui.theme.DarkBg
 import dev.aleian.pockethid.ui.theme.DarkBorder
@@ -1054,7 +1055,11 @@ fun OneHandScreen(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = if (handedness.equals("Right", ignoreCase = true)) "${PocketStrings.oneHandRightHand(settings.language)} ✋" else "✋ ${PocketStrings.oneHandLeftHand(settings.language)}",
+                            text = if (handedness.equals("Right", ignoreCase = true)) {
+                                PocketStrings.oneHandRightHand(settings.language)
+                            } else {
+                                PocketStrings.oneHandLeftHand(settings.language)
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = TextPrimary
@@ -1070,7 +1075,7 @@ fun OneHandScreen(
                 (voiceState == VoiceState.LISTENING || voiceState == VoiceState.PROCESSING)
             val isDeskMicListening = isBtRemoteListening || isLanDeskMicListening
             val isDeskMicActive = isBtVoiceBridgeConnected || isDeskMicArmed
-            val deskMicActiveRed = Color(0xFFEF4444)
+            val deskMicActiveRed = AccentRed
             val deskMicAccentColor = when {
                 isDeskMicListening -> deskMicActiveRed
                 isBtVoiceBridgeConnected -> StatusConnected
@@ -1251,19 +1256,18 @@ fun OneHandScreen(
                 }
             }
 
-            // HUD Feedback Bar (Host is in TopCommandBar; feedback pill displays prominently when active)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp)
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+            // HUD Feedback Bar (Host is in TopCommandBar; collapses when idle to preserve vertical space)
+            AnimatedVisibility(
+                visible = isFeedbackVisible,
+                enter = fadeIn(),
+                exit = fadeOut()
             ) {
-                AnimatedVisibility(
-                    visible = isFeedbackVisible,
-                    enter = fadeIn(),
-                    exit = fadeOut()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
@@ -1283,10 +1287,12 @@ fun OneHandScreen(
         }
 
         // CENTER: ERGONOMIC THUMB INTERACTION SURFACE
-        // Positioned in the lower-middle with handedness padding bias
+        // Biased firmly toward the chosen thumb edge (Right vs Left handedness)
         val isRightHanded = handedness.equals("Right", ignoreCase = true)
-        val surfacePaddingStart = if (isRightHanded) 16.dp else 4.dp
-        val surfacePaddingEnd = if (isRightHanded) 4.dp else 16.dp
+        val surfacePaddingStart = if (isRightHanded) 24.dp else 4.dp
+        val surfacePaddingEnd = if (isRightHanded) 4.dp else 24.dp
+        val controlBarPaddingStart = if (isRightHanded) 16.dp else 0.dp
+        val controlBarPaddingEnd = if (isRightHanded) 0.dp else 16.dp
 
         Box(
             modifier = Modifier
@@ -1458,7 +1464,7 @@ fun OneHandScreen(
                     Text(
                         text = if (subMode == OneHandSubMode.WEB) PocketStrings.oneHandSwipeUpScroll(settings.language) else PocketStrings.oneHandSwipeUpVolume(settings.language),
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FontFamily.Default,
                         color = TextMuted
                     )
                 }
@@ -1494,12 +1500,12 @@ fun OneHandScreen(
                             )
                             Text(
                                 text = if (subMode == OneHandSubMode.WEB) PocketStrings.oneHandTapClick(settings.language) else PocketStrings.oneHandTapPlay(settings.language),
-                                fontSize = 8.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Default,
                                 fontWeight = FontWeight.Bold,
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center,
-                                lineHeight = 10.sp
+                                lineHeight = 11.sp
                             )
                         }
                     }
@@ -1520,7 +1526,7 @@ fun OneHandScreen(
                     Text(
                         text = if (subMode == OneHandSubMode.WEB) PocketStrings.oneHandSwipeDownScroll(settings.language) else PocketStrings.oneHandSwipeDownVolume(settings.language),
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = FontFamily.Default,
                         color = TextMuted
                     )
                 }
@@ -1536,11 +1542,12 @@ fun OneHandScreen(
             val isAnyPhoneVoiceActive = isLocalPhoneMicActive || isServiceBtVoiceActive
             val isActiveModeAgent = (isServiceBtVoiceActive && btRemoteVoiceMode == "agent") ||
                 (isLocalPhoneMicActive && localVoiceMode == "agent")
-            val activeRed = Color(0xFFEF4444)
+            val activeRed = AccentRed
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(start = controlBarPaddingStart, end = controlBarPaddingEnd)
                     .clip(RoundedCornerShape(14.dp))
                     .background(SurfaceContainerLowest)
                     .border(
@@ -1648,154 +1655,166 @@ fun OneHandScreen(
                         )
                     }
                 } else {
-                    // Button 1: PC Mic
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceCard)
-                            .border(1.dp, PrimaryBlue.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .pocketClickable(
-                                onClickLabel = "${PocketStrings.a11yTriggerVoice(lang)}: ${PocketStrings.oneHandVoiceMic(lang)}"
-                            ) {
-                                if (isBtConnected) {
-                                    dispatchAction(
-                                        PocketAction.SystemAction.DesktopVoiceToggle,
-                                        PocketStrings.oneHandVoiceTriggered(lang)
-                                    )
-                                } else if (settings.desktopBridgeEnabled) {
-                                    scope.launch {
-                                        when (val res = DesktopLanBridgeClient.toggleRecording(
-                                            host = settings.desktopBridgeHost,
-                                            port = settings.desktopBridgePort,
-                                            token = settings.desktopBridgeToken
-                                        )) {
-                                            is BridgeResult.Success -> triggerFeedback(PocketStrings.oneHandVoiceTriggered(lang))
-                                            is BridgeResult.Failure -> triggerFeedback(PocketStrings.oneHandVoiceLanFailed(lang, res.reason))
+                    // Thumb-ordered idle voice buttons: primary buttons (Mic ĐT / Lệnh AI) sit on the chosen thumb edge
+                    val pcMicBtn: @Composable (Modifier) -> Unit = { btnMod ->
+                        Row(
+                            modifier = btnMod
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SurfaceCard)
+                                .border(1.dp, PrimaryBlue.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                .pocketClickable(
+                                    onClickLabel = "${PocketStrings.a11yTriggerVoice(lang)}: ${PocketStrings.oneHandVoiceMic(lang)}"
+                                ) {
+                                    if (isBtConnected) {
+                                        dispatchAction(
+                                            PocketAction.SystemAction.DesktopVoiceToggle,
+                                            PocketStrings.oneHandVoiceTriggered(lang)
+                                        )
+                                    } else if (settings.desktopBridgeEnabled) {
+                                        scope.launch {
+                                            when (val res = DesktopLanBridgeClient.toggleRecording(
+                                                host = settings.desktopBridgeHost,
+                                                port = settings.desktopBridgePort,
+                                                token = settings.desktopBridgeToken
+                                            )) {
+                                                is BridgeResult.Success -> triggerFeedback(PocketStrings.oneHandVoiceTriggered(lang))
+                                                is BridgeResult.Failure -> triggerFeedback(PocketStrings.oneHandVoiceLanFailed(lang, res.reason))
+                                            }
                                         }
+                                    } else {
+                                        triggerFeedback(PocketStrings.noHostConnectedPrompt(lang))
                                     }
-                                } else {
-                                    triggerFeedback(PocketStrings.noHostConnectedPrompt(lang))
                                 }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = null,
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = PocketStrings.oneHandVoiceMic(lang),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = PrimaryBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = PocketStrings.oneHandVoiceMic(lang),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    // Button 2: Phone Dictation (Gõ chữ)
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceCard)
-                            .border(1.dp, StatusConnected.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                            .pocketClickable(
-                                onClickLabel = "${PocketStrings.a11yTriggerVoice(lang)}: ${PocketStrings.oneHandVoicePhone(lang)}"
-                            ) {
-                                if (!voicePlatform.checkAudioPermission()) {
-                                    pendingBtMicPermissionOnly = false
-                                    pendingArmDeskMicAfterPermission = false
-                                    pendingLocalAgentAfterPermission = false
-                                    recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                } else if (isBtVoiceBridgeConnected) {
-                                    HidDeviceService.triggerVoiceStart(context)
-                                } else {
-                                    startLocalDictation()
+                    val phoneMicBtn: @Composable (Modifier) -> Unit = { btnMod ->
+                        Row(
+                            modifier = btnMod
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SurfaceCard)
+                                .border(1.dp, StatusConnected.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .pocketClickable(
+                                    onClickLabel = "${PocketStrings.a11yTriggerVoice(lang)}: ${PocketStrings.oneHandVoicePhone(lang)}"
+                                ) {
+                                    if (!voicePlatform.checkAudioPermission()) {
+                                        pendingBtMicPermissionOnly = false
+                                        pendingArmDeskMicAfterPermission = false
+                                        pendingLocalAgentAfterPermission = false
+                                        recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else if (isBtVoiceBridgeConnected) {
+                                        HidDeviceService.triggerVoiceStart(context)
+                                    } else {
+                                        startLocalDictation()
+                                    }
                                 }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardVoice,
-                            contentDescription = null,
-                            tint = StatusConnected,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = PocketStrings.oneHandVoicePhone(lang),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardVoice,
+                                contentDescription = null,
+                                tint = StatusConnected,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = PocketStrings.oneHandVoicePhone(lang),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    // Button 3: Dedicated AI Control / Agent Command (⚡ Lệnh AI)
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(AccentAmber.copy(alpha = 0.14f))
-                            .border(1.dp, AccentAmber.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
-                            .pocketClickable(
-                                onClickLabel = "${PocketStrings.a11yTriggerVoice(lang)}: ${PocketStrings.oneHandAgentButton(lang)}"
-                            ) {
-                                if (!voicePlatform.checkAudioPermission()) {
-                                    pendingBtMicPermissionOnly = false
-                                    pendingArmDeskMicAfterPermission = false
-                                    pendingLocalAgentAfterPermission = true
-                                    recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                } else if (isBtVoiceBridgeConnected) {
-                                    HidDeviceService.triggerAgentStart(context)
-                                } else {
-                                    localVoiceMode = "agent"
-                                    isManualLocalDictation = false
-                                    isSilentManualRestart = false
-                                    val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
-                                    voiceController.startListening(
-                                        langCode,
-                                        effectiveLocalSilenceTimeoutMs("agent", settings.voiceSilenceTimeoutMs)
-                                    )
+                    val agentBtn: @Composable (Modifier) -> Unit = { btnMod ->
+                        Row(
+                            modifier = btnMod
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AccentAmber.copy(alpha = 0.14f))
+                                .border(1.dp, AccentAmber.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                                .pocketClickable(
+                                    onClickLabel = "${PocketStrings.a11yTriggerVoice(lang)}: ${PocketStrings.oneHandAgentButton(lang)}"
+                                ) {
+                                    if (!voicePlatform.checkAudioPermission()) {
+                                        pendingBtMicPermissionOnly = false
+                                        pendingArmDeskMicAfterPermission = false
+                                        pendingLocalAgentAfterPermission = true
+                                        recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else if (isBtVoiceBridgeConnected) {
+                                        HidDeviceService.triggerAgentStart(context)
+                                    } else {
+                                        localVoiceMode = "agent"
+                                        isManualLocalDictation = false
+                                        isSilentManualRestart = false
+                                        val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
+                                        voiceController.startListening(
+                                            langCode,
+                                            effectiveLocalSilenceTimeoutMs("agent", settings.voiceSilenceTimeoutMs)
+                                        )
+                                    }
                                 }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Bolt,
-                            contentDescription = null,
-                            tint = AccentAmber,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = PocketStrings.oneHandAgentButton(lang),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentAmber,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = AccentAmber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = PocketStrings.oneHandAgentButton(lang),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AccentAmber,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (isRightHanded) {
+                        pcMicBtn(Modifier.weight(1f))
+                        phoneMicBtn(Modifier.weight(1f))
+                        agentBtn(Modifier.weight(1f))
+                    } else {
+                        agentBtn(Modifier.weight(1f))
+                        phoneMicBtn(Modifier.weight(1f))
+                        pcMicBtn(Modifier.weight(1f))
                     }
                 }
             }
 
-            // QUICK ACTION CONTROLLER
+            // QUICK ACTION CONTROLLER (biased toward chosen thumb edge)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(start = controlBarPaddingStart, end = controlBarPaddingEnd)
                     .clip(RoundedCornerShape(14.dp))
                     .background(SurfaceContainerLowest)
                     .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
