@@ -5,6 +5,7 @@ import {
   RECOMMENDED_WHISPER_MODELS,
 } from '../../lib/format';
 import type {
+  AudioDuckMode,
   AvailableModels,
   DesktopConfigPayload,
   LanguageCode,
@@ -58,6 +59,12 @@ const TINY_AI_MODES: Array<{ value: TinyAiMode; label: string }> = [
   { value: 'off', label: 'Tắt (Nhanh nhất, 0 MB RAM)' },
   { value: 'format', label: 'Định dạng dấu câu cơ bản' },
   { value: 'polish', label: 'Biên tập câu mượt mà' },
+];
+
+const AUDIO_DUCK_OPTIONS: Array<{ value: AudioDuckMode; label: string }> = [
+  { value: 'keep', label: 'Giữ nguyên (mặc định)' },
+  { value: 'duck', label: 'Giảm xuống 10%' },
+  { value: 'mute', label: 'Tắt tiếng hoàn toàn (khuyến nghị)' },
 ];
 
 interface ModelSpec {
@@ -227,6 +234,12 @@ export function VoiceAiTab({
   const [tinyAiMode, setTinyAiMode] = useState<TinyAiMode>(config.tiny_ai_mode);
   const [tinyAiModel, setTinyAiModel] = useState(config.tiny_ai_model);
   const [agentAiFallback, setAgentAiFallback] = useState(config.agent_ai_fallback);
+  const [audioDuckMode, setAudioDuckMode] = useState<AudioDuckMode>(
+    config.audio_duck_mode ?? 'keep',
+  );
+  const [excludeHeadphones, setExcludeHeadphones] = useState<boolean>(
+    config.audio_duck_exclude_headphones ?? true,
+  );
   const [justSaved, setJustSaved] = useState(false);
 
   useEffect(() => {
@@ -241,6 +254,8 @@ export function VoiceAiTab({
     setTinyAiMode(config.tiny_ai_mode);
     setTinyAiModel(config.tiny_ai_model);
     setAgentAiFallback(config.agent_ai_fallback);
+    setAudioDuckMode(config.audio_duck_mode ?? 'keep');
+    setExcludeHeadphones(config.audio_duck_exclude_headphones ?? true);
   }, [config]);
 
   const { sttModels, tinyAiModels } = extractModelLists(models);
@@ -264,7 +279,9 @@ export function VoiceAiTab({
     initialPrompt !== config.whisper_initial_prompt ||
     tinyAiMode !== config.tiny_ai_mode ||
     tinyAiModel !== config.tiny_ai_model ||
-    agentAiFallback !== config.agent_ai_fallback;
+    agentAiFallback !== config.agent_ai_fallback ||
+    audioDuckMode !== (config.audio_duck_mode ?? 'keep') ||
+    excludeHeadphones !== (config.audio_duck_exclude_headphones ?? true);
 
   const handleDiscard = () => {
     setMicSource(config.mic_source);
@@ -278,6 +295,8 @@ export function VoiceAiTab({
     setTinyAiMode(config.tiny_ai_mode);
     setTinyAiModel(config.tiny_ai_model);
     setAgentAiFallback(config.agent_ai_fallback);
+    setAudioDuckMode(config.audio_duck_mode ?? 'keep');
+    setExcludeHeadphones(config.audio_duck_exclude_headphones ?? true);
   };
 
   const handleSave = async () => {
@@ -293,6 +312,8 @@ export function VoiceAiTab({
       tiny_ai_mode: tinyAiMode,
       tiny_ai_model: tinyAiModel,
       agent_ai_fallback: agentAiFallback,
+      audio_duck_mode: audioDuckMode,
+      audio_duck_exclude_headphones: excludeHeadphones,
     });
     setJustSaved(true);
     window.setTimeout(() => setJustSaved(false), 2000);
@@ -394,6 +415,39 @@ export function VoiceAiTab({
                 onChange={setTrailingSpace}
                 label="Thêm khoảng trắng cuối câu"
                 description="Tránh dính chữ khi đọc liên tiếp nhiều câu ngắn."
+              />
+            </div>
+
+            <div className="pt-3 border-t border-line-subtle space-y-3">
+              <div>
+                <label
+                  htmlFor="audio-duck-select"
+                  className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
+                >
+                  Âm thanh máy tính khi ghi âm
+                </label>
+                <select
+                  id="audio-duck-select"
+                  value={audioDuckMode}
+                  onChange={(e) => setAudioDuckMode(e.target.value as AudioDuckMode)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
+                >
+                  {AUDIO_DUCK_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted mt-1 leading-snug">
+                  Tự khôi phục ngay sau khi ngừng thu; tôn trọng nếu bạn tự chỉnh âm lượng trong lúc ghi.
+                </p>
+              </div>
+              <Toggle
+                checked={excludeHeadphones}
+                onChange={setExcludeHeadphones}
+                disabled={audioDuckMode === 'keep'}
+                label="Loại trừ tai nghe"
+                description="Không tự tắt/giảm tiếng khi đang phát qua tai nghe hoặc headset."
               />
             </div>
           </div>

@@ -40,6 +40,7 @@ from pockethid_desktop import __version__
 from pockethid_desktop.app import ControllerEvent, DesktopCompanionController
 from pockethid_desktop.audio_recorder import list_input_devices
 from pockethid_desktop.config import (
+    AUDIO_DUCK_MODES,
     RECOMMENDED_TINY_AI_MODELS,
     RECOMMENDED_WHISPER_MODELS,
     TINY_AI_MODES,
@@ -214,6 +215,7 @@ def _serialize_controller_event(event: ControllerEvent) -> dict[str, Any]:
         "capture_mode": event.capture_mode,
         "pending_confirm_label": event.pending_confirm_label,
         "live_caption": event.live_caption,
+        "audio_ducked": event.audio_ducked,
         "ts": time.time(),
     }
 
@@ -365,6 +367,8 @@ class SettingsUpdateRequest(BaseModel):
     tiny_ai_mode: str | None = None
     tiny_ai_model: str | None = None
     agent_ai_fallback: StrictBool | None = None
+    audio_duck_mode: str | None = None
+    audio_duck_exclude_headphones: StrictBool | None = None
     startup_enabled: StrictBool | None = None
 
 
@@ -428,6 +432,15 @@ def _validate_settings_payload(payload: SettingsUpdateRequest) -> dict[str, Any]
         validated["whisper_initial_prompt"] = payload.whisper_initial_prompt.strip()
     if payload.agent_ai_fallback is not None:
         validated["agent_ai_fallback"] = bool(payload.agent_ai_fallback)
+    if payload.audio_duck_mode is not None:
+        norm_duck = payload.audio_duck_mode.strip().lower()
+        if norm_duck not in AUDIO_DUCK_MODES:
+            raise ValueError(
+                f"audio_duck_mode must be one of {sorted(AUDIO_DUCK_MODES)}, got {payload.audio_duck_mode!r}."
+            )
+        validated["audio_duck_mode"] = norm_duck
+    if payload.audio_duck_exclude_headphones is not None:
+        validated["audio_duck_exclude_headphones"] = bool(payload.audio_duck_exclude_headphones)
     if payload.startup_enabled is not None:
         validated["startup_enabled"] = bool(payload.startup_enabled)
     return validated
@@ -788,6 +801,14 @@ def create_service_app(
             persist_needed = True
         if "agent_ai_fallback" in validated:
             controller.set_agent_ai_fallback(validated["agent_ai_fallback"], persist=False)
+            persist_needed = True
+        if "audio_duck_mode" in validated:
+            controller.set_audio_duck_mode(validated["audio_duck_mode"], persist=False)
+            persist_needed = True
+        if "audio_duck_exclude_headphones" in validated:
+            controller.set_audio_duck_exclude_headphones(
+                validated["audio_duck_exclude_headphones"], persist=False
+            )
             persist_needed = True
 
         if persist_needed:

@@ -26,6 +26,7 @@ from pockethid_desktop.agent_engine import (
     AgentSafetyLevel,
 )
 from pockethid_desktop.audio_codec import decode_ima_adpcm_block
+from pockethid_desktop.audio_duck import AudioDuckManager
 from pockethid_desktop.audio_recorder import (
     AudioRecorder,
     encode_pcm16_wav,
@@ -33,6 +34,7 @@ from pockethid_desktop.audio_recorder import (
     resample_audio_to_16k,
 )
 from pockethid_desktop.config import (
+    AUDIO_DUCK_MODES,
     DesktopConfig,
     TINY_AI_MODES,
     VALID_LANGUAGES,
@@ -122,6 +124,7 @@ class ControllerEvent:
     capture_mode: str = "dictation"
     pending_confirm_label: str = ""
     live_caption: str = ""
+    audio_ducked: bool = False
 
 
 StateListener = Callable[[ControllerEvent], None]
@@ -505,6 +508,8 @@ class DesktopCompanionController:
         self.transcript_history: TranscriptHistory = transcript_history or TranscriptHistory(
             history_path=None
         )
+        self.audio_duck: AudioDuckManager = AudioDuckManager()
+        self.audio_duck.recover_stale_state()
         self._unfocused_fallback_cb: Callable[[str], None] | None = None
 
         self._lock = threading.Lock()
@@ -727,6 +732,7 @@ class DesktopCompanionController:
             capture_mode=capture_mode,
             pending_confirm_label=pending_label,
             live_caption=live_caption,
+            audio_ducked=self.audio_duck.is_active,
         )
         for listener in listeners:
             try:
@@ -761,6 +767,7 @@ class DesktopCompanionController:
                     else ""
                 ),
                 "last_transcript": self._last_transcript,
+                "audio_ducked": self.audio_duck.is_active,
                 "version": __version__,
                 "phone_connected": phone_connected,
                 "phone_device": phone_device,
@@ -1036,6 +1043,30 @@ class DesktopCompanionController:
             current_state,
             message=f"AI Agent Fallback: {'BẬT' if flag else 'TẮT'}",
         )
+
+    def set_audio_duck_mode(self, mode: str, *, persist: bool = True) -> None:
+        """Update PC audio ducking/muting mode during active voice capture."""
+        norm = str(mode).strip().lower()
+        if norm not in AUDIO_DUCK_MODES:
+            raise ValueError(f"audio_duck_mode must be one of {sorted(AUDIO_DUCK_MODES)}, got {mode!r}.")
+        with self._lock:
+            self.config.audio_duck_mode = norm
+            current_state = self._state
+        if norm == "keep":
+            self.audio_duck.release_all()
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(current_state, message=f"Âm thanh PC khi ghi âm: {norm}")
+
+    def set_audio_duck_exclude_headphones(self, enabled: bool, *, persist: bool = True) -> None:
+        """Toggle skipping audio ducking/muting when headphones/headset are active."""
+        flag = bool(enabled)
+        with self._lock:
+            self.config.audio_duck_exclude_headphones = flag
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(current_state, message=f"Loại trừ tai nghe: {'BẬT' if flag else 'TẮT'}")
 
     def set_agent_macros(
         self, macros: Mapping[str, str], *, persist: bool = True
@@ -1554,6 +1585,11 @@ class DesktopCompanionController:
             self._last_error = ""
             self._idle_event.clear()
         self.live_typer.reset()
+        self.audio_duck.acquire(
+            "phone_audio",
+            mode=self.config.audio_duck_mode,
+            exclude_headphones=self.config.audio_duck_exclude_headphones,
+        )
 
         logger.info(
             "Started lock-screen phone audio stream: sr=%dHz lang=%s mode=%s",
@@ -1637,6 +1673,8 @@ class DesktopCompanionController:
                 current_state = self._state
                 active_source_after = self._active_capture_source
                 should_transcribe = True
+
+        self.audio_duck.release("phone_audio")
 
         if not should_transcribe:
             if not was_active and active_source_after == "pc":
@@ -1757,6 +1795,7 @@ class DesktopCompanionController:
                 self._phone_recording_started_at = None
                 self._idle_event.set()
             current_state = self._state
+        self.audio_duck.release("phone_audio")
         self._emit(current_state, message="📱 Đã ngắt kết nối Mic ĐT")
         return True
 
@@ -1847,8 +1886,11 @@ class DesktopCompanionController:
                 self.config.mic_source,
             )
             try:
+                # Acquire "pc" lease inside _begin_recorder_capture before releasing "phone_audio"
+                # so PC audio remains smoothly muted/ducked during Mic-busy fallback.
                 self._begin_recorder_capture(start_message=PHONE_MIC_BUSY_TOAST)
             finally:
+                self.audio_duck.release("phone_audio")
                 with self._lock:
                     self._mic_busy_fallback_in_progress = False
 
@@ -1954,9 +1996,14 @@ class DesktopCompanionController:
         with self._lock:
             self._pc_recording_started_at = self._clock()
             capture_mode = self._capture_mode
+            duck_mode = self.config.audio_duck_mode
+            exclude_hp = self.config.audio_duck_exclude_headphones
+        # Mute/duck BEFORE opening hardware mic so playback never leaks into the start of recording.
+        self.audio_duck.acquire("pc", mode=duck_mode, exclude_headphones=exclude_hp)
         try:
             self.recorder.start()
         except Exception as exc:
+            self.audio_duck.release("pc")
             logger.exception("Failed to start audio recorder")
             with self._lock:
                 self._state = AppState.ERROR
@@ -2046,6 +2093,9 @@ class DesktopCompanionController:
                 self._idle_event.set()
             self._emit(AppState.ERROR, message="Stop mic error", error=str(exc))
             return AppState.ERROR.value
+        finally:
+            # Restore PC audio strictly AFTER recorder.stop() finishes capturing.
+            self.audio_duck.release("pc")
 
         dsp_stats = getattr(self.recorder, "last_capture_stats", None)
         duration_s = (
@@ -2279,11 +2329,14 @@ class DesktopCompanionController:
 
         if was_phone:
             self._phone_session.send_command("cancel_voice", language=language)
+            self.audio_duck.release("phone_audio")
         else:
             try:
                 self.recorder.cancel()
             except Exception:
                 logger.exception("Error cancelling audio recorder")
+            finally:
+                self.audio_duck.release("pc")
 
         # Erase any unfinished in-place live-typed partial so cancel leaves editor clean
         erase_n = self.live_typer.plan_erase()

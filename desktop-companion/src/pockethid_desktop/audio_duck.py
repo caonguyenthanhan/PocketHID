@@ -1,0 +1,476 @@
+"""Safe Windows system audio ducking / muting during active voice capture.
+
+Design invariants:
+1. Controlled via ref-counted named leases (e.g. ``"pc"``, ``"phone_audio"``),
+   NEVER by UI state events (so typing in iPhone PWA never mutes PC audio).
+2. Acquiring a second lease before releasing the first (e.g. Phone -> PC
+   mic-busy fallback) keeps audio muted/ducked seamlessly without any blip.
+3. Persists a crash-recovery snapshot containing ``endpoint_id``, original
+   mute/volume, and applied mute/volume. On both normal restore and startup
+   recovery, it skips restoring if:
+   - the default output endpoint changed,
+   - the speaker was already muted / <= duck level before capture, or
+   - the user manually changed mute or volume in the meantime.
+4. Uses pure stdlib ``ctypes`` COM on Windows (no extra dependencies or drivers)
+   and degrades gracefully to a no-op on non-Windows or unsupported hardware.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import logging
+import os
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+logger = logging.getLogger(__name__)
+
+AUDIO_DUCK_MODES: frozenset[str] = frozenset({"keep", "duck", "mute"})
+DUCK_TARGET_VOLUME: float = 0.10
+VOLUME_EPSILON: float = 0.02
+STATE_FILENAME: str = "audio_duck_state.json"
+
+# Windows EndpointFormFactor enum values (mmdeviceapi.h)
+_FORM_FACTOR_HEADPHONES = 3
+_FORM_FACTOR_HEADSET = 5
+
+
+@dataclass(frozen=True)
+class EndpointSnapshot:
+    """Point-in-time state of the default Windows audio render endpoint."""
+
+    endpoint_id: str
+    muted: bool
+    volume: float  # scalar in [0.0, 1.0]
+    is_headphone: bool = False
+
+
+class EndpointBackend(Protocol):
+    """Abstract interface over the OS audio endpoint (mocked in unit tests)."""
+
+    def get_snapshot(self) -> EndpointSnapshot | None: ...
+
+    def set_mute(self, muted: bool) -> bool: ...
+
+    def set_volume(self, level: float) -> bool: ...
+
+
+class _NoOpBackend:
+    """Fallback backend used on non-Windows platforms."""
+
+    def get_snapshot(self) -> EndpointSnapshot | None:
+        return None
+
+    def set_mute(self, muted: bool) -> bool:
+        return False
+
+    def set_volume(self, level: float) -> bool:
+        return False
+
+
+def _build_windows_backend() -> EndpointBackend:
+    if sys.platform != "win32":
+        return _NoOpBackend()
+    return _WindowsComEndpointBackend()
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+    @classmethod
+    def from_string(cls, value: str) -> "_GUID":
+        import uuid
+
+        u = uuid.UUID(value)
+        data4 = (ctypes.c_ubyte * 8).from_buffer_copy(u.bytes[8:])
+        return cls(u.time_low, u.time_mid, u.time_hi_version, data4)
+
+
+class _PROPERTYKEY(ctypes.Structure):
+    _fields_ = [("fmtid", _GUID), ("pid", ctypes.c_uint32)]
+
+
+class _PROPVARIANT(ctypes.Structure):
+    _fields_ = [
+        ("vt", ctypes.c_uint16),
+        ("wReserved1", ctypes.c_uint16),
+        ("wReserved2", ctypes.c_uint16),
+        ("wReserved3", ctypes.c_uint16),
+        ("uintVal", ctypes.c_uint32),
+        ("_pad", ctypes.c_uint32),
+    ]
+
+
+_CLSID_MMDeviceEnumerator = _GUID.from_string("BCDE0395-E52F-467C-8E3D-C4579291692E")
+_IID_IMMDeviceEnumerator = _GUID.from_string("A95664D2-9614-4F35-A746-DE8DB63617E6")
+_IID_IAudioEndpointVolume = _GUID.from_string("5CDF2C82-841E-4546-9722-0CF74078229A")
+_PKEY_AUDIO_ENDPOINT_FORM_FACTOR = _PROPERTYKEY(
+    _GUID.from_string("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"),
+    0,
+)
+_CLSCTX_ALL = 23
+_E_RENDER = 0
+_E_CONSOLE = 0
+_STGM_READ = 0
+
+
+def _vtable_func(ptr: ctypes.c_void_p, index: int, restype, *argtypes):
+    vtable = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    proto = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)
+    return proto(vtable[index])
+
+
+def _com_release(ptr: ctypes.c_void_p | None) -> None:
+    if ptr and ptr.value:
+        try:
+            release = _vtable_func(ptr, 2, ctypes.c_ulong)
+            release(ptr)
+        except Exception:
+            pass
+
+
+class _WindowsComEndpointBackend:
+    """Minimal pure-ctypes WASAPI IAudioEndpointVolume backend (Windows 10/11)."""
+
+    def _with_endpoint(self, fn):
+        ole32 = ctypes.windll.ole32
+        coinit_hr = ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
+        did_init = coinit_hr in (0, 1)  # S_OK or S_FALSE
+        enumerator = ctypes.c_void_p()
+        device = ctypes.c_void_p()
+        volume = ctypes.c_void_p()
+        try:
+            hr = ole32.CoCreateInstance(
+                ctypes.byref(_CLSID_MMDeviceEnumerator),
+                None,
+                _CLSCTX_ALL,
+                ctypes.byref(_IID_IMMDeviceEnumerator),
+                ctypes.byref(enumerator),
+            )
+            if hr != 0 or not enumerator.value:
+                return None
+
+            # IMMDeviceEnumerator::GetDefaultAudioEndpoint (vtable idx 4)
+            get_default = _vtable_func(
+                enumerator,
+                4,
+                ctypes.c_long,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            hr = get_default(enumerator, _E_RENDER, _E_CONSOLE, ctypes.byref(device))
+            if hr != 0 or not device.value:
+                return None
+
+            # IMMDevice::Activate (vtable idx 3)
+            activate = _vtable_func(
+                device,
+                3,
+                ctypes.c_long,
+                ctypes.POINTER(_GUID),
+                ctypes.c_uint32,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            hr = activate(
+                device,
+                ctypes.byref(_IID_IAudioEndpointVolume),
+                _CLSCTX_ALL,
+                None,
+                ctypes.byref(volume),
+            )
+            if hr != 0 or not volume.value:
+                return None
+
+            return fn(device, volume, ole32)
+        except Exception:
+            logger.debug("Windows COM audio endpoint call failed", exc_info=True)
+            return None
+        finally:
+            _com_release(volume)
+            _com_release(device)
+            _com_release(enumerator)
+            if did_init:
+                try:
+                    ole32.CoUninitialize()
+                except Exception:
+                    pass
+
+    def get_snapshot(self) -> EndpointSnapshot | None:
+        def _read(device, volume, ole32):
+            # IMMDevice::GetId (vtable idx 5)
+            id_ptr = ctypes.c_wchar_p()
+            get_id = _vtable_func(device, 5, ctypes.c_long, ctypes.POINTER(ctypes.c_wchar_p))
+            endpoint_id = ""
+            if get_id(device, ctypes.byref(id_ptr)) == 0 and id_ptr.value:
+                endpoint_id = str(id_ptr.value)
+                ole32.CoTaskMemFree(id_ptr)
+
+            # IAudioEndpointVolume::GetMute (vtable idx 15)
+            muted_val = ctypes.c_int(0)
+            get_mute = _vtable_func(volume, 15, ctypes.c_long, ctypes.POINTER(ctypes.c_int))
+            if get_mute(volume, ctypes.byref(muted_val)) != 0:
+                return None
+
+            # IAudioEndpointVolume::GetMasterVolumeLevelScalar (vtable idx 9)
+            vol_val = ctypes.c_float(0.0)
+            get_vol = _vtable_func(volume, 9, ctypes.c_long, ctypes.POINTER(ctypes.c_float))
+            if get_vol(volume, ctypes.byref(vol_val)) != 0:
+                return None
+
+            is_headphone = False
+            prop_store = ctypes.c_void_p()
+            try:
+                # IMMDevice::OpenPropertyStore (vtable idx 4)
+                open_props = _vtable_func(
+                    device,
+                    4,
+                    ctypes.c_long,
+                    ctypes.c_uint32,
+                    ctypes.POINTER(ctypes.c_void_p),
+                )
+                if open_props(device, _STGM_READ, ctypes.byref(prop_store)) == 0 and prop_store.value:
+                    pv = _PROPVARIANT()
+                    # IPropertyStore::GetValue (vtable idx 5)
+                    get_value = _vtable_func(
+                        prop_store,
+                        5,
+                        ctypes.c_long,
+                        ctypes.POINTER(_PROPERTYKEY),
+                        ctypes.POINTER(_PROPVARIANT),
+                    )
+                    if get_value(prop_store, ctypes.byref(_PKEY_AUDIO_ENDPOINT_FORM_FACTOR), ctypes.byref(pv)) == 0:
+                        if pv.uintVal in (_FORM_FACTOR_HEADPHONES, _FORM_FACTOR_HEADSET):
+                            is_headphone = True
+            except Exception:
+                pass
+            finally:
+                _com_release(prop_store)
+
+            return EndpointSnapshot(
+                endpoint_id=endpoint_id,
+                muted=bool(muted_val.value),
+                volume=max(0.0, min(1.0, float(vol_val.value))),
+                is_headphone=is_headphone,
+            )
+
+        return self._with_endpoint(_read)
+
+    def set_mute(self, muted: bool) -> bool:
+        def _write(_device, volume, _ole32):
+            # IAudioEndpointVolume::SetMute (vtable idx 14)
+            fn = _vtable_func(volume, 14, ctypes.c_long, ctypes.c_int, ctypes.c_void_p)
+            return fn(volume, 1 if muted else 0, None) == 0
+
+        return bool(self._with_endpoint(_write))
+
+    def set_volume(self, level: float) -> bool:
+        clamped = max(0.0, min(1.0, float(level)))
+
+        def _write(_device, volume, _ole32):
+            # IAudioEndpointVolume::SetMasterVolumeLevelScalar (vtable idx 7)
+            fn = _vtable_func(volume, 7, ctypes.c_long, ctypes.c_float, ctypes.c_void_p)
+            return fn(volume, ctypes.c_float(clamped), None) == 0
+
+        return bool(self._with_endpoint(_write))
+
+
+def default_state_path() -> Path:
+    return Path.home() / ".pockethid" / STATE_FILENAME
+
+
+class AudioDuckManager:
+    """Thread-safe lease-based audio muter/ducker with crash recovery."""
+
+    def __init__(
+        self,
+        *,
+        backend: EndpointBackend | None = None,
+        state_path: Path | None = None,
+    ) -> None:
+        self._backend: EndpointBackend = backend if backend is not None else _build_windows_backend()
+        self._state_path: Path = state_path if state_path is not None else default_state_path()
+        self._lock = threading.Lock()
+        self._leases: set[str] = set()
+        self._saved: dict | None = None
+
+    @property
+    def is_active(self) -> bool:
+        with self._lock:
+            return self._saved is not None
+
+    def _write_state_file(self, data: dict) -> None:
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self._state_path)
+        except Exception:
+            logger.debug("Failed to persist audio duck recovery state", exc_info=True)
+
+    def _remove_state_file(self) -> None:
+        try:
+            if self._state_path.exists():
+                self._state_path.unlink()
+        except Exception:
+            logger.debug("Failed to remove audio duck recovery state", exc_info=True)
+
+    def _restore_from_record(self, record: dict, *, context: str) -> bool:
+        """Restore endpoint only if it is the same device and untouched by the user."""
+        cur = self._backend.get_snapshot()
+        if cur is None:
+            return False
+
+        saved_id = str(record.get("endpoint_id", ""))
+        if saved_id and cur.endpoint_id != saved_id:
+            logger.info(
+                "Audio duck (%s): default endpoint changed (%s -> %s); skipping restore",
+                context,
+                saved_id,
+                cur.endpoint_id,
+            )
+            return False
+
+        applied_mode = str(record.get("applied_mode", ""))
+        prev_muted = bool(record.get("prev_muted", False))
+        prev_volume = float(record.get("prev_volume", 1.0))
+        applied_volume = float(record.get("applied_volume", prev_volume))
+
+        if prev_muted:
+            # Never unmute a speaker that was already muted beforehand.
+            return False
+
+        if applied_mode == "mute":
+            if not cur.muted:
+                logger.info("Audio duck (%s): user unmuted manually; respecting change", context)
+                return False
+            return self._backend.set_mute(False)
+
+        if applied_mode == "duck":
+            if abs(cur.volume - applied_volume) > VOLUME_EPSILON:
+                logger.info(
+                    "Audio duck (%s): user changed volume manually (%.2f vs %.2f); respecting change",
+                    context,
+                    cur.volume,
+                    applied_volume,
+                )
+                return False
+            return self._backend.set_volume(prev_volume)
+
+        return False
+
+    def recover_stale_state(self) -> bool:
+        """Recover audio left muted/ducked by a previous crashed process."""
+        with self._lock:
+            if self._saved is not None or not self._state_path.exists():
+                return False
+            try:
+                record = json.loads(self._state_path.read_text(encoding="utf-8"))
+            except Exception:
+                self._remove_state_file()
+                return False
+            if not isinstance(record, dict):
+                self._remove_state_file()
+                return False
+            restored = self._restore_from_record(record, context="crash-recovery")
+            self._remove_state_file()
+            return restored
+
+    def acquire(
+        self,
+        lease: str,
+        *,
+        mode: str = "keep",
+        exclude_headphones: bool = True,
+    ) -> bool:
+        """Acquire a named capture lease and apply mute/duck on the first lease.
+
+        Returns True if audio is actively muted/ducked after this call.
+        """
+        norm_mode = (mode or "keep").strip().lower()
+        with self._lock:
+            self._leases.add(lease)
+            if self._saved is not None:
+                return True
+            if norm_mode not in ("duck", "mute"):
+                return False
+
+            snap = self._backend.get_snapshot()
+            if snap is None:
+                return False
+            if exclude_headphones and snap.is_headphone:
+                logger.debug("Audio duck skipped: active output is headphones/headset")
+                return False
+            if snap.muted:
+                # Already muted before capture started; never touch or unmute later.
+                return False
+
+            record = {
+                "endpoint_id": snap.endpoint_id,
+                "prev_muted": snap.muted,
+                "prev_volume": snap.volume,
+                "applied_mode": norm_mode,
+                "applied_muted": False,
+                "applied_volume": snap.volume,
+                "pid": os.getpid(),
+                "created_at": time.time(),
+            }
+
+            if norm_mode == "mute":
+                record["applied_muted"] = True
+                self._write_state_file(record)
+                if not self._backend.set_mute(True):
+                    self._remove_state_file()
+                    return False
+                self._saved = record
+                return True
+
+            # norm_mode == "duck"
+            if snap.volume <= DUCK_TARGET_VOLUME + 1e-6:
+                # Already at or below 10%; keep as-is.
+                return False
+            record["applied_volume"] = DUCK_TARGET_VOLUME
+            self._write_state_file(record)
+            if not self._backend.set_volume(DUCK_TARGET_VOLUME):
+                self._remove_state_file()
+                return False
+            self._saved = record
+            return True
+
+    def release(self, lease: str) -> bool:
+        """Release a named lease; restores audio only when the last lease exits.
+
+        Returns True if audio was restored.
+        """
+        with self._lock:
+            self._leases.discard(lease)
+            if self._leases or self._saved is None:
+                return False
+            record = self._saved
+            self._saved = None
+            restored = self._restore_from_record(record, context="release")
+            self._remove_state_file()
+            return restored
+
+    def release_all(self) -> bool:
+        """Force-release all leases (e.g. during graceful shutdown)."""
+        with self._lock:
+            self._leases.clear()
+            if self._saved is None:
+                return False
+            record = self._saved
+            self._saved = None
+            restored = self._restore_from_record(record, context="shutdown")
+            self._remove_state_file()
+            return restored

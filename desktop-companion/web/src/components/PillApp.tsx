@@ -13,6 +13,7 @@ import {
   PinOff,
   Settings,
   Square,
+  VolumeX,
   Wifi,
   X,
   Zap,
@@ -178,6 +179,8 @@ export function PillApp() {
               ev.pending_confirm_label !== undefined
                 ? ev.pending_confirm_label
                 : prev.pending_confirm_label,
+            audio_ducked:
+              ev.audio_ducked !== undefined ? ev.audio_ducked : prev.audio_ducked,
           }));
         } else if (msg.event === 'status_snapshot' && msg.data && typeof msg.data === 'object') {
           const payload = msg.data as Record<string, unknown>;
@@ -387,6 +390,17 @@ export function PillApp() {
                 </>
               )}
             </button>
+
+            {status.audio_ducked && (
+              <span
+                role="status"
+                aria-label="Đang tạm tắt loa máy tính khi ghi âm"
+                title="Đang tạm tắt / giảm âm lượng loa PC khi ghi âm"
+                className="w-6 h-8 rounded-md bg-amber-950/70 border border-amber-500/50 text-amber-300 inline-flex items-center justify-center shrink-0"
+              >
+                <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+            )}
 
             <button
               type="button"

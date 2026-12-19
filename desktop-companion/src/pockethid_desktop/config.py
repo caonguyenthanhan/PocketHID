@@ -29,6 +29,10 @@ RECOMMENDED_TINY_AI_MODELS: tuple[str, ...] = (
     TINY_AI_SMALL_MODEL,
     TINY_AI_MEDIUM_MODEL,
 )
+AUDIO_DUCK_MODES: frozenset[str] = frozenset({"keep", "duck", "mute"})
+DEFAULT_AUDIO_DUCK_MODE: str = "keep"
+DEFAULT_AUDIO_DUCK_EXCLUDE_HEADPHONES: bool = True
+
 DEFAULT_TINY_AI_MODE: str = "off"
 DEFAULT_TINY_AI_MODEL: str = TINY_AI_SMALL_MODEL
 
@@ -202,6 +206,8 @@ class DesktopConfig:
     live_type_enabled: bool = True
     tiny_ai_mode: str = DEFAULT_TINY_AI_MODE
     tiny_ai_model: str = TINY_AI_SMALL_MODEL
+    audio_duck_mode: str = DEFAULT_AUDIO_DUCK_MODE
+    audio_duck_exclude_headphones: bool = DEFAULT_AUDIO_DUCK_EXCLUDE_HEADPHONES
     show_floating_pill: bool = True
     bluetooth_bridge_enabled: bool = True
     lan_enabled: bool = True
@@ -288,6 +294,11 @@ class DesktopConfig:
                 f"tiny_ai_model must be a string, got {type(self.tiny_ai_model).__name__}."
             )
         self.tiny_ai_model = self.tiny_ai_model.strip()
+        if not isinstance(self.audio_duck_mode, str):
+            raise ValueError(
+                f"audio_duck_mode must be a string, got {type(self.audio_duck_mode).__name__}."
+            )
+        self.audio_duck_mode = self.audio_duck_mode.strip().lower()
         self.lan_bind_host = self.lan_bind_host.strip()
         self.lan_token = self.lan_token.strip()
         self.api_base_url = self.api_base_url.strip().rstrip("/")
@@ -358,6 +369,7 @@ class DesktopConfig:
             "append_trailing_space",
             "live_type_enabled",
             "agent_ai_fallback",
+            "audio_duck_exclude_headphones",
             "glossary_enabled",
             "domain_context_enabled",
             "show_floating_pill",
@@ -373,6 +385,11 @@ class DesktopConfig:
             )
         if not self.tiny_ai_model:
             raise ValueError("tiny_ai_model must not be empty.")
+        if self.audio_duck_mode not in AUDIO_DUCK_MODES:
+            raise ValueError(
+                f"audio_duck_mode must be one of {sorted(AUDIO_DUCK_MODES)}, "
+                f"got {self.audio_duck_mode!r}."
+            )
         if not self.lan_bind_host:
             raise ValueError("lan_bind_host must not be empty.")
         if not (

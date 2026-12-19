@@ -3,6 +3,7 @@ export type CaptureMode = 'dictation' | 'agent';
 export type MicSource = 'auto' | 'phone' | 'pc';
 export type LanguageCode = 'vi' | 'en' | 'auto';
 export type TinyAiMode = 'off' | 'format' | 'polish';
+export type AudioDuckMode = 'keep' | 'duck' | 'mute';
 export type PairingMode = 'android' | 'iphone';
 export type PhoneTransport = 'bluetooth' | 'lan' | '';
 
@@ -51,6 +52,7 @@ export interface DesktopStatus {
   message?: string;
   error?: string;
   live_caption?: string;
+  audio_ducked?: boolean;
 }
 
 export interface DesktopConfigPayload {
@@ -65,6 +67,8 @@ export interface DesktopConfigPayload {
   tiny_ai_mode: TinyAiMode;
   tiny_ai_model: string;
   agent_ai_fallback: boolean;
+  audio_duck_mode?: AudioDuckMode;
+  audio_duck_exclude_headphones?: boolean;
   startup_enabled?: boolean;
   hotkey?: string;
   agent_hotkey?: string;
@@ -217,6 +221,7 @@ export interface ControllerSseEvent {
   capture_mode?: CaptureMode;
   pending_confirm_label?: string;
   live_caption?: string;
+  audio_ducked?: boolean;
   mic_busy?: boolean;
 }
 
