@@ -13,9 +13,9 @@ Tài liệu chi tiết đi kèm [README.md](../README.md) nhằm so sánh trung 
 | **Gõ trực tiếp tại con trỏ (Live-Type)** | ✅ **Có** (mở khóa ĐT & iPhone PWA) | ✅ Có | ⚠️ Chủ yếu chốt sau khi nhả phím | ⚠️ Chờ dịch xong mới đổ vào ô chat |
 | **Biến điện thoại thành Mic gần miệng** | ✅ **Có (Bluetooth không cần Wi-Fi + khóa màn hình)** | ❌ Phụ thuộc mic laptop xa/ồn quạt | ❌ Chủ yếu dùng mic laptop | ❌ Phụ thuộc mic máy tính |
 | **Điều khiển PC bằng giọng nói (Agent `⚡` + Phím tắt + Chuột)** | ✅ **Mạnh nhất:** `Win+V`, `Ctrl+C/V/Z`, `Shift+Enter`, xóa ×N, Touchpad & BT HID | ❌ Rất hạn chế | ❌ Chỉ tập trung soạn thảo chữ | ❌ Không bấm phím tắt hệ thống |
-| **Quyền riêng tư (Offline)** | ✅ **100% cục bộ** (Mic PC / Khóa màn hình / Tiny LLM) | ❌ Đẩy audio lên Microsoft Cloud | ⚠️ Cloud mặc định (Superwhisper có local trên Mac) | ❌ Đẩy audio lên Cloud |
+| **Quyền riêng tư (Offline)** | ✅ **Mặc định cục bộ trên PC** (tùy chọn tự bật API tương thích OpenAI) | ❌ Đẩy audio lên Microsoft Cloud | ⚠️ Cloud mặc định (Superwhisper có local trên Mac) | ❌ Đẩy audio lên Cloud |
 | **Chế độ dừng ghi âm (Human Control)** | ✅ **Tùy chọn `1.5s / 3s / 5s / Thủ công`** | ❌ Tự ngắt cứng | ✅ Giữ phím / thả phím | ⚠️ Tự ngắt theo dịch vụ |
-| **Chống mất bản ghi âm dài** | ✅ **Anti-Loss Vault 30 câu + tự chép Clipboard khi thiếu ô gõ** | ❌ Mất nếu quên chọn ô nhập | ✅ Có lịch sử | ❌ Mất nếu lỗi mạng |
+| **Chống mất văn bản dài** | ✅ **Anti-Loss Vault (30 đoạn văn bản đã phiên âm) + tự chép Clipboard khi thiếu ô gõ** | ❌ Mất nếu quên chọn ô nhập | ✅ Có lịch sử | ❌ Mất nếu lỗi mạng |
 | **Tiếng Việt pha tiếng Anh (VI+EN)** | ⚠️ **Khá → Tốt** (Google STT + Từ điển 0 ms; `PhoWhisper` thuần Việt dễ phiên âm từ Anh) | ⚠️ Khá (hay ngắt sớm, yếu từ chuyên ngành) | ✅ **Rất tốt** (model cloud lớn) | ✅ **Rất tốt** (model cloud lớn) |
 | **Độ trễ đoạn dài 30s (không GPU)** | ⚠️ Mở khóa: **tức thì** • Khóa màn hình (CPU): **~7–12s** | ✅ Nhanh (Cloud) | ✅ Rất nhanh (~0.5–1.5s, Cloud) | ✅ Nhanh (~1–2s, Cloud) |
 
