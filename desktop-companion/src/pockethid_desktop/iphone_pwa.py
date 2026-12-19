@@ -1067,14 +1067,28 @@ nav button.active {{
       }} else if (curVal.startsWith(sentRaw)) {{
         const remaining = curVal.slice(sentRaw.length).replace(/^\\s+/, "");
         voiceInput.value = remaining;
-        if (!remaining.trim()) pendingAutoSendAfterInFlight = false;
+        if (!remaining.trim()) {{
+          pendingAutoSendAfterInFlight = false;
+        }} else if (targetMode !== mode) {{
+          // P1-01 guard: never auto-send remaining text under a different mode than original
+          pendingAutoSendAfterInFlight = false;
+          showToast("Còn văn bản chờ — kiểm tra chế độ trước khi gửi");
+        }}
       }}
       lastPartialSent = "";
     }} catch (err) {{
       pendingAutoSendAfterInFlight = false;
-      failedDraft = {{ raw: sentRaw, text: sentText, mode: targetMode }};
+      const curOnErr = (voiceInput.value || "").trim();
+      if (!curOnErr) {{
+        // P1-02 guard: user cleared textarea while request was in flight -> never resurrect stale draft
+        failedDraft = null;
+      }} else {{
+        failedDraft = {{ raw: sentRaw, text: sentText, mode: targetMode }};
+      }}
       const msg = err && err.message ? String(err.message) : "";
-      if (msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
+      if (!curOnErr) {{
+        showToast("Gửi lỗi — ô nhập đang trống nên không giữ bản nháp");
+      }} else if (msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
         showToast("Gửi lỗi — bản nháp được giữ lại");
       }} else {{
         setConnState("disconnected");
@@ -1083,14 +1097,10 @@ nav button.active {{
     }} finally {{
       isSending = false;
       syncSendButton();
-      // If user typed new content while the previous send succeeded, arm timer for remaining text
-      if (!failedDraft && (voiceInput.value || "").trim() && pauseMs > 0 && connState !== "disconnected") {{
-        if (pendingAutoSendAfterInFlight) {{
-          pendingAutoSendAfterInFlight = false;
-          schedulePauseTimer(pauseMs);
-        }} else {{
-          schedulePauseTimer(pauseMs);
-        }}
+      // Only re-arm auto-send if remaining text belongs to the active mode (P1-01 guard)
+      if (!failedDraft && (voiceInput.value || "").trim() && pauseMs > 0 && connState !== "disconnected" && targetMode === mode) {{
+        pendingAutoSendAfterInFlight = false;
+        schedulePauseTimer(pauseMs);
       }} else {{
         pendingAutoSendAfterInFlight = false;
       }}
@@ -1110,6 +1120,10 @@ nav button.active {{
     if (!val.trim()) {{
       lastPartialSent = "";
       pendingAutoSendAfterInFlight = false;
+      if (failedDraft && !isSending) {{
+        failedDraft = null;
+        syncSendButton();
+      }}
       return;
     }}
     if (isSending) {{

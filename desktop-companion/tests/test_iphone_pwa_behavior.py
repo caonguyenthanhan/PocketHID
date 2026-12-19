@@ -302,6 +302,64 @@ function createHarness(initialPause = '0', hash = '#token=testtok1234567890') {
     results.p103bRemainingAfterRetry = h.getEl('voiceInput').value;
   }
 
+  // 8. Review b15858e P1-01: Send A (dictation) -> type B -> A 500 -> switch to Agent -> Retry A
+  //    A sends to /inject/text, AND B MUST NOT get auto-sent as an Agent command!
+  {
+    const h = createHarness('1500');
+    await h.flushMicrotasks(12);
+    let failA;
+    h.setFetchImpl(() => new Promise((resolve) => {
+      failA = () => resolve({
+        status: 500, ok: false, json: async () => ({ ok: false, error: 'err' }),
+      });
+    }));
+    h.getEl('voiceInput').value = 'Câu A';
+    const pA = h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    h.getEl('voiceInput').value = 'Câu A Câu B';
+    await h.getEl('voiceInput').dispatch('input');
+    failA();
+    await pA;
+    await h.flushMicrotasks(4);
+    await h.getEl('modeAgentBtn').dispatch('click');
+    const retryIdx = h.fetchCalls.length;
+    h.setFetchImpl(async () => ({
+      status: 200, ok: true, json: async () => ({ ok: true, action: 'text' }),
+    }));
+    await h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(4);
+    results.b15858eP101RetryUrl = h.fetchCalls[retryIdx] ? h.fetchCalls[retryIdx].url : null;
+    results.b15858eP101RemainingB = h.getEl('voiceInput').value;
+    results.b15858eP101AutoTimersForB = h.activeTimerDelays().filter((d) => d === 1500).length;
+  }
+
+  // 9. Review b15858e P1-02: Send command A -> delete with keyboard while in flight -> A 500 -> Retry
+  //    Input is empty so Retry MUST NOT resurrect and execute stale command A!
+  {
+    const h = createHarness('0');
+    await h.flushMicrotasks(12);
+    await h.getEl('modeAgentBtn').dispatch('click');
+    let failA;
+    h.setFetchImpl(() => new Promise((resolve) => {
+      failA = () => resolve({
+        status: 500, ok: false, json: async () => ({ ok: false, error: 'err' }),
+      });
+    }));
+    h.getEl('voiceInput').value = 'đóng cửa sổ';
+    const pA = h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    h.getEl('voiceInput').value = '';
+    await h.getEl('voiceInput').dispatch('input');
+    failA();
+    await pA;
+    await h.flushMicrotasks(4);
+    const beforeRetry = h.fetchCalls.length;
+    await h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(4);
+    results.b15858eP102ExtraFetchOnEmptyRetry = h.fetchCalls.length - beforeRetry;
+    results.b15858eP102RetryBtnLabel = h.getEl('sendNowLabel').textContent;
+  }
+
   console.log(JSON.stringify(results));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -362,3 +420,12 @@ def test_iphone_pwa_state_transitions(tmp_path: Path) -> None:
     assert data["p103bTimersAfter500"] == 0
     assert data["p103bRetryText"] == "Câu A"
     assert data["p103bRemainingAfterRetry"] == "Câu B"
+
+    # 8. Review b15858e P1-01: Retry A after switching to Agent sends A to /inject/text, no Agent auto-send for B
+    assert data["b15858eP101RetryUrl"] == "/inject/text"
+    assert data["b15858eP101RemainingB"] == "Câu B"
+    assert data["b15858eP101AutoTimersForB"] == 0
+
+    # 9. Review b15858e P1-02: deleting text while in flight prevents stale Retry from executing command A
+    assert data["b15858eP102ExtraFetchOnEmptyRetry"] == 0
+    assert data["b15858eP102RetryBtnLabel"] == "Chạy lệnh"
