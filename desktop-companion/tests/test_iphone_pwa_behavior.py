@@ -418,6 +418,69 @@ function createHarness(initialPause = '0', hash = '#token=testtok1234567890') {
       : null;
   }
 
+  // 12. Review 4b0411e P1 (HTTP 200): Auto-send 1500ms -> send "xuống hàng" -> type "x" -> backspace "x"
+  //     Deleting appended "x" does NOT touch the sent prefix -> HTTP 200 consumes "xuống hàng" cleanly, 0 dup timers!
+  {
+    const h = createHarness('1500');
+    await h.flushMicrotasks(12);
+    await h.getEl('modeAgentBtn').dispatch('click');
+    let resolveA;
+    h.setFetchImpl(() => new Promise((resolve) => {
+      resolveA = () => resolve({
+        status: 200, ok: true, json: async () => ({ ok: true, action: 'agent_executed', summary: 'Enter' }),
+      });
+    }));
+    const inp = h.getEl('voiceInput');
+    inp.value = 'xuống hàng';
+    const pA = h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    inp.value = 'xuống hàngx';
+    inp.selectionStart = 11;
+    inp.selectionEnd = 11;
+    await inp.dispatch('input');
+    await inp.dispatch('beforeinput', { inputType: 'deleteContentBackward' });
+    inp.value = 'xuống hàng';
+    inp.selectionStart = 10;
+    inp.selectionEnd = 10;
+    await inp.dispatch('input');
+    resolveA();
+    await pA;
+    await h.flushMicrotasks(4);
+    results.review4b0411e200Remaining = inp.value;
+    results.review4b0411e200AutoTimers = h.activeTimerDelays().filter((d) => d === 1500).length;
+  }
+
+  // 13. Review 4b0411e P1 (HTTP 500): Auto-send 1500ms -> send "xuống hàng" -> type "x" -> backspace "x" -> 500
+  //     MUST NEVER auto-schedule retry after failure!
+  {
+    const h = createHarness('1500');
+    await h.flushMicrotasks(12);
+    await h.getEl('modeAgentBtn').dispatch('click');
+    let failA;
+    h.setFetchImpl(() => new Promise((resolve) => {
+      failA = () => resolve({
+        status: 500, ok: false, json: async () => ({ ok: false, error: 'boom' }),
+      });
+    }));
+    const inp = h.getEl('voiceInput');
+    inp.value = 'xuống hàng';
+    const pA = h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    inp.value = 'xuống hàngx';
+    inp.selectionStart = 11;
+    inp.selectionEnd = 11;
+    await inp.dispatch('input');
+    await inp.dispatch('beforeinput', { inputType: 'deleteContentBackward' });
+    inp.value = 'xuống hàng';
+    inp.selectionStart = 10;
+    inp.selectionEnd = 10;
+    await inp.dispatch('input');
+    failA();
+    await pA;
+    await h.flushMicrotasks(4);
+    results.review4b0411e500AutoTimers = h.activeTimerDelays().filter((d) => d === 1500).length;
+  }
+
   console.log(JSON.stringify(results));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -493,3 +556,10 @@ def test_iphone_pwa_state_transitions(tmp_path: Path) -> None:
 
     # 11. Review 3b95c64 P1 (HTTP 500): clearing & retyping same prefix sends new draft, NOT stale command
     assert data["draftIdentity500SentText"] == "xuống hàng không gửi"
+
+    # 12. Review 4b0411e P1 (HTTP 200): typing & deleting "x" after sent prefix never duplicates execution
+    assert data["review4b0411e200Remaining"] == ""
+    assert data["review4b0411e200AutoTimers"] == 0
+
+    # 13. Review 4b0411e P1 (HTTP 500): failed request NEVER auto-schedules retry timer
+    assert data["review4b0411e500AutoTimers"] == 0

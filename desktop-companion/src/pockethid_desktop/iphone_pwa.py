@@ -1040,6 +1040,7 @@ nav button.active {{
     }};
     inFlightDraft = activeDraft;
     isSending = true;
+    let requestSucceeded = false;
     pendingAutoSendAfterInFlight = false;
     syncSendButton();
     try {{
@@ -1072,6 +1073,7 @@ nav button.active {{
           showToast("Đã gửi đến máy tính");
         }}
       }}
+      requestSucceeded = true;
       failedDraft = null;
       if (activeDraft.replaced) {{
         // Draft was cleared or replaced while request was in flight: keep new draft completely intact
@@ -1124,8 +1126,16 @@ nav button.active {{
       inFlightDraft = null;
       isSending = false;
       syncSendButton();
-      // Only re-arm auto-send if remaining text belongs to the active mode (P1-01 guard)
-      if (!failedDraft && (voiceInput.value || "").trim() && pauseMs > 0 && connState !== "disconnected" && targetMode === mode) {{
+      // NEVER auto-retry after failure or auto-send replaced drafts (prevents duplicate execution).
+      if (
+        requestSucceeded &&
+        !activeDraft.replaced &&
+        !failedDraft &&
+        (voiceInput.value || "").trim() &&
+        pauseMs > 0 &&
+        connState !== "disconnected" &&
+        targetMode === mode
+      ) {{
         pendingAutoSendAfterInFlight = false;
         schedulePauseTimer(pauseMs);
       }} else {{
@@ -1136,15 +1146,20 @@ nav button.active {{
 
   voiceInput.addEventListener("beforeinput", (ev) => {{
     if (!inFlightDraft || inFlightDraft.replaced) return;
+    const prefixLen = inFlightDraft.raw.length;
     const start = (typeof voiceInput.selectionStart === "number") ? voiceInput.selectionStart : null;
+    const end = (typeof voiceInput.selectionEnd === "number") ? voiceInput.selectionEnd : start;
     const inputType = (ev && typeof ev.inputType === "string") ? ev.inputType : "";
-    if (
-      (start !== null && start < inFlightDraft.raw.length) ||
-      inputType.startsWith("delete") ||
-      inputType === "insertReplacementText" ||
+    const touchesPrefix =
+      start !== null && (
+        start < prefixLen ||
+        (inputType === "deleteContentBackward" && start === end && start <= prefixLen)
+      );
+    const ambiguousReplace =
       inputType === "historyUndo" ||
-      inputType === "historyRedo"
-    ) {{
+      inputType === "historyRedo" ||
+      (start === null && (inputType.startsWith("delete") || inputType === "insertReplacementText"));
+    if (touchesPrefix || ambiguousReplace) {{
       inFlightDraft.replaced = true;
       draftId += 1;
     }}
