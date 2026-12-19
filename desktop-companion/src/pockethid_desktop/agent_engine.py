@@ -167,7 +167,7 @@ _YELLOW_CHORDS: frozenset[frozenset[str]] = frozenset(
 _PHONETIC_PHRASE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?<!\w)(?:phím\s+)?(?:cửa\s+sổ\s+)?(?:windows|window|win\s+đô|uyn\s+đô|uyn|win)(?!\w)", re.IGNORECASE), " win "),
     (re.compile(r"(?<!\w)(?:phím\s+)?(?:control|côn\s+trôn|căn\s+trôn|cần\s+trôn|con\s+trol|kân\s+trôn|ctrl)(?!\w)", re.IGNORECASE), " ctrl "),
-    (re.compile(r"(?<!\w)(?:phím\s+)?(?:shift|síp|xíp|sếp)(?!\w)", re.IGNORECASE), " shift "),
+    (re.compile(r"(?<!\w)(?:phím\s+)?(?:shift|síp|xíp|sip|xip|sếp)(?!\w)", re.IGNORECASE), " shift "),
     (re.compile(r"(?<!\w)(?:phím\s+)?(?:alt|ôn)(?!\w)", re.IGNORECASE), " alt "),
     (re.compile(r"(?<!\w)(?:vê\s+kép|vê\s+đúp|đúp\s+bờ\s+liu)(?!\w)", re.IGNORECASE), " w "),
     (re.compile(r"(?<!\w)(?:e\s+rờ|a\s+rờ)(?!\w)", re.IGNORECASE), " r "),
@@ -1061,8 +1061,8 @@ def _try_parse_spoken_hotkey(clause: str) -> tuple[str, ...] | None:
     if not raw_tokens:
         return None
 
-    # Drop filler words inside spoken chord like "và" / "với" / "phím"
-    filtered = [t for t in raw_tokens if t not in {"và", "với", "phím", "tổ", "hợp", "bấm", "nhấn", "mở"}]
+    # Drop filler words inside spoken chord like "và" / "với" / "phím" / "nút"
+    filtered = [t for t in raw_tokens if t not in {"và", "với", "phím", "nút", "tổ", "hợp", "bấm", "nhấn", "mở"}]
     if not filtered or len(filtered) > 4:
         return None
 
@@ -1112,7 +1112,7 @@ def _try_parse_toneless_hotkey(toneless_clause: str) -> tuple[str, ...] | None:
         return None
 
     # Drop toneless filler tokens inside chords (note: 'to hop' is already removed above)
-    filtered = [t for t in raw_tokens if t not in {"va", "voi", "phim", "hop", "bam", "nhan", "mo"}]
+    filtered = [t for t in raw_tokens if t not in {"va", "voi", "phim", "nut", "hop", "bam", "nhan", "mo"}]
     if not filtered or len(filtered) > 4:
         return None
 
@@ -1284,8 +1284,15 @@ class AgentCommandEngine:
                 summary="",
             )
 
+        # Strip Whisper trailing ellipsis hallucination tail (e.g. "sip inter. of.........")
+        cleaned_raw = re.sub(
+            r"\.+\s*(?:[a-zA-Z]{1,3}\s*)?\.{2,}\s*$",
+            ".",
+            raw_text.strip(),
+        )
+
         # 0. Tier-Red safety guard on raw utterance ALWAYS runs first
-        text_safety, blocked_reason = classify_text_safety(raw_text)
+        text_safety, blocked_reason = classify_text_safety(cleaned_raw)
         if text_safety == AgentSafetyLevel.RED:
             return AgentPlan(
                 raw_text=raw_text,
@@ -1298,14 +1305,14 @@ class AgentCommandEngine:
 
         # 1. Try full utterance first (in case a macro or intent contains 'rồi'),
         #    then split chained clauses ("chọn hết rồi sao chép rồi chuyển cửa sổ rồi dán")
-        full_match = self._match_single_clause(raw_text)
+        full_match = self._match_single_clause(cleaned_raw)
         planned_steps: list[AgentStep] = []
         used_tier = "tier1_instant"
 
         if full_match is not None:
             planned_steps, used_tier = full_match
         else:
-            clauses = [c.strip() for c in _CHAIN_SPLIT_RE.split(raw_text.strip()) if c.strip()]
+            clauses = [c.strip() for c in _CHAIN_SPLIT_RE.split(cleaned_raw) if c.strip()]
             if len(clauses) > 1:
                 chain_ok = True
                 for clause in clauses[:MAX_CHAIN_STEPS]:

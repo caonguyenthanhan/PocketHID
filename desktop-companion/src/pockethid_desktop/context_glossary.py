@@ -73,6 +73,12 @@ DEFAULT_USER_ALIASES: dict[str, str] = {
     "bị up a": "PWA",
     "pê đúp a": "PWA",
     "pô két": "PocketHID",
+    "tini ai": "Tiny AI",
+    "thanh tát ba": "thanh taskbar",
+    "quý ghệ": "widget",
+    "nút lu": "nút Lưu",
+    "cái lốc": "cái log",
+    "độ chính xét": "độ chính xác",
 }
 
 # Negative Vietnamese compound-word guards so short aliases never corrupt normal prose

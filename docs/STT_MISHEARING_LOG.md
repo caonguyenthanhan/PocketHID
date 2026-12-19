@@ -1,0 +1,50 @@
+# STT Mishearing Log & Tiny AI Evaluation Dataset
+
+Tài liệu ghi nhận **dữ liệu thực tế** từ `~/.pockethid/desktop.log` và `~/.pockethid/recent_transcripts.json` để:
+1. Tối ưu từ điển/glossary tất định (`0 ms`, `0 MB RAM`) trước khi tăng tải LLM.
+2. Làm bằng chứng đo đạc trước khi quyết định bật hoặc nâng cấp **Tiny AI** (đánh đổi tốc độ/RAM lấy độ chính xác).
+
+## Cấu hình máy khi ghi nhận (2026-12-20 02:00–02:06)
+
+| Thông số | Giá trị thực tế |
+|---|---|
+| Mô hình STT | `mad1999/pho-whisper-small-ct2` (offline local cache) |
+| Ngôn ngữ | `vi` |
+| `tiny_ai_mode` | **`off`** (`ai_edited=False` ở mọi lần đọc) |
+| `tiny_ai_model` | `jncraton/Qwen2.5-0.5B-Instruct-ct2-int8` (chưa kích hoạt) |
+| Nguồn thu | `phone` (lock-screen raw PCM stream 16 kHz) |
+| `agent_ai_fallback` | `True` |
+| Độ trễ STT thực đo | `2.34s – 5.07s` cho audio `2.50s – 26.38s` |
+
+## Bảng đối chiếu log thực tế vs. ý định người dùng
+
+### A. Lệnh Agent (`desktop.log`)
+
+| Thời gian | Log thực tế | Trạng thái cũ | Ý định | Phân loại | Xử lý |
+|---|---|---|---|---|---|
+| 02:00:44 | `xuống hàng.` | `EXECUTED -> Enter` | Enter | OK | Đã khớp |
+| 02:00:55 | `sip inter. of.........` | `UNMATCHED` | `Shift+Enter` | Whisper hallucination tail + phonetic | Đã cắt đuôi `. <1-3 chữ>...` + thêm `sip`/`inter` |
+| 02:03:41 | `hoàn tác.` | `EXECUTED -> Ctrl+Z` | Undo | OK | Đã khớp |
+| 02:04:20 | `sip inter. of.........` | `UNMATCHED` | `Shift+Enter` | Lặp lại cùng mẫu lỗi | Đã sửa |
+| 02:04:29 | `nhấn nút sếp và nút inter.` | `UNMATCHED` | `Shift+Enter` | Từ đệm tự nhiên (`nút`) + phonetic | Đã thêm `nút`/`nut` vào filler set |
+
+### B. Dictation (`recent_transcripts.json`)
+
+| Thời gian | Văn bản STT raw | Từ/cụm nghe nhầm → Ý đúng | Loại lỗi | Quy tắc an toàn |
+|---|---|---|---|---|
+| 02:01:26 | `có vẻ hệ thống azern hiện tại vẫn đang chưa kìm đắm ví dụ như klopp là tôi đã nói là sếp inter và hệ thống azern hiện tại chưa có like option.` | `azern` → `Agent`<br>`like option` → `Live Caption`<br>`sếp inter` → `Shift+Enter` | Thuật ngữ VI+EN | Thêm glossary đa từ / alias rõ nghĩa (`b7d352f`) |
+| 02:02:23 | `có thể game nút ghi âm ... trên thanh tát ba góc bên tai trái nơi mà các cái quý ghệ mặc định của windows đang ở.` | `thanh tát ba` → `thanh taskbar`<br>`quý ghệ` → `widget`<br>`game` → `ghim` *(mơ hồ)* | Thuật ngữ + đồng âm | Chỉ thêm `thanh tát ba`, `quý ghệ`; **không** map global `game` |
+| 02:03:27 *(đã Undo)* | `ờ tại trang cài đặt của ứng dụng android ờ cái nút blue ... bấm nút lu ...` | `nút lu` → `nút Lưu`<br>`nút blue` → `nút Lưu` *(mơ hồ với màu blue)* | Đồng âm + ngữ cảnh UI | Chỉ thêm `nút lu` → `nút Lưu` |
+| 02:04:03 | `cái nút lu trong trang cài đặt chưa có hiển thị là đã có sự thay đổi chưa được lu ...` | `nút lu` → `nút Lưu`<br>`được lu` → `được lưu` *(ngắn, dễ va chạm)* | Đồng âm | Đã thêm `nút lu` → `nút Lưu` |
+| 02:05:46 | `và bạn nhớ ghi và xem lại cái lốc ... tối u từ điển cho tini ai ... độ chính xét.` | `cái lốc` → `cái log`<br>`tini ai` → `Tiny AI`<br>`độ chính xét` → `độ chính xác` | Thuật ngữ + gần âm | Đã thêm cả 3 vào `DEFAULT_USER_ALIASES` |
+
+## Nhận định ban đầu về Tiny AI
+
+1. **Hiện tại chưa thể đánh giá Tiny AI yếu hay mạnh**, vì trên máy đang để `tiny_ai_mode = off` (`ai_edited=False` 100%).
+2. **Nhóm lỗi sửa tốt nhất bằng luật/từ điển (`0 ms`):** `azern`, `like option`, `tini ai`, `thanh tát ba`, `quý ghệ`, `nút lu`, `cái lốc`, `độ chính xét`, `sip inter. of.........`, `nhấn nút sếp và nút inter.`.
+3. **Nhóm lỗi cần ngữ cảnh câu (ứng viên thật cho Tiny AI):**
+   - `game` vs `ghim` (chỉ biết là `ghim` nhờ đi với `nút ghi âm` / `taskbar`).
+   - `blue` vs `Lưu` (chỉ biết là `Lưu` nhờ đi với `nút` / `trang cài đặt`).
+   - `tối u` → `tối ưu`, `chưa kìm đắm` → ý định gần đúng trong câu.
+   - Rút bỏ từ đệm nói (`ờ`) và lặp từ (`tini ai tini ai ai`).
+4. **Bước đo tiếp theo trước khi nâng model lớn hơn:** Bật thử `tiny_ai_mode = format` (hoặc `polish`) với model sẵn có `Qwen2.5-0.5B-Instruct-ct2-int8` trong vài phiên sử dụng thật, so sánh **độ trễ cộng thêm** và **số lỗi ngữ cảnh sửa đúng / sửa sai** trên chính các câu trong file này.
