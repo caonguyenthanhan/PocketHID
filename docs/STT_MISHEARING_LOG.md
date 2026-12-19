@@ -27,6 +27,7 @@ Tài liệu ghi nhận **dữ liệu thực tế** từ `~/.pockethid/desktop.lo
 | 02:03:41 | `hoàn tác.` | `EXECUTED -> Ctrl+Z` | Undo | OK | Đã khớp |
 | 02:04:20 | `sip inter. of.........` | `UNMATCHED` | `Shift+Enter` | Lặp lại cùng mẫu lỗi | Đã sửa |
 | 02:04:29 | `nhấn nút sếp và nút inter.` | `UNMATCHED` | `Shift+Enter` | Từ đệm tự nhiên (`nút`) + phonetic | Đã thêm `nút`/`nut` vào filler set |
+| 02:06:04 | `cận tình về.` | `UNMATCHED` | `Ctrl+V` | Phonetic (`cận tình` → `ctrl`) | Đã thêm `can\s+tinh` vào toneless regex |
 
 ### B. Dictation (`recent_transcripts.json`)
 

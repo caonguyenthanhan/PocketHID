@@ -60,6 +60,129 @@ const TINY_AI_MODES: Array<{ value: TinyAiMode; label: string }> = [
   { value: 'polish', label: 'Biên tập câu mượt mà' },
 ];
 
+interface ModelSpec {
+  id: string;
+  speed: string;
+  ram: string;
+  accuracy: string;
+  bestFor: string;
+}
+
+const WHISPER_MODEL_SPECS: ModelSpec[] = [
+  {
+    id: 'mad1999/pho-whisper-small-ct2',
+    speed: 'Nhanh (~2–5s)',
+    ram: '~0.5 GB',
+    accuracy: 'Tốt (chuyên VI)',
+    bestFor: 'Mặc định cân bằng nhất cho laptop & tiếng Việt hằng ngày.',
+  },
+  {
+    id: 'mad1999/pho-whisper-medium-ct2',
+    speed: 'Trung bình',
+    ram: '~1.5 GB',
+    accuracy: 'Rất tốt (VI)',
+    bestFor: 'Ưu tiên chuẩn dấu câu/từ địa phương, máy có RAM ≥ 16 GB.',
+  },
+  {
+    id: 'mad1999/pho-whisper-large-ct2',
+    speed: 'Chậm trên CPU',
+    ram: '~3.0 GB',
+    accuracy: 'Cao nhất (VI)',
+    bestFor: 'Máy có GPU rời, cần độ chính xác tiếng Việt tối đa.',
+  },
+  {
+    id: 'large-v3-turbo',
+    speed: 'Khá nhanh (GPU)',
+    ram: '~1.8 GB',
+    accuracy: 'Rất tốt (VI+EN)',
+    bestFor: 'Đọc xen nhiều tiếng Anh kỹ thuật khi có GPU.',
+  },
+  {
+    id: 'large-v3',
+    speed: 'Chậm',
+    ram: '~3.2 GB',
+    accuracy: 'Cao nhất (Đa ngữ)',
+    bestFor: 'Đa ngôn ngữ chất lượng cao trên máy mạnh.',
+  },
+  {
+    id: 'medium',
+    speed: 'Trung bình',
+    ram: '~1.5 GB',
+    accuracy: 'Khá (Đa ngữ)',
+    bestFor: 'Dùng song ngữ đều giữa VI và EN trên CPU khá.',
+  },
+  {
+    id: 'small',
+    speed: 'Nhanh',
+    ram: '~0.5 GB',
+    accuracy: 'Trung bình',
+    bestFor: 'Đọc tiếng Anh nhiều trên laptop văn phòng.',
+  },
+  {
+    id: 'base',
+    speed: 'Rất nhanh',
+    ram: '~0.25 GB',
+    accuracy: 'Cơ bản',
+    bestFor: 'Máy yếu, chỉ cần ghi chú nhanh hoặc lệnh ngắn.',
+  },
+];
+
+const TINY_AI_MODEL_SPECS: ModelSpec[] = [
+  {
+    id: 'jncraton/Qwen2.5-0.5B-Instruct-ct2-int8',
+    speed: 'Nhanh (~0.3–1s)',
+    ram: '~0.5 GB',
+    accuracy: 'Cơ bản',
+    bestFor: 'Thử nghiệm định dạng dấu câu ít tốn tài nguyên.',
+  },
+  {
+    id: 'jncraton/Qwen2.5-1.5B-Instruct-ct2-int8',
+    speed: 'Trung bình (~1–3s)',
+    ram: '~1.5 GB',
+    accuracy: 'Khá hơn (ngữ cảnh)',
+    bestFor: 'Sửa từ đồng âm theo ngữ cảnh câu khi máy còn dư RAM.',
+  },
+];
+
+const FEATURE_GUIDE_ROWS: Array<{
+  name: string;
+  recommended: string;
+  recommendedTone: 'success' | 'idle';
+  whenToDisable: string;
+}> = [
+  {
+    name: 'Live-Type (Chữ theo giọng nói)',
+    recommended: 'Nên BẬT',
+    recommendedTone: 'success',
+    whenToDisable:
+      'Khi gõ vào IDE/form dễ nhảy con trỏ. Lưu ý: chế độ thu âm thô khóa màn hình (PCM) cần đợi nói xong mới giải mã Whisper.',
+  },
+  {
+    name: 'Khẩu lệnh dấu câu',
+    recommended: 'Nên BẬT',
+    recommendedTone: 'success',
+    whenToDisable: 'Khi đang đọc nội dung tự nhiên có nhắc đúng từ "phẩy", "chấm", "xuống dòng".',
+  },
+  {
+    name: 'Thêm khoảng trắng cuối câu',
+    recommended: 'Nên BẬT',
+    recommendedTone: 'success',
+    whenToDisable: 'Khi đọc mã code, URL, email hoặc tự nối chữ thủ công.',
+  },
+  {
+    name: 'Tiny AI (Biên tập sau STT)',
+    recommended: 'TẮT mặc định',
+    recommendedTone: 'idle',
+    whenToDisable: 'Tắt khi cần tốc độ tối đa, máy ít RAM hoặc đang chạy pin. Nên bật "format" trước khi thử "polish".',
+  },
+  {
+    name: 'AI dự phòng cho Agent',
+    recommended: 'Nên BẬT',
+    recommendedTone: 'success',
+    whenToDisable: 'Khi chỉ dùng tổ hợp phím cố định và muốn phản hồi 0 ms không qua mô hình.',
+  },
+];
+
 function extractModelLists(models?: AvailableModels | string[]): {
   sttModels: string[];
   tinyAiModels: string[];
@@ -127,6 +250,8 @@ export function VoiceAiTab({
   const tinyChoices = tinyAiModels.includes(tinyAiModel)
     ? tinyAiModels
     : [tinyAiModel, ...tinyAiModels];
+  const selectedWhisperSpec = WHISPER_MODEL_SPECS.find((m) => m.id === whisperModel);
+  const selectedTinySpec = TINY_AI_MODEL_SPECS.find((m) => m.id === tinyAiModel);
 
   const isDirty =
     micSource !== config.mic_source ||
@@ -299,6 +424,47 @@ export function VoiceAiTab({
                     </option>
                   ))}
                 </select>
+                {selectedWhisperSpec && (
+                  <p className="mt-1.5 text-xs text-muted leading-snug">
+                    <span className="font-semibold text-ink-body">{selectedWhisperSpec.speed}</span>
+                    {' · '}RAM {selectedWhisperSpec.ram}
+                    {' · '}Độ chính xác: {selectedWhisperSpec.accuracy}
+                    {' — '}
+                    {selectedWhisperSpec.bestFor}
+                  </p>
+                )}
+                <details className="mt-2 rounded-lg border border-line-subtle bg-surface2/60 px-3 py-2">
+                  <summary className="cursor-pointer text-xs font-medium text-ink-body select-none">
+                    So sánh nhanh thông số các mô hình STT
+                  </summary>
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-line-subtle text-muted">
+                          <th className="py-1 pr-2 font-semibold">Mô hình</th>
+                          <th className="py-1 pr-2 font-semibold">Tốc độ</th>
+                          <th className="py-1 pr-2 font-semibold">RAM</th>
+                          <th className="py-1 pr-2 font-semibold">Chính xác</th>
+                          <th className="py-1 font-semibold">Phù hợp</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line-subtle">
+                        {WHISPER_MODEL_SPECS.map((spec) => (
+                          <tr
+                            key={spec.id}
+                            className={spec.id === whisperModel ? 'bg-selected/50 font-medium text-ink' : 'text-ink-body'}
+                          >
+                            <td className="py-1 pr-2 font-mono whitespace-nowrap">{spec.id}</td>
+                            <td className="py-1 pr-2 whitespace-nowrap">{spec.speed}</td>
+                            <td className="py-1 pr-2 whitespace-nowrap">{spec.ram}</td>
+                            <td className="py-1 pr-2 whitespace-nowrap">{spec.accuracy}</td>
+                            <td className="py-1">{spec.bestFor}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
               </div>
 
               <div>
@@ -413,6 +579,15 @@ export function VoiceAiTab({
                   </select>
                 </div>
               </div>
+              {selectedTinySpec && (
+                <p className="text-xs text-muted leading-snug">
+                  <span className="font-semibold text-ink-body">{selectedTinySpec.speed}</span>
+                  {' · '}RAM {selectedTinySpec.ram}
+                  {' · '}Chất lượng: {selectedTinySpec.accuracy}
+                  {' — '}
+                  {selectedTinySpec.bestFor}
+                </p>
+              )}
 
               <div className="pt-2 border-t border-line-subtle">
                 <Toggle
@@ -426,6 +601,34 @@ export function VoiceAiTab({
           </Card>
         </div>
       </div>
+
+      <Card
+        title="Gợi ý Bật / Tắt tối ưu"
+        subtitle="Tổng hợp thiết lập khuyên dùng và thời điểm nên tắt từng tính năng."
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-line-subtle text-muted">
+                <th className="py-2 pr-3 font-semibold">Tính năng</th>
+                <th className="py-2 pr-3 font-semibold whitespace-nowrap">Khuyến nghị</th>
+                <th className="py-2 font-semibold">Khi nào nên tắt / Lưu ý</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line-subtle">
+              {FEATURE_GUIDE_ROWS.map((row) => (
+                <tr key={row.name} className="text-ink-body">
+                  <td className="py-2 pr-3 font-medium text-ink whitespace-nowrap">{row.name}</td>
+                  <td className="py-2 pr-3 whitespace-nowrap">
+                    <Badge tone={row.recommendedTone}>{row.recommended}</Badge>
+                  </td>
+                  <td className="py-2 leading-snug">{row.whenToDisable}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
 
       <div
         role="region"

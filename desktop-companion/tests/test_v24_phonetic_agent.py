@@ -78,6 +78,7 @@ def test_intent_tables_have_no_conflicting_toneless_collisions() -> None:
         ("cân trên c", [("ctrl", "c")]),
         ("cân tôi xê", [("ctrl", "c")]),
         ("cân tôi v", [("ctrl", "v")]),
+        ("cận tình về.", [("ctrl", "v")]),
         ("sếp inter", [("shift", "enter")]),
         ("shift inter", [("shift", "enter")]),
         ("xíp in tơ", [("shift", "enter")]),

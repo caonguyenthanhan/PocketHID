@@ -857,7 +857,7 @@ _TONELESS_PHONETIC_PHRASE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] 
     ),
     (
         re.compile(
-            r"(?<!\w)(?:phim\s+)?(?:control|ctrl|can\s+trol|con\s+trol|can\s+tron|con\s+tron|con\s+tro|khon\s+tro|can\s+tren|can\s+toi|can\s+cho|con\s+cho)(?!\w)"
+            r"(?<!\w)(?:phim\s+)?(?:control|ctrl|can\s+trol|con\s+trol|can\s+tron|con\s+tron|con\s+tro|khon\s+tro|can\s+tren|can\s+toi|can\s+tinh|can\s+cho|con\s+cho)(?!\w)"
         ),
         " ctrl ",
     ),
