@@ -729,14 +729,22 @@ def test_three_device_unplugged_a_keeps_recovery_while_muting_b(tmp_path: Path) 
     assert backend.devices["spk-b"].muted is False
     assert state_file.exists()
 
-    # 5. Simulate restart while A is still unplugged, then reconnect A -> A recovers cleanly!
-    mgr2 = AudioDuckManager(backend=backend, state_path=state_file)
-    assert mgr2.recover_stale_state() is False
-    assert state_file.exists()
-
+    # 5. Reconnect A while B is actively recording -> recover_inactive_pending()
+    #    MUST restore A without unmuting B!
+    assert mgr.acquire("pc", mode="mute") is True
+    assert backend.devices["spk-b"].muted is True
     backend.unplugged.discard("spk-a")
-    assert mgr2.recover_stale_state() is True
+    assert mgr.recover_inactive_pending() is True
     assert backend.devices["spk-a"].muted is False
+    assert backend.devices["spk-b"].muted is True  # Active B untouched!
+    assert state_file.exists()
+    saved_after = json.loads(state_file.read_text(encoding="utf-8"))
+    assert "spk-a" not in saved_after["records"]
+    assert "spk-b" in saved_after["records"]
+
+    # 6. Finish recording on B -> B restores cleanly and file disappears
+    assert mgr.release("pc") is True
+    assert backend.devices["spk-b"].muted is False
     assert not state_file.exists()
 
 

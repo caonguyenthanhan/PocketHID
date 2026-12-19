@@ -476,10 +476,13 @@ class AudioDuckManager:
 
         return False, True
 
-    def _restore_pending_locked(self, *, context: str) -> bool:
+    def _restore_pending_locked(self, *, context: str, skip_active: bool = False) -> bool:
         any_restored = False
         remaining: dict[str, dict] = {}
         for ep_id, record in list(self._pending_records.items()):
+            if skip_active and ep_id in self._active_endpoints:
+                remaining[ep_id] = record
+                continue
             restored, should_delete = self._restore_from_record(record, context=context)
             if restored:
                 any_restored = True
@@ -488,6 +491,20 @@ class AudioDuckManager:
         self._pending_records = remaining
         self._persist_records_locked(self._pending_records)
         return any_restored
+
+    def recover_inactive_pending(self) -> bool:
+        """Restore only pending endpoints that are NOT currently active in this session.
+
+        Safe to call while another endpoint (e.g. Speaker B) is actively muted/ducked
+        for an ongoing recording session.
+        """
+        with self._lock:
+            if not self._pending_records:
+                return False
+            return self._restore_pending_locked(
+                context="inactive-pending-recovery",
+                skip_active=True,
+            )
 
     def recover_stale_state(self) -> bool:
         """Recover audio left muted/ducked by a previous crashed process."""
