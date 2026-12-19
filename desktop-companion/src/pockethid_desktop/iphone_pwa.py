@@ -730,7 +730,8 @@ nav button.active {{
   let dragLocked = false;
   let connState = "waiting";
   let isSending = false;
-  let lastSendFailed = false;
+  let failedDraft = null; // {{ raw: string, text: string, mode: "dictation" | "agent" }} | null
+  let pendingAutoSendAfterInFlight = false;
 
   const $ = (id) => document.getElementById(id);
   const deviceMeta = $("deviceMeta");
@@ -747,6 +748,7 @@ nav button.active {{
   const modeAgentBtn = $("modeAgentBtn");
   const sendNowBtn = $("sendNowBtn");
   const sendNowLabel = $("sendNowLabel");
+  const clearBtn = $("clearBtn");
   const confirmBar = $("confirmBar");
   const confirmLabel = $("confirmLabel");
   const authModal = $("authModal");
@@ -758,19 +760,47 @@ nav button.active {{
   const glossaryMeta = $("glossaryMeta");
   const saveGlossaryBtn = $("saveGlossaryBtn");
 
+  function clearPauseTimer() {{
+    if (pauseTimer !== null) {{
+      clearTimeout(pauseTimer);
+      pauseTimer = null;
+    }}
+  }}
+
+  function schedulePauseTimer(delayMs) {{
+    clearPauseTimer();
+    if (delayMs > 0 && connState !== "disconnected" && !failedDraft && (voiceInput.value || "").trim()) {{
+      pauseTimer = setTimeout(() => {{
+        pauseTimer = null;
+        if (isSending) {{
+          pendingAutoSendAfterInFlight = true;
+          return;
+        }}
+        commitCurrentInput();
+      }}, delayMs);
+    }}
+  }}
+
   function syncSendButton() {{
     const defaultLabel = mode === "agent" ? "Chạy lệnh" : "Gửi đến máy tính";
+    const retryLabel = failedDraft
+      ? (failedDraft.mode === "agent" ? "Thử lại lệnh" : "Thử lại gửi văn bản")
+      : defaultLabel;
     if (isSending) {{
       sendNowBtn.disabled = true;
+      clearBtn.disabled = true;
       sendNowLabel.textContent = "Đang gửi...";
     }} else if (connState === "disconnected") {{
       sendNowBtn.disabled = true;
-      sendNowLabel.textContent = lastSendFailed ? "Thử lại khi có mạng" : defaultLabel;
-    }} else if (lastSendFailed) {{
+      clearBtn.disabled = false;
+      sendNowLabel.textContent = failedDraft ? "Thử lại khi có mạng" : defaultLabel;
+    }} else if (failedDraft) {{
       sendNowBtn.disabled = false;
-      sendNowLabel.textContent = "Thử lại";
+      clearBtn.disabled = false;
+      sendNowLabel.textContent = retryLabel;
     }} else {{
       sendNowBtn.disabled = false;
+      clearBtn.disabled = false;
       sendNowLabel.textContent = defaultLabel;
     }}
   }}
@@ -976,25 +1006,33 @@ nav button.active {{
   }}
 
   async function commitCurrentInput() {{
-    clearTimeout(pauseTimer);
-    pauseTimer = null;
-    if (isSending) return;
+    clearPauseTimer();
+    if (isSending) {{
+      pendingAutoSendAfterInFlight = true;
+      return;
+    }}
+    const retryDraft = failedDraft;
+    const targetMode = retryDraft ? retryDraft.mode : mode;
+    const sentRaw = retryDraft ? retryDraft.raw : (voiceInput.value || "");
+    const sentText = retryDraft ? retryDraft.text : sentRaw.trim();
+    if (!sentText) return;
+
     if (connState === "disconnected") {{
-      lastSendFailed = Boolean((voiceInput.value || "").trim());
+      if (!failedDraft) {{
+        failedDraft = {{ raw: sentRaw, text: sentText, mode: targetMode }};
+      }}
       syncSendButton();
       showToast("Mất kết nối — đã giữ bản nháp");
       return;
     }}
-    const rawVal = voiceInput.value || "";
-    const text = rawVal.trim();
-    if (!text) return;
 
     isSending = true;
+    pendingAutoSendAfterInFlight = false;
     syncSendButton();
     try {{
       let res = null;
-      if (mode === "agent") {{
-        res = await api("/agent/execute", "POST", {{ text }});
+      if (targetMode === "agent") {{
+        res = await api("/agent/execute", "POST", {{ text: sentText }});
         if (!res || res.ok === false) {{
           throw new Error((res && res.error) || "send_failed");
         }}
@@ -1011,7 +1049,7 @@ nav button.active {{
           showToast("Chưa hiểu lệnh");
         }}
       }} else {{
-        res = await api("/inject/text", "POST", {{ text, auto_commands: true }});
+        res = await api("/inject/text", "POST", {{ text: sentText, auto_commands: true }});
         if (!res || res.ok === false) {{
           throw new Error((res && res.error) || "send_failed");
         }}
@@ -1021,16 +1059,20 @@ nav button.active {{
           showToast("Đã gửi đến máy tính");
         }}
       }}
-      lastSendFailed = false;
+      failedDraft = null;
       const curVal = voiceInput.value || "";
-      if (curVal.trim() === text) {{
+      if (curVal.trim() === sentText) {{
         voiceInput.value = "";
-      }} else if (curVal.startsWith(rawVal)) {{
-        voiceInput.value = curVal.slice(rawVal.length).replace(/^\s+/, "");
+        pendingAutoSendAfterInFlight = false;
+      }} else if (curVal.startsWith(sentRaw)) {{
+        const remaining = curVal.slice(sentRaw.length).replace(/^\\s+/, "");
+        voiceInput.value = remaining;
+        if (!remaining.trim()) pendingAutoSendAfterInFlight = false;
       }}
       lastPartialSent = "";
     }} catch (err) {{
-      lastSendFailed = true;
+      pendingAutoSendAfterInFlight = false;
+      failedDraft = {{ raw: sentRaw, text: sentText, mode: targetMode }};
       const msg = err && err.message ? String(err.message) : "";
       if (msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
         showToast("Gửi lỗi — bản nháp được giữ lại");
@@ -1041,37 +1083,56 @@ nav button.active {{
     }} finally {{
       isSending = false;
       syncSendButton();
+      // If user typed new content while the previous send succeeded, arm timer for remaining text
+      if (!failedDraft && (voiceInput.value || "").trim() && pauseMs > 0 && connState !== "disconnected") {{
+        if (pendingAutoSendAfterInFlight) {{
+          pendingAutoSendAfterInFlight = false;
+          schedulePauseTimer(pauseMs);
+        }} else {{
+          schedulePauseTimer(pauseMs);
+        }}
+      }} else {{
+        pendingAutoSendAfterInFlight = false;
+      }}
     }}
   }}
 
   voiceInput.addEventListener("input", () => {{
     const val = voiceInput.value || "";
-    clearTimeout(pauseTimer);
-    if (lastSendFailed) {{
-      lastSendFailed = false;
-      syncSendButton();
+    clearPauseTimer();
+    if (failedDraft && !isSending) {{
+      // User edited text after failure: clear stale retry binding so edited content uses current mode
+      if (val !== failedDraft.raw) {{
+        failedDraft = null;
+        syncSendButton();
+      }}
     }}
     if (!val.trim()) {{
       lastPartialSent = "";
+      pendingAutoSendAfterInFlight = false;
+      return;
+    }}
+    if (isSending) {{
+      pendingAutoSendAfterInFlight = pauseMs > 0;
       return;
     }}
     if (connState !== "disconnected") {{
       sendPartialThrottled(val);
     }}
-    if (pauseMs > 0 && connState !== "disconnected") {{
-      pauseTimer = setTimeout(() => {{ commitCurrentInput(); }}, pauseMs);
-    }}
+    schedulePauseTimer(pauseMs);
   }});
 
   sendNowBtn.addEventListener("click", () => commitCurrentInput());
-  $("clearBtn").addEventListener("click", () => {{
-    clearTimeout(pauseTimer);
+  clearBtn.addEventListener("click", () => {{
+    if (isSending) return;
+    clearPauseTimer();
+    pendingAutoSendAfterInFlight = false;
     voiceInput.value = "";
     lastPartialSent = "";
-    lastSendFailed = false;
+    failedDraft = null;
     syncSendButton();
     api("/phone/status", "POST", {{ state: "idle", partial_text: "" }}).catch(() => {{}});
-    showToast("Đã hủy");
+    showToast("Đã xóa bản nháp");
   }});
 
   pauseSelect.value = String(pauseMs);
@@ -1080,9 +1141,11 @@ nav button.active {{
     const parsed = Number(pauseSelect.value);
     pauseMs = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
     try {{ localStorage.setItem(PAUSE_KEY, String(pauseMs)); }} catch (_e) {{}}
-    if (pauseMs === 0) {{
-      clearTimeout(pauseTimer);
-      pauseTimer = null;
+    clearPauseTimer();
+    if (pauseMs > 0 && (voiceInput.value || "").trim() && connState !== "disconnected" && !failedDraft) {{
+      schedulePauseTimer(pauseMs);
+    }} else if (pauseMs === 0) {{
+      pendingAutoSendAfterInFlight = false;
     }}
     updateVoiceCopy();
   }});

@@ -332,7 +332,7 @@ private fun PortraitGamepadLayout(
         val maxByW = ((innerW - 16.dp) / 2f).coerceAtLeast(96.dp)
         val maxByH = ((innerH - 130.dp) / 2f).coerceAtLeast(96.dp)
         val controlSize = minOf(maxByW, maxByH, 136.dp)
-        val faceButtonSize = (controlSize * 0.31f).coerceIn(30.dp, 42.dp)
+        val faceButtonSize = (controlSize * 0.31f).coerceIn(32.dp, 42.dp)
         val bumperW = ((innerW - 40.dp) * 0.19f).coerceIn(54.dp, 72.dp)
         val triggerW = ((innerW - 40.dp) * 0.24f).coerceIn(66.dp, 88.dp)
 

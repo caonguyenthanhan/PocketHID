@@ -1,13 +1,16 @@
-"""Behavioral regression tests for iPhone Safari PWA JavaScript (`iphone_pwa.py`).
+"""Behavioral & state-transition regression tests for iPhone Safari PWA (`iphone_pwa.py`).
 
 Executes the real inline `<script>` extracted from ``render_iphone_pwa_html()``
-inside Node.js with mocked DOM + fetch + fake timers to verify:
-1. Draft text is NEVER cleared when sending fails or network disconnects.
-2. Send button is disabled while disconnected and while a request is in flight
-   (preventing duplicate sends).
-3. Agent mode respects the user's exact selected auto-send delay (1.5s, 3.0s, 5.0s)
-   instead of silently capping it to 1100ms.
-4. Default mode is manual (`0`) and does NOT auto-send.
+inside Node.js with mocked DOM + fetch + fake timers covering:
+1. Draft preserved on network failure, send disabled while disconnected, zero extra fetches.
+2. Double-click while in flight sends exactly 1 request; draft cleared ONLY on 2xx.
+3. Agent mode respects exact selected pause delay (1.5s, 3.0s, 5.0s); manual (0) schedules none.
+4. P1-01: Changing pauseSelect during countdown cancels old timer and arms the new delay.
+5. P1-02: Switching from Dictation -> Agent after HTTP 500 keeps Retry bound to `/inject/text`.
+6. P1-03a: Typing sentence B while A is slow keeps B after A succeeds AND re-arms B's auto-send timer.
+7. P1-03b: Typing sentence B while A returns HTTP 500 does NOT auto-send A+B; Retry sends ONLY A
+   and preserves B in the textarea once A succeeds.
+8. P2-01: Clear/Cancel button is disabled while in flight and never emits "Đã hủy" / wipes draft.
 """
 
 from __future__ import annotations
@@ -35,39 +38,36 @@ const fs = require('fs');
 const vm = require('vm');
 const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
 
-function createHarness(initialMode = 'dictation', initialPause = '0', hash = '#token=testtok1234567890') {
+function createHarness(initialPause = '0', hash = '#token=testtok1234567890') {
   const elements = new Map();
-  const makeEl = (id) => {
-    const el = {
-      id,
-      value: '',
-      textContent: '',
-      placeholder: '',
-      disabled: false,
-      className: '',
-      checked: false,
-      dataset: { pc: 'DEMO-PC', version: '3.0.0' },
-      _listeners: {},
-      classList: {
-        _set: new Set(),
-        add(c) { this._set.add(c); },
-        remove(c) { this._set.delete(c); },
-        contains(c) { return this._set.has(c); },
-      },
-      attributes: {},
-      setAttribute(k, v) { this.attributes[k] = v; },
-      addEventListener(type, fn) {
-        (this._listeners[type] = this._listeners[type] || []).push(fn);
-      },
-      dispatch(type) {
-        const list = this._listeners[type] || [];
-        return Promise.all(list.map((fn) => fn({ target: this, preventDefault() {} })));
-      },
-      querySelectorAll() { return []; },
-      setPointerCapture() {},
-    };
-    return el;
-  };
+  const makeEl = (id) => ({
+    id,
+    value: '',
+    textContent: '',
+    placeholder: '',
+    disabled: false,
+    className: '',
+    checked: false,
+    dataset: { pc: 'DEMO-PC', version: '3.0.0' },
+    _listeners: {},
+    classList: {
+      _set: new Set(),
+      add(c) { this._set.add(c); },
+      remove(c) { this._set.delete(c); },
+      contains(c) { return this._set.has(c); },
+    },
+    attributes: {},
+    setAttribute(k, v) { this.attributes[k] = v; },
+    addEventListener(type, fn) {
+      (this._listeners[type] = this._listeners[type] || []).push(fn);
+    },
+    dispatch(type) {
+      const list = this._listeners[type] || [];
+      return Promise.all(list.map((fn) => fn({ target: this, preventDefault() {} })));
+    },
+    querySelectorAll() { return []; },
+    setPointerCapture() {},
+  });
   const getEl = (id) => {
     if (!elements.has(id)) elements.set(id, makeEl(id));
     return elements.get(id);
@@ -75,7 +75,6 @@ function createHarness(initialMode = 'dictation', initialPause = '0', hash = '#t
 
   let timerSeq = 1;
   const timers = new Map();
-  const scheduledDelays = [];
   const fetchCalls = [];
   let fetchImpl = async () => ({
     status: 200,
@@ -87,23 +86,11 @@ function createHarness(initialMode = 'dictation', initialPause = '0', hash = '#t
   if (initialPause !== null) store.set('pockethid_pause_ms', String(initialPause));
 
   const sandbox = {
-    console,
-    Date,
-    Number,
-    String,
-    Boolean,
-    Set,
-    Map,
-    Error,
-    Promise,
-    JSON,
-    URLSearchParams,
-    encodeURIComponent,
-    decodeURIComponent,
+    console, Date, Number, String, Boolean, Set, Map, Error, Promise, JSON,
+    URLSearchParams, encodeURIComponent, decodeURIComponent,
     setTimeout(fn, delay) {
       const id = timerSeq++;
-      timers.set(id, { fn, delay });
-      scheduledDelays.push(delay);
+      timers.set(id, { id, fn, delay });
       return id;
     },
     clearTimeout(id) { timers.delete(id); },
@@ -127,7 +114,7 @@ function createHarness(initialMode = 'dictation', initialPause = '0', hash = '#t
       hidden: false,
     },
     fetch(url, opts) {
-      fetchCalls.push({ url, opts });
+      fetchCalls.push({ url, body: opts && opts.body ? JSON.parse(opts.body) : null });
       return fetchImpl(url, opts);
     },
   };
@@ -138,19 +125,13 @@ function createHarness(initialMode = 'dictation', initialPause = '0', hash = '#t
   return {
     getEl,
     timers,
-    scheduledDelays,
     fetchCalls,
     setFetchImpl(fn) { fetchImpl = fn; },
+    activeTimerDelays() { return Array.from(timers.values()).map((t) => t.delay); },
     async flushMicrotasks(rounds = 8) {
       for (let i = 0; i < rounds; i++) {
         await new Promise((r) => setImmediate(r));
       }
-    },
-    fireTimer(id) {
-      const t = timers.get(id);
-      if (!t) return null;
-      timers.delete(id);
-      return t.fn();
     },
   };
 }
@@ -158,10 +139,10 @@ function createHarness(initialMode = 'dictation', initialPause = '0', hash = '#t
 (async () => {
   const results = {};
 
-  // 1. Draft preserved on network failure + send button disabled when disconnected
+  // 1. Draft preserved on network failure + send disabled when disconnected
   {
-    const h = createHarness('dictation', '0');
-    await h.flushMicrotasks(12); // initial /health succeeds -> connected
+    const h = createHarness('0');
+    await h.flushMicrotasks(12);
     h.setFetchImpl(async () => { throw new TypeError('Failed to fetch'); });
     h.getEl('voiceInput').value = 'Bản nháp quan trọng';
     await h.getEl('sendNowBtn').dispatch('click');
@@ -169,84 +150,156 @@ function createHarness(initialMode = 'dictation', initialPause = '0', hash = '#t
     results.draftAfterFail = h.getEl('voiceInput').value;
     results.sendDisabledWhenDisconnected = h.getEl('sendNowBtn').disabled;
     results.badgeAfterFail = h.getEl('connLabel').textContent;
-
-    // Attempting to send again while disconnected must keep draft & NOT call fetch
-    const callsBefore = h.fetchCalls.length;
+    const before = h.fetchCalls.length;
     await h.getEl('sendNowBtn').dispatch('click');
     await h.flushMicrotasks(4);
-    results.extraFetchWhileDisconnected = h.fetchCalls.length - callsBefore;
-    results.draftStillPreserved = h.getEl('voiceInput').value;
+    results.extraFetchWhileDisconnected = h.fetchCalls.length - before;
   }
 
-  // 2. Duplicate sends blocked while request is in flight + draft cleared ONLY after success
+  // 2. Duplicate sends blocked + P2-01 clearBtn disabled while in flight
   {
-    const h = createHarness('dictation', '0');
+    const h = createHarness('0');
     await h.flushMicrotasks(12);
     let resolveReq;
-    const beforeCalls = h.fetchCalls.length;
+    const before = h.fetchCalls.length;
     h.setFetchImpl(() => new Promise((resolve) => {
       resolveReq = () => resolve({
-        status: 200,
-        ok: true,
-        json: async () => ({ ok: true, action: 'text' }),
+        status: 200, ok: true, json: async () => ({ ok: true, action: 'text' }),
       });
     }));
     h.getEl('voiceInput').value = 'Câu đang gửi';
     const p1 = h.getEl('sendNowBtn').dispatch('click');
     await h.flushMicrotasks(2);
-    results.draftWhileInFlight = h.getEl('voiceInput').value;
     results.disabledWhileInFlight = h.getEl('sendNowBtn').disabled;
-    await h.getEl('sendNowBtn').dispatch('click'); // duplicate click
+    results.clearDisabledWhileInFlight = h.getEl('clearBtn').disabled;
+    await h.getEl('clearBtn').dispatch('click');
     await h.flushMicrotasks(2);
-    results.requestsSentForDoubleClick = h.fetchCalls.length - beforeCalls;
+    results.toastAfterBlockedClear = h.getEl('toast').textContent;
+    results.draftAfterBlockedClear = h.getEl('voiceInput').value;
+    await h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    results.requestsSentForDoubleClick = h.fetchCalls.length - before;
     resolveReq();
     await p1;
     await h.flushMicrotasks(4);
     results.draftAfterSuccess = h.getEl('voiceInput').value;
-    results.enabledAfterSuccess = !h.getEl('sendNowBtn').disabled;
+    results.clearEnabledAfterSuccess = !h.getEl('clearBtn').disabled;
   }
 
-  // 3. Agent mode respects exact selected pause delay (1500, 3000, 5000) and never caps to 1100
+  // 3. Agent respects exact pause delays & manual schedules 0 timers
   {
     results.agentDelays = {};
     for (const ms of [1500, 3000, 5000]) {
-      const h = createHarness('agent', String(ms));
+      const h = createHarness(String(ms));
       await h.flushMicrotasks(12);
       await h.getEl('modeAgentBtn').dispatch('click');
-      h.scheduledDelays.length = 0;
+      h.timers.clear();
       h.getEl('voiceInput').value = 'mở windows v';
       await h.getEl('voiceInput').dispatch('input');
-      const lastDelay = h.scheduledDelays[h.scheduledDelays.length - 1];
-      results.agentDelays[String(ms)] = lastDelay;
+      const delays = h.activeTimerDelays();
+      results.agentDelays[String(ms)] = delays[delays.length - 1];
     }
+    const hm = createHarness('0');
+    await hm.flushMicrotasks(12);
+    await hm.getEl('modeAgentBtn').dispatch('click');
+    hm.timers.clear();
+    hm.getEl('voiceInput').value = 'chọn tất cả';
+    await hm.getEl('voiceInput').dispatch('input');
+    results.manualAgentActiveTimers = hm.activeTimerDelays().length;
   }
 
-  // 4. Manual mode (0) does NOT schedule auto-send timer in Agent mode
+  // 4. P1-01: Changing pauseSelect during countdown cancels old timer & schedules new delay
   {
-    const h = createHarness('agent', '0');
+    const h = createHarness('1500');
     await h.flushMicrotasks(12);
     await h.getEl('modeAgentBtn').dispatch('click');
-    h.scheduledDelays.length = 0;
-    h.getEl('voiceInput').value = 'chọn tất cả';
+    h.timers.clear();
+    h.getEl('voiceInput').value = 'mở windows v';
     await h.getEl('voiceInput').dispatch('input');
-    results.manualAgentScheduledTimers = h.scheduledDelays.length;
+    const oldTimers = h.activeTimerDelays();
+    h.getEl('pauseSelect').value = '5000';
+    await h.getEl('pauseSelect').dispatch('change');
+    const newTimers = h.activeTimerDelays();
+    results.p101OldTimers = oldTimers;
+    results.p101NewTimers = newTimers;
   }
 
-  // 5. Draft preserved on HTTP 500 (stays retryable with "Thử lại" button)
+  // 5. P1-02: Dictation HTTP 500 -> switch to Agent tab -> Retry MUST call /inject/text!
   {
-    const h = createHarness('dictation', '0');
+    const h = createHarness('0');
     await h.flushMicrotasks(12);
     h.setFetchImpl(async () => ({
-      status: 500,
-      ok: false,
-      json: async () => ({ ok: false, error: 'server_error' }),
+      status: 500, ok: false, json: async () => ({ ok: false, error: 'boom' }),
     }));
-    h.getEl('voiceInput').value = 'Nội dung khi lỗi 500';
+    h.getEl('voiceInput').value = 'xóa 2 từ';
     await h.getEl('sendNowBtn').dispatch('click');
-    await h.flushMicrotasks(8);
-    results.draftAfter500 = h.getEl('voiceInput').value;
-    results.retryLabelAfter500 = h.getEl('sendNowLabel').textContent;
-    results.sendEnabledAfter500 = !h.getEl('sendNowBtn').disabled;
+    await h.flushMicrotasks(6);
+    await h.getEl('modeAgentBtn').dispatch('click');
+    results.p102RetryLabelOnAgentTab = h.getEl('sendNowLabel').textContent;
+
+    const beforeRetry = h.fetchCalls.length;
+    h.setFetchImpl(async () => ({
+      status: 200, ok: true, json: async () => ({ ok: true, action: 'text' }),
+    }));
+    await h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(6);
+    const retryCall = h.fetchCalls[beforeRetry];
+    results.p102RetryUrl = retryCall ? retryCall.url : null;
+  }
+
+  // 6. P1-03a: Slow A succeeds while B is typed -> B preserved & auto-send timer re-armed
+  {
+    const h = createHarness('1500');
+    await h.flushMicrotasks(12);
+    let resolveA;
+    h.setFetchImpl(() => new Promise((resolve) => {
+      resolveA = () => resolve({
+        status: 200, ok: true, json: async () => ({ ok: true, action: 'text' }),
+      });
+    }));
+    h.getEl('voiceInput').value = 'Câu A';
+    const pA = h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    h.timers.clear();
+    h.getEl('voiceInput').value = 'Câu A Câu B';
+    await h.getEl('voiceInput').dispatch('input');
+    resolveA();
+    await pA;
+    await h.flushMicrotasks(4);
+    results.p103aRemaining = h.getEl('voiceInput').value;
+    results.p103aRearmedTimers = h.activeTimerDelays();
+  }
+
+  // 7. P1-03b: Slow A fails (500) while B is typed -> NO auto-send, Retry sends ONLY A, keeps B
+  {
+    const h = createHarness('1500');
+    await h.flushMicrotasks(12);
+    let failA;
+    h.setFetchImpl(() => new Promise((resolve) => {
+      failA = () => resolve({
+        status: 500, ok: false, json: async () => ({ ok: false, error: 'err' }),
+      });
+    }));
+    h.getEl('voiceInput').value = 'Câu A';
+    const pA = h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    h.getEl('voiceInput').value = 'Câu A Câu B';
+    await h.getEl('voiceInput').dispatch('input');
+    failA();
+    await pA;
+    await h.flushMicrotasks(4);
+    results.p103bTimersAfter500 = h.activeTimerDelays().filter((d) => d === 1500).length;
+
+    const retryIdx = h.fetchCalls.length;
+    h.setFetchImpl(async () => ({
+      status: 200, ok: true, json: async () => ({ ok: true, action: 'text' }),
+    }));
+    await h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(4);
+    results.p103bRetryText = h.fetchCalls[retryIdx] && h.fetchCalls[retryIdx].body
+      ? h.fetchCalls[retryIdx].body.text
+      : null;
+    results.p103bRemainingAfterRetry = h.getEl('voiceInput').value;
   }
 
   console.log(JSON.stringify(results));
@@ -254,7 +307,7 @@ function createHarness(initialMode = 'dictation', initialPause = '0', hash = '#t
 """
 
 
-def test_iphone_pwa_draft_safety_and_agent_timer(tmp_path: Path) -> None:
+def test_iphone_pwa_state_transitions(tmp_path: Path) -> None:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
@@ -279,22 +332,33 @@ def test_iphone_pwa_draft_safety_and_agent_timer(tmp_path: Path) -> None:
     assert data["sendDisabledWhenDisconnected"] is True
     assert data["badgeAfterFail"] == "Mất kết nối"
     assert data["extraFetchWhileDisconnected"] == 0
-    assert data["draftStillPreserved"] == "Bản nháp quan trọng"
 
-    # 2. In-flight guard & clear ONLY after 2xx
-    assert data["draftWhileInFlight"] == "Câu đang gửi"
+    # 2. In-flight guard + P2-01 clearBtn disabled
     assert data["disabledWhileInFlight"] is True
+    assert data["clearDisabledWhileInFlight"] is True
+    assert data["toastAfterBlockedClear"] != "Đã xóa bản nháp"
+    assert data["draftAfterBlockedClear"] == "Câu đang gửi"
     assert data["requestsSentForDoubleClick"] == 1
     assert data["draftAfterSuccess"] == ""
-    assert data["enabledAfterSuccess"] is True
+    assert data["clearEnabledAfterSuccess"] is True
 
-    # 3. Exact pause delay respected in Agent mode (never capped to 1100ms!)
+    # 3. Exact pause delay respected in Agent mode
     assert data["agentDelays"] == {"1500": 1500, "3000": 3000, "5000": 5000}
+    assert data["manualAgentActiveTimers"] == 0
 
-    # 4. Manual mode schedules zero auto-send timers
-    assert data["manualAgentScheduledTimers"] == 0
+    # 4. P1-01: changing pauseSelect cancels old timer & schedules new delay
+    assert data["p101OldTimers"] == [1500]
+    assert data["p101NewTimers"] == [5000]
 
-    # 5. HTTP 500 keeps draft & turns button into enabled "Thử lại"
-    assert data["draftAfter500"] == "Nội dung khi lỗi 500"
-    assert data["retryLabelAfter500"] == "Thử lại"
-    assert data["sendEnabledAfter500"] is True
+    # 5. P1-02: switching to Agent after dictation 500 keeps Retry bound to /inject/text
+    assert data["p102RetryLabelOnAgentTab"] == "Thử lại gửi văn bản"
+    assert data["p102RetryUrl"] == "/inject/text"
+
+    # 6. P1-03a: slow A succeeds while B is typed -> B kept & auto-send re-armed
+    assert data["p103aRemaining"] == "Câu B"
+    assert 1500 in data["p103aRearmedTimers"]
+
+    # 7. P1-03b: slow A fails (500) while B is typed -> no auto-send, Retry sends ONLY A & keeps B
+    assert data["p103bTimersAfter500"] == 0
+    assert data["p103bRetryText"] == "Câu A"
+    assert data["p103bRemainingAfterRetry"] == "Câu B"
