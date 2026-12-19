@@ -539,6 +539,53 @@ def test_legacy_unregistered_pwa_without_source_does_not_duck(tmp_path: Path) ->
     assert backend.muted is False
     assert backend.mute_calls == []
 
+    # Registered iPhone Safari PWA typing without source field MUST NOT mute
+    ctrl.register_phone("iPhone Safari PWA", transport="lan")
+    ctrl.update_phone_status("listening", partial_text="gõ tay trên safari")
+    assert backend.muted is False
+    assert backend.mute_calls == []
+
+
+def test_toggle_recording_finish_voice_failure_releases_mute_all_modes(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    import pytest
+    from pockethid_desktop.app import DesktopCompanionController
+    from pockethid_desktop.config import DesktopConfig
+
+    for mode, use_pcm in (
+        ("dictation", False),
+        ("dictation", True),
+        ("agent", False),
+        ("agent", True),
+    ):
+        cfg = DesktopConfig(audio_duck_mode="mute", mic_source="phone")
+        stt = MagicMock()
+        stt.name = "mock"
+        stt.is_loaded = True
+        ctrl = DesktopCompanionController(
+            config=cfg,
+            stt_engine=stt,
+            recorder=MagicMock(),
+            injector=MagicMock(),
+            config_path=tmp_path / f"cfg_{mode}_{use_pcm}.json",
+        )
+        backend = FakeEndpointBackend(muted=False, volume=0.70)
+        ctrl.audio_duck = AudioDuckManager(
+            backend=backend,
+            state_path=tmp_path / f"duck_{mode}_{use_pcm}.json",
+        )
+        ctrl.register_phone("Pixel Test", transport="bluetooth")
+        if use_pcm:
+            ctrl.begin_phone_audio_stream(sample_rate=16000, language="vi", mode=mode)
+        else:
+            ctrl.update_phone_status("listening", partial_text="test")
+        assert backend.muted is True, f"Expected mute active for {mode}/{use_pcm}"
+
+        ctrl.phone_session.send_command = MagicMock(return_value=False)  # type: ignore[method-assign]
+        ctrl.toggle_recording(mode=mode)
+        assert backend.muted is False, f"Mute leaked for toggle_recording({mode}, pcm={use_pcm})"
+        assert not ctrl.audio_duck.is_active
+
 
 def test_recorder_stop_error_emits_audio_ducked_false(tmp_path: Path) -> None:
     from unittest.mock import MagicMock

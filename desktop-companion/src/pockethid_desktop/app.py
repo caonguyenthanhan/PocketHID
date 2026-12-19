@@ -1658,8 +1658,31 @@ class DesktopCompanionController:
             return False
         if norm == "android":
             return True
-        # Legacy clients without explicit source: only trust registered Android sessions.
-        return self.is_phone_connected()
+        # Legacy clients without explicit source: require a registered non-PWA/non-iOS device.
+        if not self.is_phone_connected():
+            return False
+        dev = (self.phone_device_name or "").strip().lower()
+        if any(token in dev for token in ("iphone", "ipad", "safari", "pwa", "ios")):
+            return False
+        return True
+
+    def _finish_phone_voice(self, *, language: str, gen: int) -> str:
+        """Shared helper to finish an active phone voice session across all entrypoints."""
+        delivered = self._phone_session.send_command("finish_voice", language=language)
+        if delivered:
+            self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
+            self._schedule_phone_finish_watchdog(gen)
+            return AppState.TRANSCRIBING.value
+        with self._lock:
+            self._cancel_phone_finish_timer_locked()
+            self._state = AppState.IDLE
+            self._active_capture_source = None
+            self._capture_mode = "dictation"
+            self._phone_recording_started_at = None
+            self._idle_event.set()
+        self._release_phone_audio_duck()
+        self._emit(AppState.IDLE, message="")
+        return AppState.IDLE.value
 
     def finish_phone_audio_stream(self, *, commit: bool = True) -> str:
         """Complete an active phone raw audio stream (commit -> STT, else discard)."""
@@ -2086,22 +2109,7 @@ class DesktopCompanionController:
                 finish_phone = True
 
         if finish_phone:
-            delivered = self._phone_session.send_command(
-                "finish_voice", language=language
-            )
-            if delivered:
-                self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
-                self._schedule_phone_finish_watchdog(gen)
-                return AppState.TRANSCRIBING.value
-            with self._lock:
-                self._cancel_phone_finish_timer_locked()
-                self._state = AppState.IDLE
-                self._active_capture_source = None
-                self._phone_recording_started_at = None
-                self._idle_event.set()
-            self._release_phone_audio_duck()
-            self._emit(AppState.IDLE, message="")
-            return AppState.IDLE.value
+            return self._finish_phone_voice(language=language, gen=gen)
 
         return self._finish_capture_and_spawn_stt(language)
 
@@ -2218,22 +2226,7 @@ class DesktopCompanionController:
         if active_action == "stop_pc":
             return self._finish_capture_and_spawn_stt(language)
         if active_action == "finish_phone":
-            delivered = self._phone_session.send_command(
-                "finish_voice", language=language
-            )
-            if delivered:
-                self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
-                self._schedule_phone_finish_watchdog(finish_gen)
-                return AppState.TRANSCRIBING.value
-            with self._lock:
-                self._cancel_phone_finish_timer_locked()
-                self._state = AppState.IDLE
-                self._active_capture_source = None
-                self._capture_mode = "dictation"
-                self._phone_recording_started_at = None
-                self._idle_event.set()
-            self._emit(AppState.IDLE, message="")
-            return AppState.IDLE.value
+            return self._finish_phone_voice(language=language, gen=finish_gen)
 
         # 2. Resolve target source (Phone vs PC).
         phone_connected = self.is_phone_connected()
@@ -2260,21 +2253,7 @@ class DesktopCompanionController:
                     self._active_capture_source = "phone"
                     self._cancel_phone_finish_timer_locked()
                     gen = self._phone_finish_generation
-                delivered = self._phone_session.send_command(
-                    "finish_voice", language=language
-                )
-                if delivered:
-                    self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
-                    self._schedule_phone_finish_watchdog(gen)
-                    return AppState.TRANSCRIBING.value
-                with self._lock:
-                    self._cancel_phone_finish_timer_locked()
-                    self._state = AppState.IDLE
-                    self._active_capture_source = None
-                    self._capture_mode = "dictation"
-                    self._idle_event.set()
-                self._emit(AppState.IDLE, message="")
-                return AppState.IDLE.value
+                return self._finish_phone_voice(language=language, gen=gen)
 
             start_cmd = "start_agent" if target_mode == "agent" else "start_voice"
             delivered = self._phone_session.send_command(
@@ -2337,21 +2316,7 @@ class DesktopCompanionController:
         if action == "start_pc":
             return self._begin_recorder_capture()
         if action == "finish_phone":
-            delivered = self._phone_session.send_command(
-                "finish_voice", language=language
-            )
-            if delivered:
-                self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
-                self._schedule_phone_finish_watchdog(gen)
-                return AppState.TRANSCRIBING.value
-            with self._lock:
-                self._cancel_phone_finish_timer_locked()
-                self._state = AppState.IDLE
-                self._active_capture_source = None
-                self._idle_event.set()
-            self._release_phone_audio_duck()
-            self._emit(AppState.IDLE, message="")
-            return AppState.IDLE.value
+            return self._finish_phone_voice(language=language, gen=gen)
         return self._finish_capture_and_spawn_stt(language)
 
     def cancel_recording(self) -> str:
