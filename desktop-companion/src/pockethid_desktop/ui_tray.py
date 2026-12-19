@@ -34,7 +34,10 @@ from pockethid_desktop.config import (
     PHOWHISPER_LARGE_MODEL,
     PHOWHISPER_MEDIUM_MODEL,
     PHOWHISPER_SMALL_MODEL,
+    RECOMMENDED_TINY_AI_MODELS,
     RECOMMENDED_WHISPER_MODELS,
+    TINY_AI_MEDIUM_MODEL,
+    TINY_AI_SMALL_MODEL,
     default_log_path,
     generate_lan_token,
     get_local_lan_ip,
@@ -101,6 +104,41 @@ _WHISPER_MODEL_LABELS: dict[str, str] = {
     "small": "small (Đa ngôn ngữ)",
     "base": "base (Đa ngôn ngữ - Nhẹ)",
 }
+
+_TINY_AI_MODE_LABELS: dict[str, str] = {
+    "off": "Tắt (Chỉ Luật Dấu Câu — 0 ms)",
+    "format": "Chuẩn hóa & Ngắt dòng (Smart Format)",
+    "polish": "Biên soạn gọn gàng (Polish & Bullets)",
+}
+
+_TINY_AI_MODEL_LABELS: dict[str, str] = {
+    TINY_AI_SMALL_MODEL: "Qwen2.5-0.5B-Instruct (Nhanh ~483 MB)",
+    TINY_AI_MEDIUM_MODEL: "Qwen2.5-1.5B-Instruct (Sâu ~1.5 GB)",
+}
+
+
+def _format_tiny_ai_mode_display(mode: str) -> str:
+    return _TINY_AI_MODE_LABELS.get(mode, _TINY_AI_MODE_LABELS["off"])
+
+
+def _parse_tiny_ai_mode_display(display_text: str) -> str:
+    clean = display_text.strip()
+    for key, label in _TINY_AI_MODE_LABELS.items():
+        if clean == label or clean == key:
+            return key
+    return "off"
+
+
+def _format_tiny_ai_model_display(model_name: str) -> str:
+    return _TINY_AI_MODEL_LABELS.get(model_name, model_name)
+
+
+def _parse_tiny_ai_model_display(display_text: str) -> str:
+    clean = display_text.strip()
+    for key, label in _TINY_AI_MODEL_LABELS.items():
+        if clean == label or clean == key:
+            return key
+    return clean.split(" ", 1)[0].strip() if " (" in clean else clean
 
 
 def format_recording_timer(active_source: str, elapsed_seconds: float) -> str:
@@ -334,8 +372,10 @@ class FloatingMicPill:
         on_click_toggle: Callable[[], None],
         hotkey_label: str,
         visible: bool = True,
+        on_click_cancel: Callable[[], None] | None = None,
         on_click_switch_source: Callable[[], None] | None = None,
         on_click_settings: Callable[[], None] | None = None,
+        on_click_stats: Callable[[], None] | None = None,
         on_click_hide: Callable[[], None] | None = None,
         on_click_quit: Callable[[], None] | None = None,
         get_status: Callable[[], dict[str, Any]] | None = None,
@@ -347,8 +387,10 @@ class FloatingMicPill:
         self._tk = tk
         self._ttk = ttk
         self._on_click_toggle = on_click_toggle
+        self._on_click_cancel = on_click_cancel
         self._on_click_switch_source = on_click_switch_source
         self._on_click_settings = on_click_settings
+        self._on_click_stats = on_click_stats
         self._on_click_hide = on_click_hide
         self._on_click_quit = on_click_quit
         self._get_status = get_status
@@ -498,6 +540,29 @@ class FloatingMicPill:
             widget.bind("<Enter>", self._on_record_enter)
             widget.bind("<Leave>", self._on_record_leave)
 
+        # 2b. Inline Cancel button (✕) shown ONLY while RECORDING so main button
+        # acts cleanly as "Chốt & Xuất ngay" and ✕ aborts without outputting text.
+        self._cancel_btn = tk.Label(
+            self._frame,
+            text="✕",
+            bg="#7F1D1D",
+            fg="#FEE2E2",
+            font=("Segoe UI", 8, "bold"),
+            padx=5,
+            pady=2,
+            cursor="hand2",
+        )
+        self._cancel_btn.bind(
+            "<Enter>",
+            lambda _e: self._cancel_btn.configure(bg="#DC2626", fg="#FFFFFF"),
+        )
+        self._cancel_btn.bind(
+            "<Leave>",
+            lambda _e: self._cancel_btn.configure(bg="#7F1D1D", fg="#FEE2E2"),
+        )
+        self._cancel_btn.bind("<ButtonPress-1>", self._on_cancel_click)
+        self._cancel_btn_visible = False
+
         # 3. Right subtle divider + compact ⚙ Settings/QR button + — Hide button
         self._sep = tk.Frame(self._frame, bg=_PILL_BORDER, width=1, height=18)
         self._sep.pack(side=tk.LEFT, padx=(6, 5), fill=tk.Y)
@@ -567,6 +632,10 @@ class FloatingMicPill:
             command=self._invoke_settings,
         )
         self._context_menu.add_command(
+            label="📊 Thống kê RAM, Pin & Giá trị",
+            command=self._invoke_stats,
+        )
+        self._context_menu.add_command(
             label="📄 Mở file Log",
             command=self._invoke_open_log,
         )
@@ -589,6 +658,7 @@ class FloatingMicPill:
             self._dot_canvas,
             self._label,
             self._level_canvas,
+            self._cancel_btn,
             self._sep,
             self._settings_btn,
             self._hide_btn,
@@ -741,6 +811,23 @@ class FloatingMicPill:
         if self._on_click_settings is not None:
             self._on_click_settings()
 
+    def _invoke_stats(self) -> None:
+        if self._on_click_stats is not None:
+            self._on_click_stats()
+
+    def _on_cancel_click(self, _event: Any) -> str:
+        if self._on_click_cancel is not None:
+            self._on_click_cancel()
+        return "break"
+
+    def _set_cancel_btn_visible(self, visible: bool) -> None:
+        if visible and not self._cancel_btn_visible:
+            self._cancel_btn.pack(side=self._tk.LEFT, padx=(4, 0), before=self._sep)
+            self._cancel_btn_visible = True
+        elif not visible and self._cancel_btn_visible:
+            self._cancel_btn.pack_forget()
+            self._cancel_btn_visible = False
+
     def _invoke_open_log(self) -> None:
         if open_desktop_log_file():
             self.post_toast("Đã mở desktop.log")
@@ -851,6 +938,7 @@ class FloatingMicPill:
         )
         self._apply_outer_border()
         self._apply_toggle_surface_bg()
+        self._set_cancel_btn_visible(event.state == AppState.RECORDING)
 
         if event.state == AppState.RECORDING:
             self._cancel_toast_timer()
@@ -1023,6 +1111,7 @@ class PairingSettingsDialog:
         on_rotate_token: Callable[[str], None] | None = None,
         on_hide_pill: Callable[[], None] | None = None,
         on_quit_app: Callable[[], None] | None = None,
+        on_open_stats: Callable[[], None] | None = None,
     ) -> None:
         import tkinter as tk
         from tkinter import ttk
@@ -1038,6 +1127,7 @@ class PairingSettingsDialog:
         self._on_rotate_token = on_rotate_token
         self._on_hide_pill = on_hide_pill
         self._on_quit_app = on_quit_app
+        self._on_open_stats = on_open_stats
         self._closed = False
         self._refresh_after_id: str | None = None
         self._qr_photo: Any = None
@@ -1461,16 +1551,110 @@ class PairingSettingsDialog:
         self._prompt_entry.bind("<FocusOut>", self._handle_prompt_save)
         self._prompt_entry.bind("<Return>", self._handle_prompt_save)
 
-        # Quick Toggles Card (Trailing Space + LAN Bridge)
+        # Tiny AI Post-Editor Card (Offline CTranslate2 Qwen2.5)
+        ai_card = tk.Frame(
+            right_col,
+            bg=card,
+            padx=10,
+            pady=6,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        ai_card.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(
+            ai_card,
+            text="✨ Tiny AI Biên soạn & Ngắt dòng (Offline — xử lý cả ĐT + PC)",
+            bg=card,
+            fg="#34D399",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+
+        ai_mode_row = tk.Frame(ai_card, bg=card)
+        ai_mode_row.pack(fill=tk.X, pady=(0, 4))
+        tk.Label(
+            ai_mode_row,
+            text="Chế độ AI:",
+            bg=card,
+            fg=muted,
+            font=("Segoe UI", 8),
+            width=12,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        ai_mode_values = [
+            _format_tiny_ai_mode_display(m) for m in ("off", "format", "polish")
+        ]
+        self._ai_mode_var = tk.StringVar(
+            value=_format_tiny_ai_mode_display(controller.config.tiny_ai_mode)
+        )
+        self._ai_mode_combo = ttk.Combobox(
+            ai_mode_row,
+            textvariable=self._ai_mode_var,
+            values=ai_mode_values,
+            state="readonly",
+            width=36,
+        )
+        self._ai_mode_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._ai_mode_combo.bind("<<ComboboxSelected>>", self._handle_ai_mode_change)
+
+        ai_model_row = tk.Frame(ai_card, bg=card)
+        ai_model_row.pack(fill=tk.X)
+        tk.Label(
+            ai_model_row,
+            text="Model Tiny AI:",
+            bg=card,
+            fg=muted,
+            font=("Segoe UI", 8),
+            width=12,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        ai_model_values = [
+            _format_tiny_ai_model_display(m) for m in RECOMMENDED_TINY_AI_MODELS
+        ]
+        current_ai_model_disp = _format_tiny_ai_model_display(
+            controller.config.tiny_ai_model
+        )
+        if current_ai_model_disp not in ai_model_values:
+            ai_model_values.append(current_ai_model_disp)
+        self._ai_model_var = tk.StringVar(value=current_ai_model_disp)
+        self._ai_model_combo = ttk.Combobox(
+            ai_model_row,
+            textvariable=self._ai_model_var,
+            values=ai_model_values,
+            state="readonly",
+            width=36,
+        )
+        self._ai_model_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._ai_model_combo.bind("<<ComboboxSelected>>", self._handle_ai_model_change)
+
+        # Quick Toggles Card (Inline Punctuation + Trailing Space + LAN Bridge)
         toggles_card = tk.Frame(
             right_col,
             bg=card,
             padx=10,
-            pady=8,
+            pady=6,
             highlightbackground=border,
             highlightthickness=1,
         )
-        toggles_card.pack(fill=tk.X, pady=(0, 8))
+        toggles_card.pack(fill=tk.X, pady=(0, 6))
+
+        self._inline_punct_var = tk.BooleanVar(
+            value=controller.config.inline_voice_punctuation
+        )
+        tk.Checkbutton(
+            toggles_card,
+            text="Dấu câu & Xuống hàng giọng nói (phẩy, chấm, xuống hàng, gạch đầu dòng)",
+            variable=self._inline_punct_var,
+            command=self._handle_inline_punct_toggle,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 8),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
 
         self._trailing_space_var = tk.BooleanVar(
             value=controller.config.append_trailing_space
@@ -1485,7 +1669,7 @@ class PairingSettingsDialog:
             activebackground=card,
             activeforeground=fg,
             selectcolor=bg,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             anchor="w",
             cursor="hand2",
         ).pack(fill=tk.X)
@@ -1501,33 +1685,24 @@ class PairingSettingsDialog:
             activebackground=card,
             activeforeground=fg,
             selectcolor=bg,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             anchor="w",
             cursor="hand2",
-        ).pack(fill=tk.X, pady=(2, 0))
+        ).pack(fill=tk.X)
 
-        # Concise 3-step Vietnamese 1-hand guide including QR scanning
+        # Concise 2-line quick guide so dialog stays compact (<= 660px) on 1366x768
         guide_card = tk.Frame(
             right_col,
             bg="#1E293B",
             padx=10,
-            pady=8,
+            pady=6,
             highlightbackground="#334155",
             highlightthickness=1,
         )
-        guide_card.pack(fill=tk.BOTH, expand=True)
-        tk.Label(
-            guide_card,
-            text="Hướng dẫn nhanh (3 bước ghép đôi & nói 1-tay):",
-            bg="#1E293B",
-            fg="#93C5FD",
-            font=("Segoe UI", 9, "bold"),
-            anchor="w",
-        ).pack(fill=tk.X, pady=(0, 4))
+        guide_card.pack(fill=tk.X)
         guide_lines = (
-            "1. Mở PocketHID Android → chọn Quét QR PC (bên trái) để tự đồng bộ Bluetooth + Wi-Fi LAN tức thì.\n"
-            "2. Bấm nhanh nút [ĐT·BT / PC] trên thanh nổi để đổi giữa Mic Điện thoại và Micro PC.\n"
-            "3. Bấm Ghi âm (hoặc Ctrl+Alt+Space) rồi nói — viền xanh dương = ĐT đang nghe, vàng cam = PC đang nghe."
+            "💡 Nói xong bấm lại nút ⏹ (hoặc Ctrl+Alt+Space) để Chốt & Xuất ngay; bấm ✕ để Hủy.\n"
+            "💡 Hỗ trợ đọc liền: 'phẩy', 'chấm', 'hỏi chấm', 'hai chấm', 'xuống hàng', 'đoạn mới', 'gạch đầu dòng'."
         )
         tk.Label(
             guide_card,
@@ -1536,7 +1711,7 @@ class PairingSettingsDialog:
             fg="#E2E8F0",
             font=("Segoe UI", 8),
             justify=tk.LEFT,
-            wraplength=385,
+            wraplength=395,
             anchor="w",
         ).pack(fill=tk.X)
 
@@ -1610,6 +1785,22 @@ class PairingSettingsDialog:
             cursor="hand2",
         )
         self._open_log_btn.pack(side=tk.RIGHT, padx=(0, 8))
+
+        self._stats_btn = tk.Button(
+            bottom_bar,
+            text="📊 Thống kê",
+            command=self._handle_open_stats,
+            bg="#0E7490",
+            fg="#FFFFFF",
+            activebackground="#0891B2",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        )
+        self._stats_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
         self._refresh_qr_code(force=True)
         self._refresh_live_state()
@@ -1755,6 +1946,24 @@ class PairingSettingsDialog:
         else:
             self._on_toast("Không mở được desktop.log")
 
+    def _handle_open_stats(self) -> None:
+        if self._on_open_stats is not None:
+            self._on_open_stats()
+
+    def _handle_inline_punct_toggle(self) -> None:
+        self._controller.set_inline_voice_punctuation(
+            bool(self._inline_punct_var.get()), persist=True
+        )
+
+    def _handle_ai_mode_change(self, _event: Any = None) -> None:
+        selected = _parse_tiny_ai_mode_display(self._ai_mode_var.get())
+        self._controller.set_tiny_ai_mode(selected, persist=True)
+
+    def _handle_ai_model_change(self, _event: Any = None) -> None:
+        selected = _parse_tiny_ai_model_display(self._ai_model_var.get())
+        if selected:
+            self._controller.set_tiny_ai_model(selected, persist=True)
+
     def _handle_prompt_save(self, _event: Any = None) -> None:
         new_val = self._prompt_var.get().strip()
         if new_val != self._controller.config.whisper_initial_prompt:
@@ -1828,9 +2037,24 @@ class PairingSettingsDialog:
                 self._phone_status_var.set("⚪ Chờ kết nối từ điện thoại")
                 self._phone_status_label.configure(fg="#A1A1AA")
 
+            self._inline_punct_var.set(
+                bool(self._controller.config.inline_voice_punctuation)
+            )
             self._trailing_space_var.set(
                 bool(self._controller.config.append_trailing_space)
             )
+            if self.window.focus_get() is not self._ai_mode_combo:
+                expected_ai_mode = _format_tiny_ai_mode_display(
+                    self._controller.config.tiny_ai_mode
+                )
+                if self._ai_mode_var.get() != expected_ai_mode:
+                    self._ai_mode_var.set(expected_ai_mode)
+            if self.window.focus_get() is not self._ai_model_combo:
+                expected_ai_model = _format_tiny_ai_model_display(
+                    self._controller.config.tiny_ai_model
+                )
+                if self._ai_model_var.get() != expected_ai_model:
+                    self._ai_model_var.set(expected_ai_model)
             self._lan_var.set(self._is_lan_running())
             self._mic_var.set(self._controller.config.mic_source)
             self._lang_var.set(self._controller.config.language)
@@ -1882,6 +2106,432 @@ class PairingSettingsDialog:
         self._on_close()
 
 
+class StatsDashboardDialog:
+    """Live Hardware (RAM/Battery) & Usage ROI Statistics Dashboard (``Toplevel``)."""
+
+    def __init__(
+        self,
+        *,
+        parent: Any,
+        controller: DesktopCompanionController,
+        on_toast: Callable[[str], None],
+        on_close: Callable[[], None],
+    ) -> None:
+        import tkinter as tk
+
+        self._tk = tk
+        self._controller = controller
+        self._on_toast = on_toast
+        self._on_close = on_close
+        self._closed = False
+        self._refresh_after_id: str | None = None
+
+        bg = "#18181B"
+        card = "#27272A"
+        border = "#3F3F46"
+        fg = "#F4F4F5"
+        muted = "#A1A1AA"
+
+        win = tk.Toplevel(parent)
+        self.window = win
+        win.title(f"📊 Thống Kê RAM, Pin & Giá Trị — PocketHID v{__version__}")
+        _apply_window_icon(win)
+        win.configure(bg=bg)
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+
+        container = tk.Frame(win, bg=bg, padx=14, pady=12)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            container,
+            text="📊 Thống Kê Tài Nguyên (RAM / Pin) & Giá Trị Tạo Ra",
+            bg=bg,
+            fg=fg,
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 8))
+
+        # Row 1: Laptop & Phone Live Hardware Cards side-by-side
+        hw_row = tk.Frame(container, bg=bg)
+        hw_row.pack(fill=tk.X, pady=(0, 8))
+
+        laptop_card = tk.Frame(
+            hw_row,
+            bg=card,
+            padx=12,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        laptop_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
+        tk.Label(
+            laptop_card,
+            text="💻 Laptop (PC Companion)",
+            bg=card,
+            fg="#38BDF8",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._laptop_info_var = tk.StringVar(value="Đang đo...")
+        tk.Label(
+            laptop_card,
+            textvariable=self._laptop_info_var,
+            bg=card,
+            fg=fg,
+            font=("Consolas", 9),
+            justify=tk.LEFT,
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+        self._unload_btn = tk.Button(
+            laptop_card,
+            text="🧹 Giải phóng RAM AI",
+            command=self._handle_unload_ai,
+            bg="#4F46E5",
+            fg="#FFFFFF",
+            activebackground="#4338CA",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+            cursor="hand2",
+        )
+        self._unload_btn.pack(anchor="w")
+
+        phone_card = tk.Frame(
+            hw_row,
+            bg=card,
+            padx=12,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        phone_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(6, 0))
+        tk.Label(
+            phone_card,
+            text="📱 Điện thoại (Android)",
+            bg=card,
+            fg="#34D399",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._phone_info_var = tk.StringVar(value="Chưa kết nối điện thoại")
+        tk.Label(
+            phone_card,
+            textvariable=self._phone_info_var,
+            bg=card,
+            fg=fg,
+            font=("Consolas", 9),
+            justify=tk.LEFT,
+            anchor="w",
+        ).pack(fill=tk.X)
+
+        # Row 2: Value / ROI 3-column summary table
+        roi_card = tk.Frame(
+            container,
+            bg=card,
+            padx=12,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        roi_card.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            roi_card,
+            text="⚡ Giá Trị Sử Dụng & Thời Gian Tiết Kiệm (so với gõ tay 40 từ/phút)",
+            bg=card,
+            fg="#FDE047",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        self._roi_grid = tk.Frame(roi_card, bg=card)
+        self._roi_grid.pack(fill=tk.X)
+        headers = ("Chỉ số", "Hôm nay", "7 ngày qua", "Tổng cộng")
+        for c_idx, h_text in enumerate(headers):
+            tk.Label(
+                self._roi_grid,
+                text=h_text,
+                bg=card,
+                fg=muted if c_idx == 0 else "#93C5FD",
+                font=("Segoe UI", 8, "bold"),
+                anchor="w" if c_idx == 0 else "e",
+                width=22 if c_idx == 0 else 13,
+            ).grid(row=0, column=c_idx, sticky="ew", padx=4, pady=2)
+
+        self._roi_vars: dict[tuple[str, str], tk.StringVar] = {}
+        row_defs = (
+            ("active", "Thời lượng mở app (phút)"),
+            ("words", "Tổng số từ đã nhập (ĐT+PC)"),
+            ("utterances", "Số câu / Lệnh giọng nói"),
+            ("ai_edits", "Số lần Tiny AI biên soạn"),
+            ("saved", "⏱ Phút tiết kiệm ước tính"),
+        )
+        for r_idx, (row_key, row_label) in enumerate(row_defs, start=1):
+            is_saved = row_key == "saved"
+            tk.Label(
+                self._roi_grid,
+                text=row_label,
+                bg=card,
+                fg="#4ADE80" if is_saved else fg,
+                font=("Segoe UI", 8, "bold" if is_saved else "normal"),
+                anchor="w",
+            ).grid(row=r_idx, column=0, sticky="w", padx=4, pady=2)
+            for c_idx, period in enumerate(("today", "last_7_days", "all_time"), start=1):
+                var = tk.StringVar(value="0")
+                self._roi_vars[(row_key, period)] = var
+                tk.Label(
+                    self._roi_grid,
+                    textvariable=var,
+                    bg=card,
+                    fg="#4ADE80" if is_saved else fg,
+                    font=("Consolas", 9, "bold" if is_saved else "normal"),
+                    anchor="e",
+                ).grid(row=r_idx, column=c_idx, sticky="e", padx=4, pady=2)
+
+        # Row 3: 7-day bar chart rendered on Canvas
+        chart_card = tk.Frame(
+            container,
+            bg=card,
+            padx=12,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        chart_card.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            chart_card,
+            text="📈 Số từ nhập bằng giọng nói 7 ngày gần nhất",
+            bg=card,
+            fg="#CBD5E1",
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._chart_canvas = tk.Canvas(
+            chart_card,
+            width=560,
+            height=96,
+            bg="#18181B",
+            highlightthickness=0,
+        )
+        self._chart_canvas.pack(fill=tk.X)
+
+        # Bottom Actions
+        btn_row = tk.Frame(container, bg=bg)
+        btn_row.pack(fill=tk.X)
+        tk.Button(
+            btn_row,
+            text="📥 Xuất CSV",
+            command=self._handle_export_csv,
+            bg="#0284C7",
+            fg="#FFFFFF",
+            activebackground="#0369A1",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Button(
+            btn_row,
+            text="Đặt lại thống kê",
+            command=self._handle_reset,
+            bg="#3F3F46",
+            fg="#FCA5A5",
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.LEFT)
+        tk.Button(
+            btn_row,
+            text="Đóng",
+            command=self.close,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=14,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.RIGHT)
+
+        self._refresh()
+        win.update_idletasks()
+        req_w = win.winfo_reqwidth()
+        req_h = win.winfo_reqheight()
+        pos_x = max(16, (win.winfo_screenwidth() - req_w) // 2)
+        pos_y = max(16, (win.winfo_screenheight() - req_h) // 2)
+        win.geometry(f"+{pos_x}+{pos_y}")
+
+    def _handle_unload_ai(self) -> None:
+        self._controller.unload_ai_models()
+        self._on_toast("Đã giải phóng RAM model AI")
+        self._refresh_once()
+
+    def _handle_export_csv(self) -> None:
+        try:
+            out_path = Path.home() / ".pockethid" / "pockethid_usage_stats.csv"
+            self._controller.usage_stats.export_csv(out_path)
+            self._on_toast(f"Đã xuất CSV: {out_path.name}")
+            if hasattr(os, "startfile"):
+                os.startfile(str(out_path.parent))  # type: ignore[attr-defined]
+        except Exception as exc:
+            logger.exception("Failed exporting usage stats CSV")
+            self._on_toast(f"Lỗi xuất CSV: {exc}")
+
+    def _handle_reset(self) -> None:
+        self._controller.usage_stats.reset()
+        self._on_toast("Đã đặt lại thống kê")
+        self._refresh_once()
+
+    def _draw_7day_chart(self, series: list[dict[str, Any]]) -> None:
+        c = self._chart_canvas
+        c.delete("all")
+        w = 560
+        h = 96
+        if not series:
+            return
+        max_words = max(1, max(int(d.get("words", 0)) for d in series))
+        slot_w = w / len(series)
+        bar_w = min(44, slot_w * 0.52)
+        top_pad = 16
+        bottom_pad = 20
+        usable_h = h - top_pad - bottom_pad
+
+        for idx, item in enumerate(series):
+            words = int(item.get("words", 0))
+            label = str(item.get("label", ""))
+            cx = slot_w * idx + slot_w / 2.0
+            bar_h = (words / float(max_words)) * usable_h if words > 0 else 2.0
+            y1 = h - bottom_pad
+            y0 = y1 - bar_h
+            color = "#06B6D4" if words > 0 else "#3F3F46"
+            c.create_rectangle(
+                cx - bar_w / 2.0, y0, cx + bar_w / 2.0, y1, fill=color, outline=""
+            )
+            if words > 0:
+                c.create_text(
+                    cx,
+                    y0 - 7,
+                    text=str(words),
+                    fill="#E4E4E7",
+                    font=("Consolas", 8, "bold"),
+                )
+            c.create_text(
+                cx,
+                h - 9,
+                text=label,
+                fill="#A1A1AA",
+                font=("Consolas", 8),
+            )
+
+    def _refresh_once(self) -> None:
+        summary = self._controller.get_usage_summary()
+        lap = summary["laptop"]
+        if lap["has_battery"] and lap["battery_pct"] >= 0:
+            if lap["charging"]:
+                lap_bat = f"{lap['battery_pct']}% (Đang sạc)"
+            elif lap["battery_drain_per_hr"] is not None:
+                lap_bat = f"{lap['battery_pct']}% (-{lap['battery_drain_per_hr']:.1f}%/h)"
+            else:
+                lap_bat = f"{lap['battery_pct']}% (Đang đo hao...)"
+        else:
+            lap_bat = "Nguồn AC / Desktop"
+
+        self._laptop_info_var.set(
+            f"App RAM : {lap['app_ram_mb']:.1f} MB\n"
+            f"RAM máy : {lap['sys_ram_used_gb']:.1f}/{lap['sys_ram_total_gb']:.1f} GB ({lap['sys_ram_used_pct']:.0f}%)\n"
+            f"Pin PC  : {lap_bat}"
+        )
+
+        ph = summary["phone"]
+        if ph["connected"]:
+            lock_tag = "🔒 Khóa" if ph.get("screen_locked") else "🔓 Mở"
+            if ph["battery_pct"] >= 0:
+                temp_s = (
+                    f" • {ph['battery_temp_c']:.1f}°C"
+                    if ph.get("battery_temp_c") is not None
+                    else ""
+                )
+                if ph["charging"]:
+                    ph_bat = f"{ph['battery_pct']}% (Sạc){temp_s}"
+                elif ph.get("battery_drain_per_hr") is not None:
+                    ph_bat = f"{ph['battery_pct']}% (-{ph['battery_drain_per_hr']:.1f}%/h){temp_s}"
+                else:
+                    ph_bat = f"{ph['battery_pct']}% (Đang đo...){temp_s}"
+            else:
+                ph_bat = "Chờ dữ liệu từ ĐT..."
+            ram_line = (
+                f"{ph['app_ram_mb']:.0f} MB (Máy: {ph['sys_ram_used_pct']:.0f}%)"
+                if ph["app_ram_mb"] > 0 or ph["sys_ram_used_pct"] > 0
+                else "Chờ đồng bộ (30s)"
+            )
+            self._phone_info_var.set(
+                f"Thiết bị: {ph['device_name'] or 'Android'} ({lock_tag})\n"
+                f"App RAM : {ram_line}\n"
+                f"Pin ĐT  : {ph_bat}"
+            )
+        else:
+            self._phone_info_var.set(
+                "Thiết bị: Chưa kết nối\nApp RAM : —\nPin ĐT  : —"
+            )
+
+        for period in ("today", "last_7_days", "all_time"):
+            agg = summary[period]
+            self._roi_vars[("active", period)].set(f"{agg['active_minutes']:.1f} p")
+            self._roi_vars[("words", period)].set(
+                f"{agg['total_words']} ({agg['words_phone']}/{agg['words_pc']})"
+            )
+            self._roi_vars[("utterances", period)].set(
+                f"{agg['total_utterances']} / {agg['commands_count']}"
+            )
+            self._roi_vars[("ai_edits", period)].set(str(agg["ai_edits_count"]))
+            self._roi_vars[("saved", period)].set(f"~{agg['estimated_minutes_saved']:.1f} p")
+
+        self._draw_7day_chart(summary.get("daily_series", []))
+
+    def _refresh(self) -> None:
+        if self._closed:
+            return
+        try:
+            self._refresh_once()
+        except Exception:
+            logger.debug("Stats dashboard refresh failed", exc_info=True)
+        self._refresh_after_id = self.window.after(2000, self._refresh)
+
+    def bring_to_front(self) -> None:
+        if self._closed:
+            return
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_force()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._refresh_after_id is not None:
+            try:
+                self.window.after_cancel(self._refresh_after_id)
+            except Exception:
+                pass
+            self._refresh_after_id = None
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+        self._on_close()
+
+
 class TrayApp:
     """System tray controller integrating ``pystray`` with ``FloatingMicPill``."""
 
@@ -1914,13 +2564,16 @@ class TrayApp:
         }
         self._tray_icon: Any = None
         self._settings_dialog: PairingSettingsDialog | None = None
+        self._stats_dialog: StatsDashboardDialog | None = None
 
         self.pill = FloatingMicPill(
             on_click_toggle=self._handle_toggle_recording,
             hotkey_label=controller.config.hotkey,
             visible=controller.config.show_floating_pill,
+            on_click_cancel=self._handle_cancel_recording,
             on_click_switch_source=self._handle_quick_switch_source,
             on_click_settings=self.open_settings,
+            on_click_stats=self.open_stats,
             on_click_hide=self.hide_pill_to_tray,
             on_click_quit=self.stop,
             get_status=controller.get_status,
@@ -1936,6 +2589,9 @@ class TrayApp:
 
     def _handle_toggle_recording(self) -> None:
         self.controller.toggle_recording()
+
+    def _handle_cancel_recording(self) -> None:
+        self.controller.cancel_recording()
 
     def _handle_quick_switch_source(self) -> None:
         self.controller.cycle_quick_mic_source(persist=True)
@@ -1991,6 +2647,27 @@ class TrayApp:
                 on_rotate_token=self._on_rotate_token,
                 on_hide_pill=self.hide_pill_to_tray,
                 on_quit_app=self.stop,
+                on_open_stats=self.open_stats,
+            )
+
+        self.pill.post_action(_open_on_main_thread)
+
+    def open_stats(self) -> None:
+        """Open or focus the RAM/Battery/ROI Statistics Dashboard on the Tk thread."""
+
+        def _open_on_main_thread() -> None:
+            if self._stats_dialog is not None:
+                self._stats_dialog.bring_to_front()
+                return
+
+            def _clear_ref() -> None:
+                self._stats_dialog = None
+
+            self._stats_dialog = StatsDashboardDialog(
+                parent=self.pill.root,
+                controller=self.controller,
+                on_toast=self.pill.post_toast,
+                on_close=_clear_ref,
             )
 
         self.pill.post_action(_open_on_main_thread)
@@ -2095,6 +2772,10 @@ class TrayApp:
             pystray.MenuItem(
                 "📷 Hiện Mã QR & Cài đặt",
                 lambda _i, _it: self.open_settings(),
+            ),
+            pystray.MenuItem(
+                "📊 Thống kê RAM, Pin & Giá trị",
+                lambda _i, _it: self.open_stats(),
             ),
             pystray.MenuItem(
                 "Hiện thanh Mic nổi",
@@ -2214,6 +2895,11 @@ class TrayApp:
         if self._settings_dialog is not None:
             try:
                 self.pill.post_action(self._settings_dialog.close)
+            except Exception:
+                pass
+        if self._stats_dialog is not None:
+            try:
+                self.pill.post_action(self._stats_dialog.close)
             except Exception:
                 pass
         self.pill.request_quit()

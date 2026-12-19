@@ -7,14 +7,24 @@ import kotlinx.coroutines.delay
 
 object TextInjector {
     /**
-     * Normalizes a voice dictation transcript and optionally appends a trailing space
-     * so consecutive dictated phrases never stick together when injected via HID.
+     * Normalizes a voice dictation transcript, optionally converts inline spoken Vietnamese
+     * punctuation/newline commands, and appends a trailing space so consecutive dictated
+     * phrases never stick together when injected via HID.
      */
-    fun formatDictationText(rawText: String, appendTrailingSpace: Boolean = true): String {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) return ""
-        if (!appendTrailingSpace) return trimmed
-        return if (trimmed.last().isWhitespace()) trimmed else "$trimmed "
+    fun formatDictationText(
+        rawText: String,
+        appendTrailingSpace: Boolean = true,
+        applyInlinePunctuation: Boolean = true
+    ): String {
+        if (rawText.isBlank()) return ""
+        val processed = if (applyInlinePunctuation) {
+            VoicePunctuationFormatter.format(rawText)
+        } else {
+            rawText.trim()
+        }
+        if (processed.isEmpty()) return ""
+        if (!appendTrailingSpace) return processed
+        return if (processed.last().isWhitespace()) processed else "$processed "
     }
 
     /**

@@ -8,6 +8,7 @@ class FakeVoicePlatform(
 ) : IVoicePlatform {
     var listener: RecognitionListener? = null
     var started = false
+    var stopped = false
     var cancelled = false
     var destroyed = false
     var languageCode: String? = null
@@ -19,6 +20,9 @@ class FakeVoicePlatform(
         return object : ISpeechRecognizer {
             override fun setRecognitionListener(l: RecognitionListener) {
                 listener = l
+            }
+            override fun stopListening() {
+                stopped = true
             }
             override fun cancel() {
                 cancelled = true

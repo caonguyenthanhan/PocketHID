@@ -1,5 +1,16 @@
 package dev.aleian.pockethid.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,10 +28,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BluetoothConnected
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -45,8 +59,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,11 +80,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import dev.aleian.pockethid.bridge.BluetoothVoiceBridge
 import dev.aleian.pockethid.bridge.BridgeResult
 import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
 import dev.aleian.pockethid.bridge.DiscoveredDesktop
 import dev.aleian.pockethid.model.AppLanguage
 import dev.aleian.pockethid.model.PocketStrings
+import dev.aleian.pockethid.service.HidDeviceService
+import dev.aleian.pockethid.stats.DeviceTelemetryTracker
+import dev.aleian.pockethid.stats.UsageStatsStore
 import dev.aleian.pockethid.ui.components.pocketClickable
 import dev.aleian.pockethid.update.GitHubAppUpdater
 import dev.aleian.pockethid.update.UpdateUiState
@@ -91,6 +112,7 @@ import dev.aleian.pockethid.ui.theme.SurfaceRaised
 import dev.aleian.pockethid.ui.theme.TextMuted
 import dev.aleian.pockethid.ui.theme.TextPrimary
 import dev.aleian.pockethid.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -168,8 +190,26 @@ fun SegmentButton(
 @Composable
 fun SettingsTelemetryBanner(
     hostName: String,
-    pollingRate: Float
+    pollingRate: Float,
+    language: AppLanguage = AppLanguage.ENGLISH
 ) {
+    val context = LocalContext.current
+    val phoneTelemetry by DeviceTelemetryTracker.snapshot.collectAsState()
+    LaunchedEffect(Unit) {
+        DeviceTelemetryTracker.sample(context)
+    }
+
+    val liveRamLabel = phoneTelemetry?.let {
+        String.format(Locale.US, "%.0f MB", it.appRamMb)
+    } ?: "-- MB"
+    val liveBatteryLabel = phoneTelemetry?.let { snap ->
+        when {
+            snap.charging -> "${snap.batteryPct}% ⚡"
+            snap.batteryDrainPerHr != null -> String.format(Locale.US, "%d%% (%.1f%%/h)", snap.batteryPct, snap.batteryDrainPerHr)
+            else -> "${snap.batteryPct}% (${if (language == AppLanguage.VIETNAMESE) "đang đo" else "meas."})"
+        }
+    } ?: "--%"
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -218,16 +258,16 @@ fun SettingsTelemetryBanner(
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("LATENCY", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
-                    Text("8.0 ms", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text("APP RAM", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
+                    Text(liveRamLabel, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("TICK RATE", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
                     Text("${pollingRate.toInt()} Hz", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = PrimaryBlue)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("DRAIN BUDGET", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
-                    Text("~3.2%/h", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = StatusConnected)
+                    Text("BATTERY", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
+                    Text(liveBatteryLabel, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = StatusConnected)
                 }
             }
         }
@@ -1991,5 +2031,498 @@ fun AppUpdateSettingsSection(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun VoiceInlinePunctuationSettingRow(
+    voiceInlinePunctuation: Boolean,
+    onVoiceInlinePunctuationChange: (Boolean) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = PocketStrings.settingsInlinePunctuationTitle(language),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary
+            )
+            Text(
+                text = PocketStrings.settingsInlinePunctuationDesc(language),
+                fontSize = 11.sp,
+                color = TextSecondary
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = voiceInlinePunctuation,
+            onCheckedChange = onVoiceInlinePunctuationChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = TextPrimary,
+                checkedTrackColor = PrimaryContainer
+            )
+        )
+    }
+}
+
+@SuppressLint("BatteryLife")
+@Composable
+fun LockScreenBackgroundSettingsSection(
+    showOnLockScreen: Boolean,
+    onShowOnLockScreenChange: (Boolean) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    val context = LocalContext.current
+    var permRefreshTick by remember { mutableIntStateOf(0) }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            HidDeviceService.refreshForegroundServiceType(context)
+        }
+        permRefreshTick++
+    }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        permRefreshTick++
+    }
+
+    val hasMicPerm = remember(permRefreshTick) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val isIgnoringBatteryOpt = remember(permRefreshTick) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }
+
+    val hasNotifPerm = remember(permRefreshTick) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(
+            icon = Icons.Default.LockOpen,
+            title = PocketStrings.settingsLockScreenSectionTitle(language),
+            subtitle = "FGS • 2-TIER MIC"
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceContainer)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PermissionChecklistRow(
+                label = PocketStrings.settingsPermMicLabel(language),
+                granted = hasMicPerm,
+                language = language,
+                onRequest = {
+                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            )
+
+            PermissionChecklistRow(
+                label = PocketStrings.settingsPermBatteryLabel(language),
+                granted = isIgnoringBatteryOpt,
+                language = language,
+                onRequest = {
+                    runCatching {
+                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = Uri.parse("package:${context.packageName}")
+                        }
+                        context.startActivity(intent)
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        }
+                    }
+                    permRefreshTick++
+                }
+            )
+
+            PermissionChecklistRow(
+                label = PocketStrings.settingsPermNotifLabel(language),
+                granted = hasNotifPerm,
+                language = language,
+                onRequest = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DarkBorder)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = PocketStrings.settingsLockScreenShowToggleTitle(language),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = PocketStrings.settingsLockScreenShowToggleDesc(language),
+                        fontSize = 11.sp,
+                        color = TextSecondary
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = showOnLockScreen,
+                    onCheckedChange = onShowOnLockScreenChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = TextPrimary,
+                        checkedTrackColor = PrimaryContainer
+                    )
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(SurfaceContainerLowest)
+                    .border(1.dp, AccentAmber.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = PocketStrings.settingsHyperOsTip(language),
+                    fontSize = 11.sp,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionChecklistRow(
+    label: String,
+    granted: Boolean,
+    language: AppLanguage,
+    onRequest: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.Warning,
+                contentDescription = null,
+                tint = if (granted) StatusConnected else AccentAmber,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        if (granted) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(StatusConnected.copy(alpha = 0.16f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = PocketStrings.settingsPermReady(language),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = StatusConnected
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(PrimaryContainer)
+                    .pocketClickable(
+                        onClickLabel = "${PocketStrings.settingsPermGrantBtn(language)}: $label",
+                        enforceMinTouchTarget = true,
+                        onClick = onRequest
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = PocketStrings.settingsPermGrantBtn(language),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OnPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun UsageStatsSettingsSection(
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    val context = LocalContext.current
+    val stats by UsageStatsStore.stats.collectAsState()
+    val phoneSnap by DeviceTelemetryTracker.snapshot.collectAsState()
+    val pcSnap by BluetoothVoiceBridge.pcTelemetry.collectAsState()
+    val isVi = language == AppLanguage.VIETNAMESE
+
+    LaunchedEffect(Unit) {
+        UsageStatsStore.init(context)
+        while (true) {
+            DeviceTelemetryTracker.sample(context)
+            delay(5_000L)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(
+            icon = Icons.Default.Assessment,
+            title = PocketStrings.settingsStatsSectionTitle(language),
+            subtitle = "LOCAL ONLY • ROI"
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceContainer)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1. Live Phone RAM & Battery Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SurfaceContainerLowest)
+                    .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = PocketStrings.settingsStatsPhoneLabel(language),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = CyanAccent
+                )
+                val p = phoneSnap
+                if (p != null) {
+                    val batText = buildString {
+                        append("${p.batteryPct}%")
+                        if (p.charging) {
+                            append(if (isVi) " (Đang sạc ⚡)" else " (Charging ⚡)")
+                        } else if (p.batteryDrainPerHr != null) {
+                            append(String.format(Locale.US, " • %.1f%%/h", p.batteryDrainPerHr))
+                        } else {
+                            append(if (isVi) " • Đang đo mức hao..." else " • Measuring drain...")
+                        }
+                        if (p.batteryTempC > 0f) {
+                            append(String.format(Locale.US, " • %.1f°C", p.batteryTempC))
+                        }
+                    }
+                    val ramText = String.format(
+                        Locale.US,
+                        "App: %.1f MB  |  OS: %.1f / %.1f GB (%.0f%%)",
+                        p.appRamMb,
+                        p.sysRamUsedGb,
+                        p.sysRamTotalGb,
+                        p.sysRamUsedPct
+                    )
+                    Text(text = "Pin: $batText", fontSize = 12.sp, color = TextPrimary, fontFamily = FontFamily.Monospace)
+                    Text(text = "RAM: $ramText", fontSize = 11.sp, color = TextSecondary, fontFamily = FontFamily.Monospace)
+                } else {
+                    Text(
+                        text = if (isVi) "Đang đọc cảm biến pin & RAM..." else "Sampling battery & RAM...",
+                        fontSize = 11.sp,
+                        color = TextMuted
+                    )
+                }
+            }
+
+            // 2. Live Connected Laptop / PC Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SurfaceContainerLowest)
+                    .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = PocketStrings.settingsStatsLaptopLabel(language),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = PrimaryBlue
+                )
+                val pc = pcSnap
+                if (pc != null) {
+                    val pcBat = if (pc.batteryPct >= 0) {
+                        val suffix = if (pc.charging) " ⚡" else ""
+                        "${pc.batteryPct}%$suffix"
+                    } else {
+                        if (isVi) "Nguồn điện trực tiếp" else "AC Power"
+                    }
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "Pin: %s  |  App RAM: %.0f MB  |  OS RAM: %.0f%%",
+                            pcBat,
+                            pc.appRamMb,
+                            pc.sysRamUsedPct
+                        ),
+                        fontSize = 11.sp,
+                        color = TextPrimary,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = "Tiny AI: ${pc.tinyAiMode.uppercase(Locale.ROOT)}",
+                        fontSize = 11.sp,
+                        color = TextSecondary,
+                        fontFamily = FontFamily.Monospace
+                    )
+                } else {
+                    Text(
+                        text = if (isVi) "Kết nối Bluetooth tới PocketHID Desktop để xem RAM & Pin laptop" else "Connect Bluetooth to PocketHID Desktop to view laptop RAM & battery",
+                        fontSize = 11.sp,
+                        color = TextMuted
+                    )
+                }
+            }
+
+            // 3. Usage & Productivity ROI Table (Today / 7 Days / All-Time)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(SurfaceContainerLowest)
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                StatsBucketColumn(
+                    title = if (isVi) "HÔM NAY" else "TODAY",
+                    words = stats.today.wordsCount,
+                    activeStr = UsageStatsStore.formatDuration(stats.today.activeSeconds),
+                    savedMin = stats.today.estimatedMinutesSaved,
+                    isVi = isVi,
+                    modifier = Modifier.weight(1f)
+                )
+                StatsBucketColumn(
+                    title = if (isVi) "7 NGÀY" else "7 DAYS",
+                    words = stats.last7Days.wordsCount,
+                    activeStr = UsageStatsStore.formatDuration(stats.last7Days.activeSeconds),
+                    savedMin = stats.last7Days.estimatedMinutesSaved,
+                    isVi = isVi,
+                    modifier = Modifier.weight(1f)
+                )
+                StatsBucketColumn(
+                    title = if (isVi) "TỔNG CỘNG" else "ALL TIME",
+                    words = stats.allTime.wordsCount,
+                    activeStr = UsageStatsStore.formatDuration(stats.allTime.activeSeconds),
+                    savedMin = stats.allTime.estimatedMinutesSaved,
+                    isVi = isVi,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            OutlinedButton(
+                onClick = { UsageStatsStore.reset() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(
+                    text = PocketStrings.settingsStatsResetBtn(language),
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsBucketColumn(
+    title: String,
+    words: Long,
+    activeStr: String,
+    savedMin: Float,
+    isVi: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = title,
+            fontSize = 9.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            color = TextMuted
+        )
+        Text(
+            text = String.format(Locale.US, "+%.1fm", savedMin),
+            fontSize = 14.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            color = StatusConnected
+        )
+        Text(
+            text = if (isVi) "$words từ" else "$words words",
+            fontSize = 10.sp,
+            color = TextPrimary
+        )
+        Text(
+            text = activeStr,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace,
+            color = TextSecondary
+        )
     }
 }

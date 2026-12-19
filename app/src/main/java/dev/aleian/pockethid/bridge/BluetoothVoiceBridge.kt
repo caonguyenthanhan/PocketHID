@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.os.Build
 import android.util.Log
+import dev.aleian.pockethid.stats.PhoneTelemetrySnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,8 +33,18 @@ import java.util.UUID
 
 sealed class BtVoiceCommand {
     data class StartVoice(val language: String) : BtVoiceCommand()
+    data object FinishVoice : BtVoiceCommand()
+    data object CancelVoice : BtVoiceCommand()
     data object StopVoice : BtVoiceCommand()
 }
+
+data class PcTelemetrySnapshot(
+    val batteryPct: Int = -1,
+    val charging: Boolean = false,
+    val appRamMb: Float = 0f,
+    val sysRamUsedPct: Float = 0f,
+    val tinyAiMode: String = "off"
+)
 
 enum class BtBridgeState {
     DISCONNECTED,
@@ -84,6 +95,9 @@ object BluetoothVoiceBridge {
     private val _remotePartialText = MutableStateFlow("")
     val remotePartialText: StateFlow<String> = _remotePartialText.asStateFlow()
 
+    private val _pcTelemetry = MutableStateFlow<PcTelemetrySnapshot?>(null)
+    val pcTelemetry: StateFlow<PcTelemetrySnapshot?> = _pcTelemetry.asStateFlow()
+
     /**
      * Builds a line-delimited (`\n`-terminated) hello handshake JSON frame.
      */
@@ -133,8 +147,108 @@ object BluetoothVoiceBridge {
     fun buildPingFrame(): String = "{\"cmd\":\"ping\"}\n"
 
     /**
+     * Builds an `audio_start` frame initiating a lock-screen IMA-ADPCM 4:1 audio stream to PC STT.
+     */
+    fun buildAudioStartFrame(sampleRate: Int = 16000, language: String = "vi"): String {
+        val sb = StringBuilder(96)
+        sb.append("{\"cmd\":\"audio_start\",\"codec\":\"ima_adpcm\",\"sample_rate\":")
+        sb.append(sampleRate)
+        sb.append(",\"language\":")
+        appendJsonString(sb, language)
+        sb.append("}\n")
+        return sb.toString()
+    }
+
+    /**
+     * Builds an `audio_chunk` frame carrying one base64-encoded IMA-ADPCM block.
+     */
+    fun buildAudioChunkFrame(
+        seq: Int,
+        dataBase64: String,
+        predictor: Int,
+        stepIndex: Int,
+        samples: Int
+    ): String {
+        val sb = StringBuilder(dataBase64.length + 112)
+        sb.append("{\"cmd\":\"audio_chunk\",\"seq\":")
+        sb.append(seq)
+        sb.append(",\"data\":")
+        appendJsonString(sb, dataBase64)
+        sb.append(",\"predictor\":")
+        sb.append(predictor)
+        sb.append(",\"step_index\":")
+        sb.append(stepIndex)
+        sb.append(",\"samples\":")
+        sb.append(samples)
+        sb.append("}\n")
+        return sb.toString()
+    }
+
+    /**
+     * Builds an `audio_end` frame completing or cancelling the active lock-screen audio stream.
+     */
+    fun buildAudioEndFrame(commit: Boolean): String {
+        return "{\"cmd\":\"audio_end\",\"commit\":$commit}\n"
+    }
+
+    /**
+     * Builds a `phone_telemetry` frame carrying real Android RAM, battery, and lock-screen stats.
+     */
+    fun buildPhoneTelemetryFrame(snapshot: PhoneTelemetrySnapshot): String {
+        val sb = StringBuilder(220)
+        sb.append("{\"cmd\":\"phone_telemetry\",\"battery_pct\":")
+        sb.append(snapshot.batteryPct)
+        sb.append(",\"charging\":")
+        sb.append(snapshot.charging)
+        sb.append(",\"battery_temp_c\":")
+        sb.append(String.format(Locale.ROOT, "%.1f", snapshot.batteryTempC))
+        sb.append(",\"battery_drain_per_hr\":")
+        if (snapshot.batteryDrainPerHr != null) {
+            sb.append(String.format(Locale.ROOT, "%.2f", snapshot.batteryDrainPerHr))
+        } else {
+            sb.append("null")
+        }
+        sb.append(",\"app_ram_mb\":")
+        sb.append(String.format(Locale.ROOT, "%.1f", snapshot.appRamMb))
+        sb.append(",\"sys_ram_used_gb\":")
+        sb.append(String.format(Locale.ROOT, "%.2f", snapshot.sysRamUsedGb))
+        sb.append(",\"sys_ram_total_gb\":")
+        sb.append(String.format(Locale.ROOT, "%.2f", snapshot.sysRamTotalGb))
+        sb.append(",\"sys_ram_used_pct\":")
+        sb.append(String.format(Locale.ROOT, "%.1f", snapshot.sysRamUsedPct))
+        sb.append(",\"screen_locked\":")
+        sb.append(snapshot.screenLocked)
+        sb.append("}\n")
+        return sb.toString()
+    }
+
+    /**
+     * Parses a `pc_telemetry` JSON frame from PocketHID Desktop Companion, or returns `null`.
+     */
+    fun parsePcTelemetryFrame(line: String): PcTelemetrySnapshot? {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return null
+        val fields = parseFlatJsonObject(trimmed) ?: return null
+        val cmd = (fields["cmd"] as? String)?.trim()?.lowercase(Locale.ROOT) ?: return null
+        if (cmd != "pc_telemetry") return null
+
+        val batteryPct = (fields["battery_pct"] as? Number)?.toInt() ?: -1
+        val charging = (fields["charging"] as? Boolean) ?: false
+        val appRamMb = (fields["app_ram_mb"] as? Number)?.toFloat() ?: 0f
+        val sysRamUsedPct = (fields["sys_ram_used_pct"] as? Number)?.toFloat() ?: 0f
+        val tinyAiMode = (fields["tiny_ai_mode"] as? String)?.trim()?.lowercase(Locale.ROOT) ?: "off"
+        return PcTelemetrySnapshot(
+            batteryPct = batteryPct,
+            charging = charging,
+            appRamMb = appRamMb,
+            sysRamUsedPct = sysRamUsedPct,
+            tinyAiMode = tinyAiMode
+        )
+    }
+
+    /**
      * Parses a single JSON line from the PC Desktop Companion into a [BtVoiceCommand],
-     * or returns `null` for non-action frames (`welcome`, `pong`, `ack`) and malformed input.
+     * or returns `null` for non-action frames (`welcome`, `pong`, `ack`, `pc_telemetry`) and malformed input.
      */
     fun parseIncomingFrame(line: String): BtVoiceCommand? {
         val trimmed = line.trim()
@@ -152,6 +266,8 @@ object BluetoothVoiceBridge {
                     ?: "auto"
                 BtVoiceCommand.StartVoice(language)
             }
+            "finish_voice" -> BtVoiceCommand.FinishVoice
+            "cancel_voice" -> BtVoiceCommand.CancelVoice
             "stop_voice" -> BtVoiceCommand.StopVoice
             else -> null
         }
@@ -227,6 +343,36 @@ object BluetoothVoiceBridge {
         return sendFrame(buildPingFrame())
     }
 
+    suspend fun sendAudioStart(sampleRate: Int = 16000, language: String = "vi"): Boolean {
+        return sendFrame(buildAudioStartFrame(sampleRate = sampleRate, language = language))
+    }
+
+    suspend fun sendAudioChunk(
+        seq: Int,
+        dataBase64: String,
+        predictor: Int,
+        stepIndex: Int,
+        samples: Int
+    ): Boolean {
+        return sendFrame(
+            buildAudioChunkFrame(
+                seq = seq,
+                dataBase64 = dataBase64,
+                predictor = predictor,
+                stepIndex = stepIndex,
+                samples = samples
+            )
+        )
+    }
+
+    suspend fun sendAudioEnd(commit: Boolean): Boolean {
+        return sendFrame(buildAudioEndFrame(commit = commit))
+    }
+
+    suspend fun sendPhoneTelemetry(snapshot: PhoneTelemetrySnapshot): Boolean {
+        return sendFrame(buildPhoneTelemetryFrame(snapshot))
+    }
+
     /**
      * Cleanly closes any open Bluetooth RFCOMM socket and cancels the reconnect loop.
      */
@@ -250,6 +396,7 @@ object BluetoothVoiceBridge {
         _bridgeState.value = BtBridgeState.DISCONNECTED
         _remoteVoiceState.value = "idle"
         _remotePartialText.value = ""
+        _pcTelemetry.value = null
     }
 
     @SuppressLint("MissingPermission")
@@ -311,6 +458,11 @@ object BluetoothVoiceBridge {
                 val reader = BufferedReader(InputStreamReader(inStream, Charsets.UTF_8))
                 while (currentCoroutineContext().isActive) {
                     val line = reader.readLine() ?: break
+                    val pcTelem = parsePcTelemetryFrame(line)
+                    if (pcTelem != null) {
+                        _pcTelemetry.value = pcTelem
+                        continue
+                    }
                     val cmd = parseIncomingFrame(line)
                     if (cmd != null) {
                         _incomingCommands.tryEmit(cmd)
@@ -339,6 +491,7 @@ object BluetoothVoiceBridge {
                     _bridgeState.value = BtBridgeState.DISCONNECTED
                     _remoteVoiceState.value = "idle"
                     _remotePartialText.value = ""
+                    _pcTelemetry.value = null
                 }
             }
 
@@ -382,6 +535,7 @@ object BluetoothVoiceBridge {
         _bridgeState.value = BtBridgeState.DISCONNECTED
         _remoteVoiceState.value = "idle"
         _remotePartialText.value = ""
+        _pcTelemetry.value = null
     }
 
     private fun logDebug(message: String) {

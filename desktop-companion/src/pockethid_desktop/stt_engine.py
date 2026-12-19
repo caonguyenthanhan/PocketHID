@@ -7,6 +7,7 @@ fallback (works with OpenAI, Groq Whisper, or self-hosted Whisper servers).
 
 from __future__ import annotations
 
+import gc
 import io
 import json
 import logging
@@ -218,6 +219,16 @@ class FasterWhisperEngine:
         if self.is_loaded:
             return True
         return self._get_model(local_only=True) is not None
+
+    def unload(self) -> bool:
+        """Release the loaded CTranslate2 Whisper model from RAM."""
+        with self._load_lock:
+            was_loaded = self._model is not None
+            self._model = None
+        if was_loaded:
+            gc.collect()
+            logger.info("Unloaded STT model %r from RAM.", self.model_size)
+        return was_loaded
 
     def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
         """Transcribe WAV bytes locally using ``faster-whisper``.

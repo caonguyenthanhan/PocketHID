@@ -50,6 +50,9 @@ ParsedUtterance = Union[CommandAction, DictationText]
 COMMAND_PHRASES: dict[str, VoiceCommand] = {
     # ENTER
     "xuống dòng": VoiceCommand.ENTER,
+    "xuống hàng": VoiceCommand.ENTER,
+    "xuống dòng mới": VoiceCommand.ENTER,
+    "đoạn mới": VoiceCommand.ENTER,
     "gửi đi": VoiceCommand.ENTER,
     "nhấn enter": VoiceCommand.ENTER,
     "enter": VoiceCommand.ENTER,
@@ -94,6 +97,210 @@ _EDGE_PUNCT_RE = re.compile(r"^[\s.,!?;:…\"'“”‘’()\[\]{}\-–—]+|[\s
 _MULTI_SPACE_RE = re.compile(r"[ \t\f\v]+")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([,.;:!?])")
 _SPACE_AFTER_OPEN_RE = re.compile(r"([(\[{])\s+")
+_SPACE_BEFORE_CLOSE_RE = re.compile(r"\s+([)\]}])")
+
+# Private-use sentinels for unambiguous spacing cleanup inside apply_inline_punctuation
+_SENTINEL_OPEN_DQUOTE = "\uE001"
+_SENTINEL_CLOSE_DQUOTE = "\uE002"
+_SENTINEL_ELLIPSIS = "\uE003"
+_SENTINEL_BULLET = "\uE004"
+
+# Tier 1: Multi-word unambiguous inline punctuation & formatting phrases
+_INLINE_NEW_PARAGRAPH_RE = re.compile(
+    r"(?<!\w)(?:xuống\s+hai\s+dòng|đoạn\s+mới|new\s+paragraph)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_NEW_LINE_RE = re.compile(
+    r"(?<!\w)(?:xuống\s+dòng\s+mới|xuống\s+dòng|xuống\s+hàng(?!\s+h[oó][aá](?!\w))|new\s+line)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_BULLET_RE = re.compile(
+    r"(?<!\w)gạch\s+đầu\s+dòng(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_QUESTION_RE = re.compile(
+    r"(?<!\w)(?:dấu\s+chấm\s+hỏi|chấm\s+hỏi|hỏi\s+chấm)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_EXCLAMATION_RE = re.compile(
+    r"(?<!\w)(?:dấu\s+chấm\s+than|chấm\s+than)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_SEMICOLON_RE = re.compile(
+    r"(?<!\w)(?:dấu\s+chấm\s+phẩy|chấm\s+phẩy)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_ELLIPSIS_RE = re.compile(
+    r"(?<!\w)(?:dấu\s+ba\s+chấm|ba\s+chấm)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_TIME_COLON_RE = re.compile(
+    r"(\d+)[ \t]+(?:dấu\s+)?hai\s+chấm[ \t]+(\d+)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_COLON_RE = re.compile(
+    r"(?<!\w)(?:dấu\s+hai\s+chấm|hai\s+chấm)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_EXPLICIT_COMMA_RE = re.compile(
+    r"(?<!\w)dấu\s+phẩy(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_EXPLICIT_PERIOD_RE = re.compile(
+    r"(?<!\w)dấu\s+chấm(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_OPEN_DQUOTE_RE = re.compile(
+    r"(?<!\w)mở\s+ngoặc\s+kép(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_CLOSE_DQUOTE_RE = re.compile(
+    r"(?<!\w)đóng\s+ngoặc\s+kép(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_OPEN_PAREN_RE = re.compile(
+    r"(?<!\w)mở\s+ngoặc(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_CLOSE_PAREN_RE = re.compile(
+    r"(?<!\w)đóng\s+ngoặc(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+# Tier 2: Short spoken punctuation with Vietnamese Compound-Word Guards
+_INLINE_SHORT_COMMA_RE = re.compile(
+    r"(?<!\w)phẩy(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INLINE_SHORT_PERIOD_RE = re.compile(
+    r"(?<!\w)chấm(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_PHAY_PREV_BLOCKLIST: frozenset[str] = frozenset({"nhấp", "phất", "dấu"})
+_PHAY_NEXT_BLOCKLIST: frozenset[str] = frozenset(
+    {"tay", "nhẹ", "bụi", "bút", "qua", "mạnh"}
+)
+_CHAM_PREV_BLOCKLIST: frozenset[str] = frozenset(
+    {"nước", "mắm", "muối", "tương", "ba", "hai", "dấu", "hỏi"}
+)
+_CHAM_NEXT_BLOCKLIST: frozenset[str] = frozenset(
+    {
+        "công",
+        "điểm",
+        "bài",
+        "dứt",
+        "hết",
+        "mút",
+        "bi",
+        "phá",
+        "tròn",
+        "nhỏ",
+        "nhạt",
+        "hỏi",
+        "than",
+        "phẩy",
+        "bỏ",
+        "tắt",
+        "chọn",
+    }
+)
+
+_PREV_WORD_RE = re.compile(r"(\w+)[ \t]+$", re.UNICODE)
+_NEXT_WORD_RE = re.compile(r"^[ \t]+(\w+)", re.UNICODE)
+_AUTOCAP_RE = re.compile(
+    r"((?:(?<!\.\.)[.!?][ \t]+|\n(?:- )?))([^\W\d_])",
+    re.UNICODE,
+)
+
+
+def _prev_word_lower(text: str, pos: int) -> str:
+    match = _PREV_WORD_RE.search(text[:pos])
+    return match.group(1).lower() if match else ""
+
+
+def _next_word_lower(text: str, pos: int) -> str:
+    match = _NEXT_WORD_RE.match(text[pos:])
+    return match.group(1).lower() if match else ""
+
+
+def apply_inline_punctuation(text: str) -> str:
+    """Convert spoken Vietnamese/English punctuation & line-break phrases inline.
+
+    Applies unambiguous multi-word phrases first, then guards short spoken tokens
+    (``"phẩy"``, ``"chấm"``) against Vietnamese compound words (e.g. ``chấm công``,
+    ``chấm điểm``, ``nước chấm``, ``phẩy tay``, ``xuống hàng hóa``) so normal
+    sentences are never corrupted. Auto-capitalizes the first letter after
+    ``. ``, ``! ``, ``? ``, ``\\n``, and ``\\n- ``.
+
+    Args:
+        text: Raw recognized utterance text.
+
+    Returns:
+        Formatted NFC-normalized string with inline punctuation applied.
+    """
+    if not isinstance(text, str):
+        raise TypeError(f"text must be str, got {type(text).__name__}.")
+    nfc = unicodedata.normalize("NFC", text)
+    if not nfc.strip():
+        return ""
+
+    s = nfc.replace("\r\n", "\n").replace("\r", "\n")
+
+    # Tier 1: Unambiguous multi-word phrases (longest/most specific first)
+    s = _INLINE_NEW_PARAGRAPH_RE.sub("\n\n", s)
+    s = _INLINE_NEW_LINE_RE.sub("\n", s)
+    s = _INLINE_BULLET_RE.sub(_SENTINEL_BULLET, s)
+    s = _INLINE_QUESTION_RE.sub("?", s)
+    s = _INLINE_EXCLAMATION_RE.sub("!", s)
+    s = _INLINE_SEMICOLON_RE.sub(";", s)
+    s = _INLINE_ELLIPSIS_RE.sub(_SENTINEL_ELLIPSIS, s)
+    s = _INLINE_TIME_COLON_RE.sub(r"\1:\2", s)
+    s = _INLINE_COLON_RE.sub(":", s)
+    s = _INLINE_EXPLICIT_COMMA_RE.sub(",", s)
+    s = _INLINE_EXPLICIT_PERIOD_RE.sub(".", s)
+    s = _INLINE_OPEN_DQUOTE_RE.sub(_SENTINEL_OPEN_DQUOTE, s)
+    s = _INLINE_CLOSE_DQUOTE_RE.sub(_SENTINEL_CLOSE_DQUOTE, s)
+    s = _INLINE_OPEN_PAREN_RE.sub("(", s)
+    s = _INLINE_CLOSE_PAREN_RE.sub(")", s)
+
+    # Tier 2: Short spoken punctuation with Vietnamese compound-word guards
+    def _replace_short_comma(match: re.Match[str]) -> str:
+        prev_w = _prev_word_lower(s, match.start())
+        next_w = _next_word_lower(s, match.end())
+        if prev_w in _PHAY_PREV_BLOCKLIST or next_w in _PHAY_NEXT_BLOCKLIST:
+            return match.group(0)
+        return ","
+
+    s = _INLINE_SHORT_COMMA_RE.sub(_replace_short_comma, s)
+
+    def _replace_short_period(match: re.Match[str]) -> str:
+        prev_w = _prev_word_lower(s, match.start())
+        next_w = _next_word_lower(s, match.end())
+        if prev_w in _CHAM_PREV_BLOCKLIST or next_w in _CHAM_NEXT_BLOCKLIST:
+            return match.group(0)
+        return "."
+
+    s = _INLINE_SHORT_PERIOD_RE.sub(_replace_short_period, s)
+
+    # Tier 3: Clean horizontal whitespace around newlines, bullets, quotes & punctuation
+    s = re.sub(r"[ \t]*" + _SENTINEL_BULLET + r"[ \t]*", "\n- ", s)
+    s = re.sub(r"[ \t]*\n[ \t]*", "\n", s)
+    # Restore bullet line space if bullet was followed by text on same line
+    s = re.sub(r"\n-[ \t]+", "\n- ", s)
+    s = re.sub(r"[ \t]+([,.;:!?\)\]\}" + _SENTINEL_CLOSE_DQUOTE + _SENTINEL_ELLIPSIS + r"])", r"\1", s)
+    s = re.sub(r"([\(\[\{" + _SENTINEL_OPEN_DQUOTE + r"])[ \t]+", r"\1", s)
+    s = _MULTI_SPACE_RE.sub(" ", s)
+
+    # Restore sentinels to final Unicode punctuation
+    s = s.replace(_SENTINEL_OPEN_DQUOTE, '"')
+    s = s.replace(_SENTINEL_CLOSE_DQUOTE, '"')
+    s = s.replace(_SENTINEL_ELLIPSIS, "...")
+
+    # Auto-capitalize first letter after '. ', '! ', '? ', '\n', '\n- '
+    s = _AUTOCAP_RE.sub(lambda m: m.group(1) + m.group(2).upper(), s)
+
+    return s.strip(" \t")
 
 
 def normalize_for_command(text: str) -> str:
@@ -132,6 +339,7 @@ def clean_dictation_text(text: str, append_trailing_space: bool = False) -> str:
         collapsed = _MULTI_SPACE_RE.sub(" ", line).strip()
         collapsed = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", collapsed)
         collapsed = _SPACE_AFTER_OPEN_RE.sub(r"\1", collapsed)
+        collapsed = _SPACE_BEFORE_CLOSE_RE.sub(r"\1", collapsed)
         cleaned_lines.append(collapsed)
 
     result = "\n".join(cleaned_lines).strip()
@@ -176,15 +384,19 @@ class VoiceCommandParser:
         *,
         enable_commands: bool = True,
         append_trailing_space: bool = False,
+        enable_inline_punctuation: bool = True,
     ) -> None:
         """Initialize the voice command parser.
 
         Args:
             enable_commands: When True, recognized command phrases return ``CommandAction``.
             append_trailing_space: When True, append a trailing space to ``DictationText``.
+            enable_inline_punctuation: When True (and ``enable_commands`` is True),
+                convert spoken inline punctuation & line-break phrases cleanly.
         """
         self.enable_commands = enable_commands
         self.append_trailing_space = append_trailing_space
+        self.enable_inline_punctuation = enable_inline_punctuation
 
     def parse(self, raw_text: str) -> ParsedUtterance | None:
         """Parse an utterance into a ``CommandAction``, ``DictationText``, or ``None``.
@@ -207,8 +419,12 @@ class VoiceCommandParser:
             if matched_cmd is not None:
                 return CommandAction(command=matched_cmd, raw_text=raw_text)
 
+        processed_text = raw_text
+        if self.enable_commands and self.enable_inline_punctuation:
+            processed_text = apply_inline_punctuation(processed_text)
+
         cleaned = clean_dictation_text(
-            raw_text, append_trailing_space=self.append_trailing_space
+            processed_text, append_trailing_space=self.append_trailing_space
         )
         if not cleaned:
             return None

@@ -3,9 +3,11 @@
     <cloud-backup>
         <exclude domain="sharedpref" path="." />
         <exclude domain="file" path="datastore" />
+        <exclude domain="file" path="pockethid_usage_stats.json" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="." />
         <exclude domain="file" path="datastore" />
+        <exclude domain="file" path="pockethid_usage_stats.json" />
     </device-transfer>
 </data-extraction-rules>

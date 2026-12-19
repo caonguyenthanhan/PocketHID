@@ -17,7 +17,7 @@ import logging
 from pathlib import Path
 import socket
 import sys
-from typing import Protocol, Sequence, runtime_checkable
+from typing import Any, Protocol, Sequence, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -314,3 +314,166 @@ def resolve_asset_path(relative_path: str) -> Path:
         if candidate.exists():
             return candidate
     return candidates[0] if candidates else clean_rel
+
+
+# ---------------------------------------------------------------------------
+# Hardware Telemetry Helpers (stdlib ctypes only, zero extra dependencies)
+# ---------------------------------------------------------------------------
+
+
+class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("PageFaultCount", wintypes.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wintypes.DWORD),
+        ("dwMemoryLoad", wintypes.DWORD),
+        ("ullTotalPhys", ctypes.c_uint64),
+        ("ullAvailPhys", ctypes.c_uint64),
+        ("ullTotalPageFile", ctypes.c_uint64),
+        ("ullAvailPageFile", ctypes.c_uint64),
+        ("ullTotalVirtual", ctypes.c_uint64),
+        ("ullAvailVirtual", ctypes.c_uint64),
+        ("ullAvailExtendedVirtual", ctypes.c_uint64),
+    ]
+
+
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("ACLineStatus", ctypes.c_ubyte),
+        ("BatteryFlag", ctypes.c_ubyte),
+        ("BatteryLifePercent", ctypes.c_ubyte),
+        ("SystemStatusFlag", ctypes.c_ubyte),
+        ("BatteryLifeTime", wintypes.DWORD),
+        ("BatteryFullLifeTime", wintypes.DWORD),
+    ]
+
+
+def get_process_memory_mb() -> float:
+    """Return current process working-set RAM usage in MB via Win32 PSAPI/Kernel32.
+
+    Safely returns ``0.0`` on non-Windows platforms or API errors.
+    """
+    if sys.platform != "win32":
+        return 0.0
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetCurrentProcess.argtypes = ()
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        h_proc = kernel32.GetCurrentProcess()
+
+        counters = _PROCESS_MEMORY_COUNTERS()
+        counters.cb = ctypes.sizeof(_PROCESS_MEMORY_COUNTERS)
+
+        get_mem_info = getattr(kernel32, "K32GetProcessMemoryInfo", None)
+        if get_mem_info is None:
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            get_mem_info = psapi.GetProcessMemoryInfo
+
+        get_mem_info.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(_PROCESS_MEMORY_COUNTERS),
+            wintypes.DWORD,
+        )
+        get_mem_info.restype = wintypes.BOOL
+
+        ok = bool(get_mem_info(h_proc, ctypes.byref(counters), counters.cb))
+        if not ok:
+            return 0.0
+        return round(float(counters.WorkingSetSize) / (1024.0 * 1024.0), 1)
+    except Exception:
+        logger.debug("Failed to read process memory info", exc_info=True)
+        return 0.0
+
+
+def get_system_memory_info() -> dict[str, float]:
+    """Return system physical RAM usage via Win32 ``GlobalMemoryStatusEx``.
+
+    Returns ``{"total_gb": float, "used_gb": float, "used_pct": float}`` with
+    zeros on non-Windows platforms or API errors.
+    """
+    fallback = {"total_gb": 0.0, "used_gb": 0.0, "used_pct": 0.0}
+    if sys.platform != "win32":
+        return fallback
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GlobalMemoryStatusEx.argtypes = (ctypes.POINTER(_MEMORYSTATUSEX),)
+        kernel32.GlobalMemoryStatusEx.restype = wintypes.BOOL
+
+        status = _MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if not kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return fallback
+
+        total_bytes = int(status.ullTotalPhys)
+        avail_bytes = int(status.ullAvailPhys)
+        used_bytes = max(0, total_bytes - avail_bytes)
+        gb_div = float(1024 ** 3)
+        total_gb = round(total_bytes / gb_div, 2)
+        used_gb = round(used_bytes / gb_div, 2)
+        used_pct = (
+            round((used_bytes / float(total_bytes)) * 100.0, 1)
+            if total_bytes > 0
+            else float(status.dwMemoryLoad)
+        )
+        return {
+            "total_gb": total_gb,
+            "used_gb": used_gb,
+            "used_pct": used_pct,
+        }
+    except Exception:
+        logger.debug("Failed to read system memory info", exc_info=True)
+        return fallback
+
+
+def get_laptop_battery_info() -> dict[str, Any]:
+    """Return laptop battery state via Win32 ``GetSystemPowerStatus``.
+
+    Returns ``{"battery_pct": int, "charging": bool, "has_battery": bool}``,
+    where ``battery_pct`` is ``-1`` on desktops without a battery or non-Windows.
+    """
+    fallback: dict[str, Any] = {
+        "battery_pct": -1,
+        "charging": False,
+        "has_battery": False,
+    }
+    if sys.platform != "win32":
+        return fallback
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetSystemPowerStatus.argtypes = (
+            ctypes.POINTER(_SYSTEM_POWER_STATUS),
+        )
+        kernel32.GetSystemPowerStatus.restype = wintypes.BOOL
+
+        status = _SYSTEM_POWER_STATUS()
+        if not kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+            return fallback
+
+        battery_flag = int(status.BatteryFlag)
+        pct_raw = int(status.BatteryLifePercent)
+        no_battery = bool(battery_flag & 128) or battery_flag == 255 or pct_raw == 255
+        if no_battery or not (0 <= pct_raw <= 100):
+            return fallback
+
+        charging = bool(int(status.ACLineStatus) == 1 or (battery_flag & 8))
+        return {
+            "battery_pct": pct_raw,
+            "charging": charging,
+            "has_battery": True,
+        }
+    except Exception:
+        logger.debug("Failed to read laptop battery status", exc_info=True)
+        return fallback

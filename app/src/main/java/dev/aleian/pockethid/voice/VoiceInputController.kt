@@ -33,6 +33,10 @@ class VoiceInputController(
     val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
 
     private var speechRecognizer: ISpeechRecognizer? = null
+    private var finishingForCommit: Boolean = false
+
+    val isFinishingForCommit: Boolean
+        get() = finishingForCommit
 
     init {
         initializeRecognizer()
@@ -51,10 +55,12 @@ class VoiceInputController(
         if (_state.value == VoiceState.UNAVAILABLE) return
         
         if (!platform.checkAudioPermission()) {
+            finishingForCommit = false
             _state.value = VoiceState.ERROR
             return
         }
 
+        finishingForCommit = false
         _transcript.value = ""
         _partialTranscript.value = ""
         _state.value = VoiceState.LISTENING
@@ -62,12 +68,57 @@ class VoiceInputController(
         try {
             speechRecognizer?.let { platform.startListening(it, languageCode) }
         } catch (e: Exception) {
+            finishingForCommit = false
             _state.value = VoiceState.ERROR
         }
     }
 
+    /**
+     * Signals the recognizer to finish capturing and commit the spoken utterance
+     * instead of discarding it. Pairs with [commitPendingPartialIfNeeded] for rescue
+     * if Android STT errors or stalls after `stopListening()`.
+     */
+    fun finishListening() {
+        if (_state.value == VoiceState.UNAVAILABLE) return
+        if (_state.value != VoiceState.LISTENING && _state.value != VoiceState.PROCESSING) return
+
+        finishingForCommit = true
+        _state.value = VoiceState.PROCESSING
+        try {
+            speechRecognizer?.stopListening()
+        } catch (_: Exception) {
+            if (!commitPendingPartialIfNeeded()) {
+                finishingForCommit = false
+                _state.value = VoiceState.IDLE
+            }
+        }
+    }
+
+    /**
+     * Rescues the last non-blank partial transcript and emits [VoiceState.RESULT]
+     * when Android STT fails or times out after [finishListening].
+     *
+     * @return `true` if a pending partial transcript was committed as [VoiceState.RESULT].
+     */
+    fun commitPendingPartialIfNeeded(): Boolean {
+        if (_state.value == VoiceState.UNAVAILABLE) return false
+        if (_state.value == VoiceState.RESULT) {
+            finishingForCommit = false
+            return false
+        }
+        val rescued = _partialTranscript.value.trim()
+        if (rescued.isBlank()) return false
+
+        finishingForCommit = false
+        _partialTranscript.value = ""
+        _transcript.value = rescued
+        _state.value = VoiceState.RESULT
+        return true
+    }
+
     fun cancel() {
         if (_state.value == VoiceState.UNAVAILABLE) return
+        finishingForCommit = false
         speechRecognizer?.cancel()
         _state.value = VoiceState.IDLE
         _transcript.value = ""
@@ -75,6 +126,7 @@ class VoiceInputController(
     }
 
     fun cleanup() {
+        finishingForCommit = false
         speechRecognizer?.destroy()
         speechRecognizer = null
         _state.value = VoiceState.IDLE
@@ -95,6 +147,13 @@ class VoiceInputController(
 
     override fun onError(error: Int) {
         if (_state.value == VoiceState.UNAVAILABLE) return
+
+        // Rescue last partial transcript if user explicitly chose Finish & Commit
+        if (finishingForCommit && commitPendingPartialIfNeeded()) {
+            return
+        }
+
+        finishingForCommit = false
         _partialTranscript.value = ""
 
         // Handle common cancellation or no-match errors gracefully
@@ -116,12 +175,21 @@ class VoiceInputController(
 
     fun processResultText(text: String) {
         if (_state.value == VoiceState.UNAVAILABLE) return
+        val wasFinishing = finishingForCommit
+        val pendingPartial = _partialTranscript.value.trim()
+        finishingForCommit = false
         _partialTranscript.value = ""
 
-        if (text.isEmpty()) {
-            _state.value = VoiceState.ERROR
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            if (wasFinishing && pendingPartial.isNotEmpty()) {
+                _transcript.value = pendingPartial
+                _state.value = VoiceState.RESULT
+            } else {
+                _state.value = VoiceState.ERROR
+            }
         } else {
-            _transcript.value = text
+            _transcript.value = trimmed
             _state.value = VoiceState.RESULT
         }
     }

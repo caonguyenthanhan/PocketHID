@@ -30,6 +30,7 @@ import logging
 import socket
 import sys
 import threading
+import time
 from typing import Any, Callable, Mapping, Protocol, runtime_checkable
 import uuid
 
@@ -41,7 +42,8 @@ VOICE_SERVICE_UUID: str = "a55a1001-e234-4b56-8a78-9abcdef01234"
 VOICE_SERVICE_NAME: str = "PocketHID Voice Bridge"
 VOICE_SERVICE_COMMENT: str = "PocketHID One-Hand Voice Typing Bridge"
 
-MAX_FRAME_BYTES: int = 16_384
+MAX_FRAME_BYTES: int = 32_768
+PC_TELEMETRY_PUSH_INTERVAL_SECONDS: float = 30.0
 BT_PORT_ANY: int = -1
 FALLBACK_RFCOMM_CHANNELS: tuple[int, ...] = tuple(range(4, 30))
 
@@ -717,7 +719,19 @@ class DesktopBluetoothServer:
         def _push_command(command: str, language: str) -> bool:
             if command == "start_voice":
                 return _send_frame({"cmd": "start_voice", "language": language})
+            if command in ("finish_voice", "cancel_voice", "stop_voice"):
+                return _send_frame({"cmd": command})
             return _send_frame({"cmd": "stop_voice"})
+
+        def _push_pc_telemetry_if_available() -> None:
+            fn = getattr(self._target, "get_pc_telemetry_payload", None)
+            if callable(fn):
+                try:
+                    payload = fn()
+                    if isinstance(payload, Mapping) and payload.get("cmd") == "pc_telemetry":
+                        _send_frame(payload)
+                except Exception:
+                    logger.debug("Failed pushing pc_telemetry frame", exc_info=True)
 
         initial_name = "Bluetooth Phone"
         if peer_label and ":" not in peer_label and peer_label != "127.0.0.1":
@@ -728,10 +742,15 @@ class DesktopBluetoothServer:
             send_command_fn=_push_command,
         )
 
+        last_pc_telemetry_push = time.monotonic()
         buffer = bytearray()
         try:
             client_sock.settimeout(1.0)
             while not self._stop_event.is_set() and not closed_flag.is_set():
+                now_mono = time.monotonic()
+                if (now_mono - last_pc_telemetry_push) >= PC_TELEMETRY_PUSH_INTERVAL_SECONDS:
+                    last_pc_telemetry_push = now_mono
+                    _push_pc_telemetry_if_available()
                 try:
                     chunk = client_sock.recv(4096)
                 except socket.timeout:
@@ -833,6 +852,14 @@ class DesktopBluetoothServer:
                     "version": __version__,
                 }
             )
+            pc_tel_fn = getattr(self._target, "get_pc_telemetry_payload", None)
+            if callable(pc_tel_fn):
+                try:
+                    tel_payload = pc_tel_fn()
+                    if isinstance(tel_payload, Mapping):
+                        send_frame(tel_payload)
+                except Exception:
+                    logger.debug("Initial pc_telemetry push skipped", exc_info=True)
             return
 
         if cmd == "ping":
@@ -925,6 +952,53 @@ class DesktopBluetoothServer:
                 send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
                 return
             send_frame({"cmd": "ack", "ok": True, **result})
+            return
+
+        if cmd == "audio_start":
+            begin_fn = getattr(self._target, "begin_phone_audio_stream", None)
+            if callable(begin_fn):
+                sample_rate = msg.get("sample_rate", 16000)
+                language = msg.get("language")
+                try:
+                    res = begin_fn(
+                        sample_rate=int(sample_rate),
+                        language=language if isinstance(language, str) else None,
+                    )
+                    send_frame({"cmd": "ack", "ok": True, **res})
+                except Exception as exc:
+                    send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
+            return
+
+        if cmd == "audio_chunk":
+            append_fn = getattr(self._target, "append_phone_audio_chunk", None)
+            if callable(append_fn):
+                append_fn(
+                    seq=int(msg.get("seq", 0)),
+                    data_b64=str(msg.get("data", "")),
+                    predictor=int(msg.get("predictor", 0)),
+                    step_index=int(msg.get("step_index", 0)),
+                    samples=int(msg.get("samples", 0)),
+                )
+            return
+
+        if cmd == "audio_end":
+            finish_fn = getattr(self._target, "finish_phone_audio_stream", None)
+            if callable(finish_fn):
+                commit = bool(msg.get("commit", True))
+                try:
+                    new_state = finish_fn(commit=commit)
+                    send_frame({"cmd": "ack", "ok": True, "state": new_state})
+                except Exception as exc:
+                    send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
+            return
+
+        if cmd == "phone_telemetry":
+            tel_fn = getattr(self._target, "update_phone_telemetry", None)
+            if callable(tel_fn):
+                try:
+                    tel_fn(msg)
+                except Exception:
+                    logger.debug("Ignoring malformed phone_telemetry", exc_info=True)
             return
 
         send_frame({"cmd": "error", "error": "unknown_command", "received": cmd})

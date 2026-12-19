@@ -11,6 +11,10 @@
     <!-- Foreground Service & Notification Permissions -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Android 14+ lock-screen voice capture inside HidDeviceService (gated dynamically by RECORD_AUDIO) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Opt-in user-triggered battery exemption so Xiaomi/OEM Doze does not kill BT RFCOMM while screen is locked -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -73,7 +77,7 @@
         <service
             android:name=".service.HidDeviceService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|microphone" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

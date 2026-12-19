@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
         activityScope.launch {
             SettingsRepository.settings.collect { settings ->
                 screenWakeManager.onSettingsChanged(settings)
+                setShowWhenLocked(settings.showOnLockScreen)
             }
         }
 

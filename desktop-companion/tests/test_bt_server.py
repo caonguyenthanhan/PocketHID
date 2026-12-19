@@ -171,6 +171,9 @@ def test_bt_server_end_to_end_framing_push_and_disconnect() -> None:
             "language": "vi",
             "version": __version__,
         }
+        initial_telem = _read_json_line(phone)
+        assert initial_telem["cmd"] == "pc_telemetry"
+        assert "app_ram_mb" in initial_telem
         st = controller.get_status()
         assert st["phone_connected"] is True
         assert st["phone_transport"] == "bluetooth"
@@ -260,11 +263,17 @@ def test_bt_server_end_to_end_framing_push_and_disconnect() -> None:
         assert ack_cmd2["command"] == "delete_word"
         assert injector.commands[-1] == VoiceCommand.DELETE_WORD
 
-        # 8. Start then stop pushes start_voice then stop_voice
+        # 8. Start then stop pushes start_voice then finish_voice; cancel pushes cancel_voice
         assert controller.toggle_recording() == "recording"
         assert _read_json_line(phone) == {"cmd": "start_voice", "language": "vi"}
-        assert controller.toggle_recording() == "idle"
-        assert _read_json_line(phone) == {"cmd": "stop_voice"}
+        assert controller.toggle_recording() == "transcribing"
+        assert _read_json_line(phone) == {"cmd": "finish_voice"}
+        controller.update_phone_status("idle")
+
+        assert controller.toggle_recording() == "recording"
+        assert _read_json_line(phone) == {"cmd": "start_voice", "language": "vi"}
+        assert controller.cancel_recording() == "idle"
+        assert _read_json_line(phone) == {"cmd": "cancel_voice"}
 
         # 9. Malformed JSON returns error frame without killing session
         phone.sendall(b"{broken-json\n")

@@ -333,6 +333,14 @@ class DesktopLanServer:
                     self._send_json(HTTPStatus.OK, {"ok": True, **status_info})
                     return
 
+                if route == "/stats":
+                    stats_fn = getattr(target, "get_usage_summary", None)
+                    if callable(stats_fn):
+                        self._send_json(HTTPStatus.OK, {"ok": True, **stats_fn()})
+                    else:
+                        self._send_json(HTTPStatus.OK, {"ok": True})
+                    return
+
                 if route == "/phone/poll":
                     query = parse_qs(parsed_url.query)
                     timeout_s = DEFAULT_POLL_TIMEOUT_SECONDS
@@ -415,6 +423,25 @@ class DesktopLanServer:
                     if not ok:
                         return
                     target.unregister_phone(transport="lan")
+                    self._send_json(HTTPStatus.OK, {"ok": True})
+                    return
+
+                if route == "/phone/telemetry":
+                    ok, body = self._read_json_body(required=True)
+                    if not ok or body is None:
+                        return
+                    tel_fn = getattr(target, "update_phone_telemetry", None)
+                    if callable(tel_fn):
+                        try:
+                            snap = tel_fn(body)
+                            self._send_json(HTTPStatus.OK, {"ok": True, "telemetry": snap})
+                            return
+                        except Exception as exc:
+                            self._send_json(
+                                HTTPStatus.BAD_REQUEST,
+                                {"ok": False, "error": str(exc)},
+                            )
+                            return
                     self._send_json(HTTPStatus.OK, {"ok": True})
                     return
 

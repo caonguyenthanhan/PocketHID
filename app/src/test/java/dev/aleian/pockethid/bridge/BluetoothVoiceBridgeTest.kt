@@ -91,6 +91,55 @@ class BluetoothVoiceBridgeTest {
             BtVoiceCommand.StopVoice,
             BluetoothVoiceBridge.parseIncomingFrame("{\"cmd\":\"stop_voice\"}\r\n")
         )
+        assertEquals(
+            BtVoiceCommand.FinishVoice,
+            BluetoothVoiceBridge.parseIncomingFrame("{\"cmd\":\"finish_voice\"}\n")
+        )
+        assertEquals(
+            BtVoiceCommand.CancelVoice,
+            BluetoothVoiceBridge.parseIncomingFrame("{\"cmd\":\"cancel_voice\"}\n")
+        )
+
+        // pc_telemetry parsing
+        val pcTelem = BluetoothVoiceBridge.parsePcTelemetryFrame(
+            "{\"cmd\":\"pc_telemetry\",\"battery_pct\":87,\"charging\":true,\"app_ram_mb\":112.4,\"sys_ram_used_pct\":45.5,\"tiny_ai_mode\":\"format\"}\n"
+        )
+        assertEquals(87, pcTelem?.batteryPct)
+        assertEquals(true, pcTelem?.charging)
+        assertEquals(112.4f, pcTelem?.appRamMb ?: 0f, 0.05f)
+        assertEquals(45.5f, pcTelem?.sysRamUsedPct ?: 0f, 0.05f)
+        assertEquals("format", pcTelem?.tinyAiMode)
+
+        // Lock-screen audio & phone_telemetry frame builders
+        assertEquals(
+            "{\"cmd\":\"audio_start\",\"codec\":\"ima_adpcm\",\"sample_rate\":16000,\"language\":\"vi\"}\n",
+            BluetoothVoiceBridge.buildAudioStartFrame(16000, "vi")
+        )
+        assertEquals(
+            "{\"cmd\":\"audio_chunk\",\"seq\":3,\"data\":\"AQID\",\"predictor\":-120,\"step_index\":7,\"samples\":1600}\n",
+            BluetoothVoiceBridge.buildAudioChunkFrame(3, "AQID", -120, 7, 1600)
+        )
+        assertEquals(
+            "{\"cmd\":\"audio_end\",\"commit\":true}\n",
+            BluetoothVoiceBridge.buildAudioEndFrame(true)
+        )
+        val telemFrame = BluetoothVoiceBridge.buildPhoneTelemetryFrame(
+            dev.aleian.pockethid.stats.PhoneTelemetrySnapshot(
+                batteryPct = 76,
+                charging = false,
+                batteryTempC = 31.5f,
+                batteryDrainPerHr = 4.2f,
+                appRamMb = 44.3f,
+                sysRamUsedGb = 5.1f,
+                sysRamTotalGb = 8.0f,
+                sysRamUsedPct = 63.8f,
+                screenLocked = true
+            )
+        )
+        assertTrue(telemFrame.contains("\"cmd\":\"phone_telemetry\""))
+        assertTrue(telemFrame.contains("\"battery_pct\":76"))
+        assertTrue(telemFrame.contains("\"screen_locked\":true"))
+        assertTrue(telemFrame.endsWith("\n"))
 
         // Control/handshake frames that do not trigger voice actions return null cleanly
         assertNull(

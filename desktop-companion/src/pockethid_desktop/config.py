@@ -17,6 +17,16 @@ from typing import Any, Mapping
 VALID_STT_BACKENDS: frozenset[str] = frozenset({"faster_whisper", "openai_compatible"})
 VALID_LANGUAGES: frozenset[str] = frozenset({"vi", "en", "auto"})
 VALID_MIC_SOURCES: frozenset[str] = frozenset({"auto", "phone", "pc"})
+TINY_AI_MODES: frozenset[str] = frozenset({"off", "format", "polish"})
+TINY_AI_SMALL_MODEL: str = "jncraton/Qwen2.5-0.5B-Instruct-ct2-int8"
+TINY_AI_MEDIUM_MODEL: str = "jncraton/Qwen2.5-1.5B-Instruct-ct2-int8"
+RECOMMENDED_TINY_AI_MODELS: tuple[str, ...] = (
+    TINY_AI_SMALL_MODEL,
+    TINY_AI_MEDIUM_MODEL,
+)
+DEFAULT_TINY_AI_MODE: str = "off"
+DEFAULT_TINY_AI_MODEL: str = TINY_AI_SMALL_MODEL
+
 PHOWHISPER_SMALL_MODEL: str = "mad1999/pho-whisper-small-ct2"
 PHOWHISPER_MEDIUM_MODEL: str = "mad1999/pho-whisper-medium-ct2"
 PHOWHISPER_LARGE_MODEL: str = "mad1999/pho-whisper-large-ct2"
@@ -69,6 +79,11 @@ def default_config_path() -> Path:
 def default_log_path() -> Path:
     """Return the default rotating log file path under the user's home directory."""
     return Path.home() / ".pockethid" / "desktop.log"
+
+
+def default_stats_path() -> Path:
+    """Return the default persistent usage/ROI stats JSON path."""
+    return Path.home() / ".pockethid" / "usage_stats.json"
 
 
 def generate_lan_token() -> str:
@@ -168,7 +183,10 @@ class DesktopConfig:
     max_record_seconds: int = DEFAULT_MAX_RECORD_SECONDS
     sample_rate: int = DEFAULT_SAMPLE_RATE
     auto_voice_commands: bool = True
+    inline_voice_punctuation: bool = True
     append_trailing_space: bool = True
+    tiny_ai_mode: str = DEFAULT_TINY_AI_MODE
+    tiny_ai_model: str = TINY_AI_SMALL_MODEL
     show_floating_pill: bool = True
     bluetooth_bridge_enabled: bool = True
     lan_enabled: bool = True
@@ -199,6 +217,16 @@ class DesktopConfig:
                 f"audio_input_device must be a string, got {type(self.audio_input_device).__name__}."
             )
         self.audio_input_device = self.audio_input_device.strip()
+        if not isinstance(self.tiny_ai_mode, str):
+            raise ValueError(
+                f"tiny_ai_mode must be a string, got {type(self.tiny_ai_mode).__name__}."
+            )
+        self.tiny_ai_mode = self.tiny_ai_mode.strip().lower()
+        if not isinstance(self.tiny_ai_model, str):
+            raise ValueError(
+                f"tiny_ai_model must be a string, got {type(self.tiny_ai_model).__name__}."
+            )
+        self.tiny_ai_model = self.tiny_ai_model.strip()
         self.lan_bind_host = self.lan_bind_host.strip()
         self.lan_token = self.lan_token.strip()
         self.api_base_url = self.api_base_url.strip().rstrip("/")
@@ -261,6 +289,7 @@ class DesktopConfig:
         )
         for bool_name in (
             "auto_voice_commands",
+            "inline_voice_punctuation",
             "append_trailing_space",
             "show_floating_pill",
             "bluetooth_bridge_enabled",
@@ -268,6 +297,13 @@ class DesktopConfig:
         ):
             if not isinstance(getattr(self, bool_name), bool):
                 raise ValueError(f"{bool_name} must be a boolean.")
+        if self.tiny_ai_mode not in TINY_AI_MODES:
+            raise ValueError(
+                f"tiny_ai_mode must be one of {sorted(TINY_AI_MODES)}, "
+                f"got {self.tiny_ai_mode!r}."
+            )
+        if not self.tiny_ai_model:
+            raise ValueError("tiny_ai_model must not be empty.")
         if not self.lan_bind_host:
             raise ValueError("lan_bind_host must not be empty.")
         if not (
@@ -355,6 +391,8 @@ def load_config(
         "POCKETHID_WHISPER_COMPUTE_TYPE": "whisper_compute_type",
         "POCKETHID_WHISPER_PROMPT": "whisper_initial_prompt",
         "POCKETHID_AUDIO_INPUT_DEVICE": "audio_input_device",
+        "POCKETHID_TINY_AI_MODE": "tiny_ai_mode",
+        "POCKETHID_TINY_AI_MODEL": "tiny_ai_model",
         "POCKETHID_LAN_BIND_HOST": "lan_bind_host",
         "POCKETHID_LAN_TOKEN": "lan_token",
         "POCKETHID_API_KEY": "api_key",
@@ -401,6 +439,15 @@ def load_config(
         filtered["append_trailing_space"] = _parse_bool(
             environ["POCKETHID_APPEND_TRAILING_SPACE"],
             "POCKETHID_APPEND_TRAILING_SPACE",
+        )
+
+    if (
+        "POCKETHID_INLINE_PUNCTUATION" in environ
+        and environ["POCKETHID_INLINE_PUNCTUATION"].strip() != ""
+    ):
+        filtered["inline_voice_punctuation"] = _parse_bool(
+            environ["POCKETHID_INLINE_PUNCTUATION"],
+            "POCKETHID_INLINE_PUNCTUATION",
         )
 
     explicit_bind_host = (

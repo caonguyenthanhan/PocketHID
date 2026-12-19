@@ -9,6 +9,7 @@ responsive.
 
 from __future__ import annotations
 
+import base64
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
@@ -16,12 +17,19 @@ import logging
 from pathlib import Path
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from pockethid_desktop import __version__
-from pockethid_desktop.audio_recorder import AudioRecorder
+from pockethid_desktop.audio_codec import decode_ima_adpcm_block
+from pockethid_desktop.audio_recorder import (
+    AudioRecorder,
+    encode_pcm16_wav,
+    enhance_speech_audio,
+    resample_audio_to_16k,
+)
 from pockethid_desktop.config import (
     DesktopConfig,
+    TINY_AI_MODES,
     VALID_LANGUAGES,
     VALID_MIC_SOURCES,
     save_config,
@@ -31,6 +39,8 @@ from pockethid_desktop.stt_engine import (
     SpeechToTextEngine,
     is_phowhisper_model,
 )
+from pockethid_desktop.tiny_ai_editor import TinyAiEditor
+from pockethid_desktop.usage_stats import UsageStatsTracker
 from pockethid_desktop.voice_commands import (
     CommandAction,
     DictationText,
@@ -42,12 +52,16 @@ from pockethid_desktop.win32_injector import TextInjector
 logger = logging.getLogger(__name__)
 
 PHONE_SESSION_TTL_SECONDS: float = 35.0
+PHONE_FINISH_TIMEOUT_SECONDS: float = 3.0
+MAX_PHONE_AUDIO_STREAM_SECONDS: int = 120
 MIN_POLL_TIMEOUT_SECONDS: float = 1.0
 MAX_POLL_TIMEOUT_SECONDS: float = 25.0
 VALID_PHONE_STATES: frozenset[str] = frozenset(
     {"idle", "listening", "processing", "error"}
 )
-VALID_PHONE_COMMANDS: frozenset[str] = frozenset({"start_voice", "stop_voice"})
+VALID_PHONE_COMMANDS: frozenset[str] = frozenset(
+    {"start_voice", "stop_voice", "finish_voice", "cancel_voice"}
+)
 VALID_PHONE_TRANSPORTS: frozenset[str] = frozenset({"bluetooth", "lan"})
 
 PhoneCommandSender = Callable[[str, str], bool]
@@ -239,7 +253,7 @@ class PhoneBridgeSession:
             self._cond.notify_all()
 
     def enqueue_command(self, command: str) -> None:
-        """Queue ``"start_voice"`` or ``"stop_voice"`` and wake LAN pollers immediately."""
+        """Queue a PC->Phone voice command and wake LAN pollers immediately."""
         if command not in VALID_PHONE_COMMANDS:
             raise ValueError(
                 f"command must be one of {sorted(VALID_PHONE_COMMANDS)}, got {command!r}."
@@ -251,15 +265,15 @@ class PhoneBridgeSession:
                 if not self._pending_commands or self._pending_commands[-1] != "start_voice":
                     self._pending_commands.append("start_voice")
             else:
-                self._phone_state = "idle"
-                # Drop any unconsumed start_voice superseded by stop_voice
+                self._phone_state = "processing" if command == "finish_voice" else "idle"
+                # Drop any unconsumed start_voice superseded by finish/cancel/stop
                 while self._pending_commands and self._pending_commands[-1] == "start_voice":
                     self._pending_commands.pop()
-                self._pending_commands.append("stop_voice")
+                self._pending_commands.append(command)
             self._cond.notify_all()
 
     def send_command(self, command: str, language: str = "vi") -> bool:
-        """Deliver ``start_voice`` / ``stop_voice`` via BT push or LAN long-poll.
+        """Deliver ``start_voice`` / ``finish_voice`` / ``cancel_voice`` / ``stop_voice`` via BT or LAN.
 
         Returns True if the command was delivered/queued, or False if the phone
         was disconnected or the Bluetooth push callback failed (in which case
@@ -276,9 +290,12 @@ class PhoneBridgeSession:
                 return False
             if self._transport == "bluetooth" and self._send_command_fn is not None:
                 push_fn = self._send_command_fn
-                self._phone_state = (
-                    "listening" if command == "start_voice" else "idle"
-                )
+                if command == "start_voice":
+                    self._phone_state = "listening"
+                elif command == "finish_voice":
+                    self._phone_state = "processing"
+                else:
+                    self._phone_state = "idle"
             else:
                 if command == "start_voice":
                     self._phone_state = "listening"
@@ -288,13 +305,15 @@ class PhoneBridgeSession:
                     ):
                         self._pending_commands.append("start_voice")
                 else:
-                    self._phone_state = "idle"
+                    self._phone_state = (
+                        "processing" if command == "finish_voice" else "idle"
+                    )
                     while (
                         self._pending_commands
                         and self._pending_commands[-1] == "start_voice"
                     ):
                         self._pending_commands.pop()
-                    self._pending_commands.append("stop_voice")
+                    self._pending_commands.append(command)
                 self._cond.notify_all()
                 return True
 
@@ -395,10 +414,13 @@ class DesktopCompanionController:
         stt_engine: SpeechToTextEngine,
         injector: TextInjector,
         parser: VoiceCommandParser | None = None,
+        tiny_ai_editor: TinyAiEditor | None = None,
+        usage_stats: UsageStatsTracker | None = None,
         on_state_change: StateListener | None = None,
         config_path: Path | None = None,
         clock: Callable[[], float] = time.monotonic,
         is_bluetooth_running: Callable[[], bool] | None = None,
+        phone_finish_timeout_s: float = PHONE_FINISH_TIMEOUT_SECONDS,
     ) -> None:
         """Initialize the controller with injected components.
 
@@ -408,20 +430,33 @@ class DesktopCompanionController:
             stt_engine: Speech-to-text backend implementing ``SpeechToTextEngine``.
             injector: OS text/key injector implementing ``TextInjector``.
             parser: Optional voice command parser (created from ``config`` if omitted).
+            tiny_ai_editor: Optional offline Tiny AI post-processor.
+            usage_stats: Optional usage/telemetry/ROI tracker (in-memory by default).
             on_state_change: Optional initial state/toast listener callback.
             config_path: Optional path used when persisting runtime settings changes.
             clock: Optional monotonic clock callable for phone session TTL tracking.
             is_bluetooth_running: Optional callable returning Bluetooth bridge status.
+            phone_finish_timeout_s: Watchdog timeout awaiting phone commit result.
         """
         self.config = config
         self.recorder = recorder
         self.stt_engine = stt_engine
         self.injector = injector
         self.config_path = config_path
+        self._clock = clock
+        self._phone_finish_timeout_s = max(0.05, float(phone_finish_timeout_s))
         self._is_bluetooth_running = is_bluetooth_running
         self._parser = parser or VoiceCommandParser(
             enable_commands=config.auto_voice_commands,
             append_trailing_space=config.append_trailing_space,
+            enable_inline_punctuation=config.inline_voice_punctuation,
+        )
+        self.tiny_ai_editor: TinyAiEditor = tiny_ai_editor or TinyAiEditor(
+            model_name=config.tiny_ai_model
+        )
+        self.usage_stats: UsageStatsTracker = usage_stats or UsageStatsTracker(
+            stats_path=None,
+            clock=clock,
         )
 
         self._lock = threading.Lock()
@@ -432,6 +467,18 @@ class DesktopCompanionController:
         self._phone_session = PhoneBridgeSession(clock=clock)
         self._phone_cond = self._phone_session.condition
         self._active_capture_source: str | None = None
+        self._phone_finish_generation: int = 0
+        self._phone_finish_timer: threading.Timer | None = None
+        self._phone_recording_started_at: float | None = None
+        self._pc_recording_started_at: float | None = None
+
+        # Lock-screen Tier-2 phone raw audio stream buffer (IMA-ADPCM -> float32)
+        self._phone_audio_active: bool = False
+        self._phone_audio_chunks: list[Any] = []
+        self._phone_audio_samples: int = 0
+        self._phone_audio_sample_rate: int = 16000
+        self._phone_audio_language: str = config.language
+        self._phone_audio_started_at: float = 0.0
 
         self._state: AppState = AppState.IDLE
         self._last_transcript: str = ""
@@ -582,6 +629,11 @@ class DesktopCompanionController:
                 "whisper_initial_prompt": self.config.whisper_initial_prompt,
                 "audio_input_device": self.config.audio_input_device,
                 "append_trailing_space": self.config.append_trailing_space,
+                "inline_voice_punctuation": self.config.inline_voice_punctuation,
+                "tiny_ai_mode": self.config.tiny_ai_mode,
+                "tiny_ai_model": self.config.tiny_ai_model,
+                "tiny_ai_loaded": self.tiny_ai_editor.is_loaded,
+                "stt_loaded": bool(getattr(self.stt_engine, "is_loaded", False)),
             }
 
     def set_language(self, language: str, *, persist: bool = False) -> None:
@@ -718,6 +770,302 @@ class DesktopCompanionController:
             message="Tự thêm dấu cách: BẬT" if value else "Tự thêm dấu cách: TẮT",
         )
 
+    def set_inline_voice_punctuation(
+        self, enabled: bool, *, persist: bool = True
+    ) -> None:
+        """Toggle spoken inline punctuation & line-break conversion."""
+        value = bool(enabled)
+        with self._lock:
+            self.config.inline_voice_punctuation = value
+            self._parser.enable_inline_punctuation = value
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(
+            current_state,
+            message="Dấu câu giọng nói: BẬT" if value else "Dấu câu giọng nói: TẮT",
+        )
+
+    def set_tiny_ai_mode(self, mode: str, *, persist: bool = True) -> None:
+        """Update offline Tiny AI editing mode (``"off"``, ``"format"``, or ``"polish"``)."""
+        normalized = mode.strip().lower() if isinstance(mode, str) else ""
+        if normalized not in TINY_AI_MODES:
+            raise ValueError(
+                f"tiny_ai_mode must be one of {sorted(TINY_AI_MODES)}, got {mode!r}."
+            )
+        with self._lock:
+            self.config.tiny_ai_mode = normalized
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        labels = {
+            "off": "Tắt",
+            "format": "Chuẩn hóa & Ngắt dòng",
+            "polish": "Biên soạn gọn gàng",
+        }
+        self._emit(current_state, message=f"Tiny AI: {labels.get(normalized, normalized)}")
+
+    def set_tiny_ai_model(self, model_name: str, *, persist: bool = True) -> None:
+        """Switch offline Tiny AI CTranslate2 model repo/path live."""
+        clean = model_name.strip() if isinstance(model_name, str) else ""
+        if not clean:
+            raise ValueError("tiny_ai_model must not be empty.")
+        with self._lock:
+            self.config.tiny_ai_model = clean
+            current_state = self._state
+        self.tiny_ai_editor.set_model_name(clean)
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        short_name = clean.rsplit("/", 1)[-1]
+        self._emit(current_state, message=f"Model AI: {short_name}")
+
+    def unload_ai_models(self) -> dict[str, bool]:
+        """Release loaded STT and Tiny AI models from RAM on demand."""
+        stt_unloaded = False
+        if isinstance(self.stt_engine, FasterWhisperEngine):
+            stt_unloaded = self.stt_engine.unload()
+        elif hasattr(self.stt_engine, "unload") and callable(self.stt_engine.unload):
+            stt_unloaded = bool(self.stt_engine.unload())
+        tiny_unloaded = self.tiny_ai_editor.unload()
+        with self._lock:
+            current_state = self._state
+        self._emit(current_state, message="Đã giải phóng RAM model AI")
+        return {"stt_unloaded": stt_unloaded, "tiny_ai_unloaded": tiny_unloaded}
+
+    def update_phone_telemetry(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Record a live phone RAM/battery/lock-screen telemetry snapshot."""
+        return self.usage_stats.update_phone_telemetry(payload)
+
+    def get_usage_summary(self) -> dict[str, Any]:
+        """Return aggregated today/7-day/all-time ROI stats and live device telemetry."""
+        return self.usage_stats.get_summary(
+            phone_connected=self.is_phone_connected(),
+            phone_device=self.phone_device_name,
+            phone_transport=self.phone_transport,
+        )
+
+    def get_pc_telemetry_payload(self) -> dict[str, Any]:
+        """Build compact ``pc_telemetry`` frame payload to push to connected Android."""
+        summary = self.get_usage_summary()
+        laptop = summary["laptop"]
+        with self._lock:
+            tiny_mode = self.config.tiny_ai_mode
+        return {
+            "cmd": "pc_telemetry",
+            "battery_pct": laptop["battery_pct"],
+            "charging": laptop["charging"],
+            "app_ram_mb": laptop["app_ram_mb"],
+            "sys_ram_used_pct": laptop["sys_ram_used_pct"],
+            "tiny_ai_mode": tiny_mode,
+        }
+
+    def _cancel_phone_finish_timer_locked(self) -> None:
+        self._phone_finish_generation += 1
+        timer = self._phone_finish_timer
+        self._phone_finish_timer = None
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
+
+    def _schedule_phone_finish_watchdog(self, generation: int) -> None:
+        def _on_timeout() -> None:
+            timed_out = False
+            with self._lock:
+                if (
+                    self._phone_finish_generation == generation
+                    and self._state == AppState.TRANSCRIBING
+                    and self._active_capture_source == "phone"
+                    and not self._phone_audio_active
+                ):
+                    self._state = AppState.IDLE
+                    self._active_capture_source = None
+                    self._phone_recording_started_at = None
+                    self._phone_finish_timer = None
+                    self._idle_event.set()
+                    timed_out = True
+            if timed_out:
+                if self.is_phone_connected():
+                    self._phone_session.update_status("idle")
+                self._emit(AppState.IDLE, message="")
+
+        timer = threading.Timer(self._phone_finish_timeout_s, _on_timeout)
+        timer.daemon = True
+        with self._lock:
+            if self._phone_finish_generation == generation:
+                self._phone_finish_timer = timer
+                timer.start()
+
+    def _consume_phone_recording_duration(self) -> float:
+        with self._lock:
+            started = self._phone_recording_started_at
+            self._phone_recording_started_at = None
+        if started is None:
+            return 0.0
+        return max(0.0, self._clock() - started)
+
+    def _maybe_apply_tiny_ai(self, text: str, language: str) -> tuple[str, bool]:
+        with self._lock:
+            mode = self.config.tiny_ai_mode
+            append_space = self.config.append_trailing_space
+        if mode == "off" or not text.strip():
+            return text, False
+
+        had_trailing_nl = text.endswith("\n")
+        edited = self.tiny_ai_editor.edit(
+            text.strip(),
+            mode=mode,
+            language=language,
+        )
+        ai_changed = bool(self.tiny_ai_editor.last_edit_changed)
+        if had_trailing_nl and not edited.endswith("\n"):
+            edited += "\n"
+        elif append_space and edited and not edited.endswith((" ", "\n", "\t")):
+            edited += " "
+        return edited, ai_changed
+
+    # ------------------------------------------------------------------
+    # Lock-Screen Tier-2 Phone Raw Audio Stream (IMA-ADPCM -> PC STT)
+    # ------------------------------------------------------------------
+
+    def begin_phone_audio_stream(
+        self,
+        *,
+        sample_rate: int = 16000,
+        language: str | None = None,
+    ) -> dict[str, Any]:
+        """Begin buffering raw IMA-ADPCM voice frames streamed from locked Android."""
+        sr = int(sample_rate) if 8000 <= int(sample_rate) <= 48000 else 16000
+        with self._lock:
+            self._cancel_phone_finish_timer_locked()
+            lang = (
+                language.strip().lower()
+                if isinstance(language, str) and language.strip().lower() in VALID_LANGUAGES
+                else self.config.language
+            )
+            self._phone_audio_active = True
+            self._phone_audio_chunks = []
+            self._phone_audio_samples = 0
+            self._phone_audio_sample_rate = sr
+            self._phone_audio_language = lang
+            self._phone_audio_started_at = self._clock()
+            self._phone_recording_started_at = self._phone_audio_started_at
+            self._state = AppState.RECORDING
+            self._active_capture_source = "phone"
+            self._last_error = ""
+            self._idle_event.clear()
+
+        logger.info("Started lock-screen phone audio stream: sr=%dHz lang=%s", sr, lang)
+        self._emit(AppState.RECORDING, message="⏹ ĐT đang nghe (khóa)...")
+        return {"ok": True, "sample_rate": sr, "language": lang}
+
+    def append_phone_audio_chunk(
+        self,
+        *,
+        seq: int,
+        data_b64: str,
+        predictor: int,
+        step_index: int,
+        samples: int,
+    ) -> bool:
+        """Decode and buffer a single IMA-ADPCM audio block from Android."""
+        _ = seq
+        if not isinstance(data_b64, str):
+            return False
+        try:
+            raw_bytes = base64.b64decode(data_b64, validate=False)
+            pcm = decode_ima_adpcm_block(
+                raw_bytes,
+                predictor=int(predictor),
+                step_index=int(step_index),
+                num_samples=int(samples),
+                as_float32=True,
+            )
+        except Exception:
+            logger.debug("Ignoring malformed phone audio_chunk", exc_info=True)
+            return False
+
+        with self._lock:
+            if not self._phone_audio_active:
+                return False
+            max_samples = self._phone_audio_sample_rate * MAX_PHONE_AUDIO_STREAM_SECONDS
+            if self._phone_audio_samples >= max_samples:
+                return False
+            self._phone_audio_chunks.append(pcm)
+            self._phone_audio_samples += int(pcm.size)
+        return True
+
+    def finish_phone_audio_stream(self, *, commit: bool = True) -> str:
+        """Complete an active phone raw audio stream (commit -> STT, else discard)."""
+        with self._lock:
+            self._cancel_phone_finish_timer_locked()
+            was_active = self._phone_audio_active
+            chunks = list(self._phone_audio_chunks)
+            capture_sr = self._phone_audio_sample_rate
+            language = self._phone_audio_language
+            started_at = self._phone_audio_started_at
+            self._phone_audio_active = False
+            self._phone_audio_chunks = []
+            self._phone_audio_samples = 0
+
+            if not commit or not was_active or not chunks:
+                if self._active_capture_source == "phone":
+                    self._state = AppState.IDLE
+                    self._active_capture_source = None
+                    self._phone_recording_started_at = None
+                    self._idle_event.set()
+                current_state = self._state
+                should_transcribe = False
+            else:
+                self._state = AppState.TRANSCRIBING
+                self._active_capture_source = "phone"
+                self._idle_event.clear()
+                current_state = self._state
+                should_transcribe = True
+
+        if not should_transcribe:
+            if not commit:
+                self._emit(AppState.IDLE, message="Đã hủy ghi âm")
+            else:
+                self._emit(current_state, message="Không có âm thanh từ ĐT")
+            return current_state.value
+
+        import numpy as np
+
+        combined = np.concatenate(chunks)
+        resampled = resample_audio_to_16k(
+            combined, src_rate=capture_sr, dst_rate=self.config.sample_rate
+        )
+        enhanced, dsp_stats = enhance_speech_audio(
+            resampled,
+            sample_rate=self.config.sample_rate,
+            capture_rate=capture_sr,
+            device_label=f"{self.phone_device_name or 'Phone'} [BT Lock-Screen]",
+        )
+        wav_bytes = encode_pcm16_wav(enhanced, sample_rate=self.config.sample_rate)
+        duration_s = max(dsp_stats.duration_s, max(0.0, self._clock() - started_at))
+        logger.info(
+            "Phone raw audio stream ready: sr=%d->%dHz dur=%.2fs gain=%.2fx bytes=%d",
+            dsp_stats.capture_rate,
+            dsp_stats.output_rate,
+            dsp_stats.duration_s,
+            dsp_stats.gain_applied,
+            len(wav_bytes),
+        )
+        self._emit(AppState.TRANSCRIBING, message="⏳ Đang dịch Mic ĐT...")
+
+        worker = threading.Thread(
+            target=self._transcribe_and_inject,
+            args=(wav_bytes, language, "phone", duration_s),
+            name="pockethid-phone-stt-worker",
+            daemon=True,
+        )
+        with self._lock:
+            self._worker_thread = worker
+        worker.start()
+        return AppState.TRANSCRIBING.value
+
     # ------------------------------------------------------------------
     # Bi-directional Android Phone Hands-Free Bridge API
     # ------------------------------------------------------------------
@@ -758,9 +1106,14 @@ class DesktopCompanionController:
         if not removed:
             return False
         with self._lock:
+            self._cancel_phone_finish_timer_locked()
+            self._phone_audio_active = False
+            self._phone_audio_chunks = []
+            self._phone_audio_samples = 0
             if self._active_capture_source == "phone":
                 self._state = AppState.IDLE
                 self._active_capture_source = None
+                self._phone_recording_started_at = None
                 self._idle_event.set()
             current_state = self._state
         self._emit(current_state, message="📱 Đã ngắt kết nối Mic ĐT")
@@ -795,9 +1148,12 @@ class DesktopCompanionController:
 
         if phone_state == "listening":
             with self._lock:
+                self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
                     self._state = AppState.RECORDING
                     self._active_capture_source = "phone"
+                    if self._phone_recording_started_at is None:
+                        self._phone_recording_started_at = self._clock()
                     self._last_error = ""
                     self._idle_event.clear()
             clean_partial = partial_text.strip()
@@ -812,18 +1168,22 @@ class DesktopCompanionController:
         elif phone_state == "error":
             err_msg = error.strip() or "Lỗi Mic ĐT"
             with self._lock:
+                self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
                     self._state = AppState.ERROR
                     self._active_capture_source = None
+                    self._phone_recording_started_at = None
                     self._last_error = err_msg
                     self._idle_event.set()
             self._emit(AppState.ERROR, message="Lỗi Mic ĐT", error=err_msg)
         else:
             # "idle"
             with self._lock:
+                self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
                     self._state = AppState.IDLE
                     self._active_capture_source = None
+                    self._phone_recording_started_at = None
                     self._idle_event.set()
             self._emit(AppState.IDLE, message="")
 
@@ -853,6 +1213,8 @@ class DesktopCompanionController:
         return self._begin_recorder_capture()
 
     def _begin_recorder_capture(self) -> str:
+        with self._lock:
+            self._pc_recording_started_at = self._clock()
         try:
             self.recorder.start()
         except Exception as exc:
@@ -860,6 +1222,7 @@ class DesktopCompanionController:
             with self._lock:
                 self._state = AppState.ERROR
                 self._active_capture_source = None
+                self._pc_recording_started_at = None
                 self._last_error = str(exc)
                 self._idle_event.set()
             self._emit(AppState.ERROR, message="Mic error", error=str(exc))
@@ -869,7 +1232,7 @@ class DesktopCompanionController:
         return AppState.RECORDING.value
 
     def stop_recording(self) -> str:
-        """Stop active microphone capture and trigger transcription (or stop phone mic).
+        """Finish & commit active capture (PC mic STT or Phone ``finish_voice``).
 
         Returns:
             Resulting state string (``"transcribing"``, ``"idle"``, or ``"error"``).
@@ -877,20 +1240,33 @@ class DesktopCompanionController:
         with self._lock:
             if self._state != AppState.RECORDING:
                 return self._state.value
+            language = self.config.language
             if self._active_capture_source == "pc":
                 self._state = AppState.TRANSCRIBING
-                language = self.config.language
-                stop_phone = False
+                finish_phone = False
+                gen = 0
             else:
+                self._state = AppState.TRANSCRIBING
+                self._active_capture_source = "phone"
+                self._cancel_phone_finish_timer_locked()
+                gen = self._phone_finish_generation
+                finish_phone = True
+
+        if finish_phone:
+            delivered = self._phone_session.send_command(
+                "finish_voice", language=language
+            )
+            if delivered:
+                self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
+                self._schedule_phone_finish_watchdog(gen)
+                return AppState.TRANSCRIBING.value
+            with self._lock:
+                self._cancel_phone_finish_timer_locked()
                 self._state = AppState.IDLE
                 self._active_capture_source = None
+                self._phone_recording_started_at = None
                 self._idle_event.set()
-                language = self.config.language
-                stop_phone = True
-
-        if stop_phone:
-            self._phone_session.send_command("stop_voice", language=language)
-            self._emit(AppState.IDLE, message="Đang dừng Mic ĐT...")
+            self._emit(AppState.IDLE, message="")
             return AppState.IDLE.value
 
         return self._finish_capture_and_spawn_stt(language)
@@ -907,6 +1283,10 @@ class DesktopCompanionController:
             status_msg = "⏳ PC đang dịch..."
         self._emit(AppState.TRANSCRIBING, message=status_msg)
 
+        with self._lock:
+            pc_started = self._pc_recording_started_at
+            self._pc_recording_started_at = None
+
         try:
             wav_bytes = self.recorder.stop()
         except Exception as exc:
@@ -920,6 +1300,11 @@ class DesktopCompanionController:
             return AppState.ERROR.value
 
         dsp_stats = getattr(self.recorder, "last_capture_stats", None)
+        duration_s = (
+            dsp_stats.duration_s
+            if dsp_stats is not None
+            else (max(0.0, self._clock() - pc_started) if pc_started is not None else 0.0)
+        )
         if dsp_stats is not None:
             logger.info(
                 "PC capture ready: device=%r sr=%d->%dHz dur=%.2fs "
@@ -938,7 +1323,7 @@ class DesktopCompanionController:
 
         worker = threading.Thread(
             target=self._transcribe_and_inject,
-            args=(wav_bytes, language),
+            args=(wav_bytes, language, "pc", duration_s),
             name="pockethid-stt-worker",
             daemon=True,
         )
@@ -951,8 +1336,9 @@ class DesktopCompanionController:
         """Atomically toggle dictation using the active mic source (Phone or PC).
 
         - Step 1 checks any in-flight ``RECORDING`` (BOTH ``"pc"`` and ``"phone"``)
-          or ``TRANSCRIBING`` state FIRST before consulting ``config.mic_source``,
-          eliminating state-machine desync when switching sources mid-session.
+          or ``TRANSCRIBING`` state FIRST: stopping an active Phone session sends
+          ``"finish_voice"`` (commit & output immediately) and enters
+          ``TRANSCRIBING`` with a 3s watchdog!
         - Step 2 dispatches ``start_voice`` to the connected Android phone when
           Phone Mic is active.
         - Step 3 falls back seamlessly to the local PC microphone + ``faster-whisper``.
@@ -964,22 +1350,37 @@ class DesktopCompanionController:
                 if self._active_capture_source == "pc":
                     self._state = AppState.TRANSCRIBING
                     active_action = "stop_pc"
+                    finish_gen = 0
                 else:
-                    self._state = AppState.IDLE
-                    self._active_capture_source = None
-                    self._idle_event.set()
-                    active_action = "stop_phone"
+                    self._state = AppState.TRANSCRIBING
+                    self._active_capture_source = "phone"
+                    self._cancel_phone_finish_timer_locked()
+                    finish_gen = self._phone_finish_generation
+                    active_action = "finish_phone"
             elif self._state == AppState.TRANSCRIBING:
                 return self._state.value
             else:
                 active_action = ""
+                finish_gen = 0
                 mic_source = self.config.mic_source
 
         if active_action == "stop_pc":
             return self._finish_capture_and_spawn_stt(language)
-        if active_action == "stop_phone":
-            self._phone_session.send_command("stop_voice", language=language)
-            self._emit(AppState.IDLE, message="Đang dừng Mic ĐT...")
+        if active_action == "finish_phone":
+            delivered = self._phone_session.send_command(
+                "finish_voice", language=language
+            )
+            if delivered:
+                self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
+                self._schedule_phone_finish_watchdog(finish_gen)
+                return AppState.TRANSCRIBING.value
+            with self._lock:
+                self._cancel_phone_finish_timer_locked()
+                self._state = AppState.IDLE
+                self._active_capture_source = None
+                self._phone_recording_started_at = None
+                self._idle_event.set()
+            self._emit(AppState.IDLE, message="")
             return AppState.IDLE.value
 
         # 2. Resolve target source (Phone vs PC).
@@ -1001,12 +1402,24 @@ class DesktopCompanionController:
                 language = self.config.language
 
             if self._phone_session.phone_state == "listening":
-                self._phone_session.send_command("stop_voice", language=language)
                 with self._lock:
+                    self._state = AppState.TRANSCRIBING
+                    self._active_capture_source = "phone"
+                    self._cancel_phone_finish_timer_locked()
+                    gen = self._phone_finish_generation
+                delivered = self._phone_session.send_command(
+                    "finish_voice", language=language
+                )
+                if delivered:
+                    self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
+                    self._schedule_phone_finish_watchdog(gen)
+                    return AppState.TRANSCRIBING.value
+                with self._lock:
+                    self._cancel_phone_finish_timer_locked()
                     self._state = AppState.IDLE
                     self._active_capture_source = None
                     self._idle_event.set()
-                self._emit(AppState.IDLE, message="Đang dừng Mic ĐT...")
+                self._emit(AppState.IDLE, message="")
                 return AppState.IDLE.value
 
             delivered = self._phone_session.send_command(
@@ -1014,8 +1427,10 @@ class DesktopCompanionController:
             )
             if delivered:
                 with self._lock:
+                    self._cancel_phone_finish_timer_locked()
                     self._state = AppState.RECORDING
                     self._active_capture_source = "phone"
+                    self._phone_recording_started_at = self._clock()
                     self._last_error = ""
                     self._idle_event.clear()
                 self._emit(AppState.RECORDING, message="⏹ ĐT đang nghe...")
@@ -1044,40 +1459,60 @@ class DesktopCompanionController:
                 self._last_error = ""
                 self._idle_event.clear()
                 action = "start_pc"
+                gen = 0
             elif self._state == AppState.RECORDING:
                 language = self.config.language
                 if self._active_capture_source == "pc":
                     self._state = AppState.TRANSCRIBING
                     action = "stop_pc"
+                    gen = 0
                 else:
-                    self._state = AppState.IDLE
-                    self._active_capture_source = None
-                    self._idle_event.set()
-                    action = "stop_phone"
+                    self._state = AppState.TRANSCRIBING
+                    self._active_capture_source = "phone"
+                    self._cancel_phone_finish_timer_locked()
+                    gen = self._phone_finish_generation
+                    action = "finish_phone"
             else:
                 return self._state.value
 
         if action == "start_pc":
             return self._begin_recorder_capture()
-        if action == "stop_phone":
-            self._phone_session.send_command("stop_voice", language=language)
-            self._emit(AppState.IDLE, message="Đang dừng Mic ĐT...")
+        if action == "finish_phone":
+            delivered = self._phone_session.send_command(
+                "finish_voice", language=language
+            )
+            if delivered:
+                self._emit(AppState.TRANSCRIBING, message="⏳ Đang chốt câu ĐT...")
+                self._schedule_phone_finish_watchdog(gen)
+                return AppState.TRANSCRIBING.value
+            with self._lock:
+                self._cancel_phone_finish_timer_locked()
+                self._state = AppState.IDLE
+                self._active_capture_source = None
+                self._idle_event.set()
+            self._emit(AppState.IDLE, message="")
             return AppState.IDLE.value
         return self._finish_capture_and_spawn_stt(language)
 
     def cancel_recording(self) -> str:
-        """Abort an active recording session without transcribing."""
+        """Abort an active recording session without transcribing or outputting text."""
         with self._lock:
             if self._state != AppState.RECORDING:
                 return self._state.value
             was_phone = self._active_capture_source == "phone"
             language = self.config.language
+            self._cancel_phone_finish_timer_locked()
+            self._phone_audio_active = False
+            self._phone_audio_chunks = []
+            self._phone_audio_samples = 0
+            self._phone_recording_started_at = None
+            self._pc_recording_started_at = None
             self._state = AppState.IDLE
             self._active_capture_source = None
             self._idle_event.set()
 
         if was_phone:
-            self._phone_session.send_command("stop_voice", language=language)
+            self._phone_session.send_command("cancel_voice", language=language)
         else:
             try:
                 self.recorder.cancel()
@@ -1087,7 +1522,13 @@ class DesktopCompanionController:
         self._emit(AppState.IDLE, message="Đã hủy ghi âm")
         return AppState.IDLE.value
 
-    def _transcribe_and_inject(self, wav_bytes: bytes, language: str) -> None:
+    def _transcribe_and_inject(
+        self,
+        wav_bytes: bytes,
+        language: str,
+        source: str = "pc",
+        duration_s: float = 0.0,
+    ) -> None:
         try:
             if not wav_bytes:
                 with self._lock:
@@ -1109,8 +1550,15 @@ class DesktopCompanionController:
             if isinstance(parsed, CommandAction):
                 with self._inject_lock:
                     self.injector.execute_command(parsed.command)
+                self.usage_stats.record_command(
+                    source=source, recording_seconds=duration_s
+                )
                 summary = f"[{parsed.command.value}]"
-                logger.info("PC dictation action=command cmd=%s", parsed.command.value)
+                logger.info(
+                    "%s dictation action=command cmd=%s",
+                    source.upper(),
+                    parsed.command.value,
+                )
                 with self._lock:
                     self._last_transcript = summary
                     self._state = AppState.IDLE
@@ -1121,17 +1569,31 @@ class DesktopCompanionController:
                     last_transcript=summary,
                 )
             elif isinstance(parsed, DictationText):
+                final_text, ai_edited = self._maybe_apply_tiny_ai(
+                    parsed.text, language=language
+                )
                 with self._inject_lock:
-                    self.injector.inject_text(parsed.text)
-                logger.info("PC dictation action=text chars=%d", len(parsed.text))
+                    self.injector.inject_text(final_text)
+                self.usage_stats.record_utterance(
+                    source=source,
+                    text=final_text,
+                    recording_seconds=duration_s,
+                    ai_edited=ai_edited,
+                )
+                logger.info(
+                    "%s dictation action=text chars=%d ai_edited=%s",
+                    source.upper(),
+                    len(final_text),
+                    ai_edited,
+                )
                 with self._lock:
-                    self._last_transcript = parsed.text
+                    self._last_transcript = final_text
                     self._state = AppState.IDLE
                     self._active_capture_source = None
                 self._emit(
                     AppState.IDLE,
-                    message=parsed.text,
-                    last_transcript=parsed.text,
+                    message=final_text,
+                    last_transcript=final_text,
                 )
         except Exception as exc:
             logger.exception("Speech-to-text or injection pipeline failed")
@@ -1146,32 +1608,40 @@ class DesktopCompanionController:
     def inject_remote_text(
         self, text: str, auto_commands: bool = True
     ) -> dict[str, Any]:
-        """Inject Vietnamese Unicode text sent by PocketHID Android over LAN.
+        """Inject Vietnamese Unicode text sent by PocketHID Android over BT/LAN.
 
-        Args:
-            text: Recognized text from the phone microphone.
-            auto_commands: When True, interpret VI/EN voice commands before typing.
-
-        Returns:
-            Dictionary describing the performed action (``"command"``, ``"text"``,
-            or ``"noop"``).
+        Applies inline punctuation rules AND optional Tiny AI editing on PC before
+        typing via Win32 ``SendInput`` so phone voice gets full PC AI quality with
+        0 MB extra RAM on the phone.
         """
         if not isinstance(text, str):
             raise TypeError(f"text must be str, got {type(text).__name__}.")
 
+        phone_duration_s = self._consume_phone_recording_duration()
         parser = VoiceCommandParser(
             enable_commands=auto_commands,
             append_trailing_space=self.config.append_trailing_space,
+            enable_inline_punctuation=self.config.inline_voice_punctuation,
         )
         parsed = parser.parse(text)
         if parsed is None:
+            with self._lock:
+                self._cancel_phone_finish_timer_locked()
+                if self._active_capture_source == "phone":
+                    self._state = AppState.IDLE
+                    self._active_capture_source = None
+                    self._idle_event.set()
             return {"action": "noop", "text": ""}
 
         if isinstance(parsed, CommandAction):
             with self._inject_lock:
                 self.injector.execute_command(parsed.command)
+            self.usage_stats.record_command(
+                source="phone", recording_seconds=phone_duration_s
+            )
             summary = f"[{parsed.command.value}]"
             with self._lock:
+                self._cancel_phone_finish_timer_locked()
                 self._last_transcript = summary
                 if self._active_capture_source == "phone":
                     self._state = AppState.IDLE
@@ -1191,15 +1661,26 @@ class DesktopCompanionController:
                 "raw_text": text,
             }
 
+        final_text, ai_edited = self._maybe_apply_tiny_ai(
+            parsed.text, language=self.config.language
+        )
         with self._inject_lock:
-            self.injector.inject_text(parsed.text)
+            self.injector.inject_text(final_text)
+        self.usage_stats.record_utterance(
+            source="phone",
+            text=final_text,
+            recording_seconds=phone_duration_s,
+            ai_edited=ai_edited,
+        )
         logger.info(
-            "Phone dictation (%s): action=text chars=%d",
+            "Phone dictation (%s): action=text chars=%d ai_edited=%s",
             self.phone_transport or "remote",
-            len(parsed.text),
+            len(final_text),
+            ai_edited,
         )
         with self._lock:
-            self._last_transcript = parsed.text
+            self._cancel_phone_finish_timer_locked()
+            self._last_transcript = final_text
             if self._active_capture_source == "phone":
                 self._state = AppState.IDLE
                 self._active_capture_source = None
@@ -1209,18 +1690,23 @@ class DesktopCompanionController:
             self._phone_session.update_status("idle")
         self._emit(
             current_state,
-            message=parsed.text,
-            last_transcript=parsed.text,
+            message=final_text,
+            last_transcript=final_text,
         )
-        return {"action": "text", "text": parsed.text}
+        return {"action": "text", "text": final_text, "ai_edited": ai_edited}
 
     def inject_remote_command(self, command_name: str) -> dict[str, Any]:
-        """Execute a named voice command sent over LAN."""
+        """Execute a named voice command sent over BT/LAN."""
         cmd = parse_command_name(command_name)
+        phone_duration_s = self._consume_phone_recording_duration()
         with self._inject_lock:
             self.injector.execute_command(cmd)
+        self.usage_stats.record_command(
+            source="phone", recording_seconds=phone_duration_s
+        )
         summary = f"[{cmd.value}]"
         with self._lock:
+            self._cancel_phone_finish_timer_locked()
             self._last_transcript = summary
             if self._active_capture_source == "phone":
                 self._state = AppState.IDLE

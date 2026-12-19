@@ -112,6 +112,8 @@ fun SettingsScreen(
     var appLanguage by remember(currentSettings) { mutableStateOf(currentSettings.language) }
     var voiceLanguage by remember(currentSettings) { mutableStateOf(currentSettings.voiceLanguage) }
     var voiceAppendTrailingSpace by remember(currentSettings) { mutableStateOf(currentSettings.voiceAppendTrailingSpace) }
+    var voiceInlinePunctuation by remember(currentSettings) { mutableStateOf(currentSettings.voiceInlinePunctuation) }
+    var showOnLockScreen by remember(currentSettings) { mutableStateOf(currentSettings.showOnLockScreen) }
 
     var modeKeyboardVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeKeyboardVisible) }
     var modeMouseVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeMouseVisible) }
@@ -223,7 +225,11 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Telemetry Banner
-            SettingsTelemetryBanner(hostName = hostName, pollingRate = pollingRate)
+            SettingsTelemetryBanner(
+                hostName = hostName,
+                pollingRate = pollingRate,
+                language = appLanguage
+            )
 
             // Language Selection Card
             Box(
@@ -381,8 +387,33 @@ fun SettingsScreen(
                         onVoiceAppendTrailingSpaceChange = { voiceAppendTrailingSpace = it },
                         language = appLanguage
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(DarkBorder)
+                    )
+
+                    VoiceInlinePunctuationSettingRow(
+                        voiceInlinePunctuation = voiceInlinePunctuation,
+                        onVoiceInlinePunctuationChange = { voiceInlinePunctuation = it },
+                        language = appLanguage
+                    )
                 }
             }
+
+            // Lock-Screen & Background Mic Section (v2.0.0)
+            LockScreenBackgroundSettingsSection(
+                showOnLockScreen = showOnLockScreen,
+                onShowOnLockScreenChange = { showOnLockScreen = it },
+                language = appLanguage
+            )
+
+            // Live RAM, Battery & Productivity ROI Dashboard (v2.0.0)
+            UsageStatsSettingsSection(
+                language = appLanguage
+            )
 
             // Section 1: Mouse & Trackpad Engine
             MouseTrackpadSettingsSection(
@@ -559,6 +590,8 @@ fun SettingsScreen(
                             modeDrawVisible = modeDrawVisible,
                             voiceLanguage = voiceLanguage,
                             voiceAppendTrailingSpace = voiceAppendTrailingSpace,
+                            voiceInlinePunctuation = voiceInlinePunctuation,
+                            showOnLockScreen = showOnLockScreen,
                             desktopBridgeEnabled = desktopBridgeEnabled,
                             desktopBridgeHost = desktopBridgeHost.trim(),
                             desktopBridgePort = resolvedBridgePort,
@@ -625,6 +658,8 @@ fun SettingsScreen(
                         modeDrawVisible = false
                         voiceLanguage = AppLanguage.ENGLISH
                         voiceAppendTrailingSpace = true
+                        voiceInlinePunctuation = true
+                        showOnLockScreen = false
                         desktopBridgeEnabled = false
                         desktopBridgeHost = ""
                         desktopBridgePortText = DesktopLanBridgeClient.DEFAULT_PORT.toString()

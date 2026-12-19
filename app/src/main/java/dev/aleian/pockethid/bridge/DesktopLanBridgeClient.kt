@@ -1,5 +1,6 @@
 package dev.aleian.pockethid.bridge
 
+import dev.aleian.pockethid.stats.PhoneTelemetrySnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,8 @@ sealed class BridgeResult {
 
 sealed class PhonePollCommand {
     data class StartVoice(val language: String) : PhonePollCommand()
+    data object FinishVoice : PhonePollCommand()
+    data object CancelVoice : PhonePollCommand()
     data object StopVoice : PhonePollCommand()
     data object Noop : PhonePollCommand()
     data class Error(val reason: String) : PhonePollCommand()
@@ -158,6 +161,8 @@ object DesktopLanBridgeClient {
                     ?: "auto"
                 PhonePollCommand.StartVoice(language)
             }
+            "finish_voice" -> PhonePollCommand.FinishVoice
+            "cancel_voice" -> PhonePollCommand.CancelVoice
             "stop_voice" -> PhonePollCommand.StopVoice
             "noop" -> PhonePollCommand.Noop
             else -> PhonePollCommand.Error("Unsupported command: $command")
@@ -287,6 +292,38 @@ object DesktopLanBridgeClient {
                 partialText = partialText,
                 error = error
             )
+        )
+    }
+
+    suspend fun reportPhoneTelemetry(
+        host: String,
+        port: Int,
+        token: String,
+        snapshot: PhoneTelemetrySnapshot
+    ): BridgeResult {
+        val sb = StringBuilder(200)
+        sb.append("{\"battery_pct\":").append(snapshot.batteryPct)
+        sb.append(",\"charging\":").append(snapshot.charging)
+        sb.append(",\"battery_temp_c\":").append(String.format(Locale.ROOT, "%.1f", snapshot.batteryTempC))
+        sb.append(",\"battery_drain_per_hr\":")
+        if (snapshot.batteryDrainPerHr != null) {
+            sb.append(String.format(Locale.ROOT, "%.2f", snapshot.batteryDrainPerHr))
+        } else {
+            sb.append("null")
+        }
+        sb.append(",\"app_ram_mb\":").append(String.format(Locale.ROOT, "%.1f", snapshot.appRamMb))
+        sb.append(",\"sys_ram_used_gb\":").append(String.format(Locale.ROOT, "%.2f", snapshot.sysRamUsedGb))
+        sb.append(",\"sys_ram_total_gb\":").append(String.format(Locale.ROOT, "%.2f", snapshot.sysRamTotalGb))
+        sb.append(",\"sys_ram_used_pct\":").append(String.format(Locale.ROOT, "%.1f", snapshot.sysRamUsedPct))
+        sb.append(",\"screen_locked\":").append(snapshot.screenLocked)
+        sb.append('}')
+        return executeRequest(
+            host = host,
+            port = port,
+            token = token,
+            method = "POST",
+            path = "/phone/telemetry",
+            jsonBody = sb.toString()
         )
     }
 

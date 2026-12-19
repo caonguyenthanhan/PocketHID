@@ -179,7 +179,31 @@ class PocketStringsTest {
             "qrSyncedLanNeedBt" to { PocketStrings.qrSyncedLanNeedBt(it, "WorkPC") },
             "qrConnectingBtOnly" to { PocketStrings.qrConnectingBtOnly(it, "WorkPC") },
             "qrBtNotPairedYet" to { PocketStrings.qrBtNotPairedYet(it, "WorkPC") },
-            "qrLanVerifyWarning" to { PocketStrings.qrLanVerifyWarning(it, "WorkPC", "Timeout") }
+            "qrLanVerifyWarning" to { PocketStrings.qrLanVerifyWarning(it, "WorkPC", "Timeout") },
+            // v2.0.0 Voice Finish/Cancel, Lock-Screen & Telemetry
+            "notifActionRecord" to { PocketStrings.notifActionRecord(it) },
+            "notifActionFinishCommit" to { PocketStrings.notifActionFinishCommit(it) },
+            "notifActionCancel" to { PocketStrings.notifActionCancel(it) },
+            "notifVoiceListeningLocked" to { PocketStrings.notifVoiceListening(it, true) },
+            "notifVoiceListeningUnlocked" to { PocketStrings.notifVoiceListening(it, false) },
+            "notifVoiceProcessing" to { PocketStrings.notifVoiceProcessing(it) },
+            "voiceBtnFinishCommit" to { PocketStrings.voiceBtnFinishCommit(it) },
+            "voiceBtnCancel" to { PocketStrings.voiceBtnCancel(it) },
+            "settingsInlinePunctuationTitle" to { PocketStrings.settingsInlinePunctuationTitle(it) },
+            "settingsInlinePunctuationDesc" to { PocketStrings.settingsInlinePunctuationDesc(it) },
+            "settingsLockScreenSectionTitle" to { PocketStrings.settingsLockScreenSectionTitle(it) },
+            "settingsLockScreenShowToggleTitle" to { PocketStrings.settingsLockScreenShowToggleTitle(it) },
+            "settingsLockScreenShowToggleDesc" to { PocketStrings.settingsLockScreenShowToggleDesc(it) },
+            "settingsPermMicLabel" to { PocketStrings.settingsPermMicLabel(it) },
+            "settingsPermBatteryLabel" to { PocketStrings.settingsPermBatteryLabel(it) },
+            "settingsPermNotifLabel" to { PocketStrings.settingsPermNotifLabel(it) },
+            "settingsPermReady" to { PocketStrings.settingsPermReady(it) },
+            "settingsPermGrantBtn" to { PocketStrings.settingsPermGrantBtn(it) },
+            "settingsHyperOsTip" to { PocketStrings.settingsHyperOsTip(it) },
+            "settingsStatsSectionTitle" to { PocketStrings.settingsStatsSectionTitle(it) },
+            "settingsStatsPhoneLabel" to { PocketStrings.settingsStatsPhoneLabel(it) },
+            "settingsStatsLaptopLabel" to { PocketStrings.settingsStatsLaptopLabel(it) },
+            "settingsStatsResetBtn" to { PocketStrings.settingsStatsResetBtn(it) }
         )
 
         for ((name, evaluator) in stringEvaluators) {

@@ -144,6 +144,8 @@ class PocketSecurityStaticTest {
             "android.permission.BLUETOOTH_ADVERTISE",
             "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+            "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.VIBRATE",
             "android.permission.RECORD_AUDIO",
@@ -207,8 +209,8 @@ class PocketSecurityStaticTest {
             resolvedService.androidAttr("exported")
         )
         assertEquals(
-            "HidDeviceService must declare android:foregroundServiceType=\"connectedDevice\"",
-            "connectedDevice",
+            "HidDeviceService must declare android:foregroundServiceType=\"connectedDevice|microphone\"",
+            "connectedDevice|microphone",
             resolvedService.androidAttr("foregroundServiceType")
         )
     }
@@ -226,6 +228,10 @@ class PocketSecurityStaticTest {
         assertTrue(
             "backup_rules.xml must exclude datastore (found: $backupExcludes)",
             backupExcludes.any { (_, path) -> path.contains("datastore") }
+        )
+        assertTrue(
+            "backup_rules.xml must exclude pockethid_usage_stats.json (found: $backupExcludes)",
+            backupExcludes.any { (_, path) -> path.contains("pockethid_usage_stats.json") }
         )
 
         val extractionDoc = parseXml(File(appDir, "src/main/res/xml/data_extraction_rules.xml"))
@@ -246,6 +252,10 @@ class PocketSecurityStaticTest {
             assertTrue(
                 "data_extraction_rules.xml <$sectionName> must exclude datastore (found: $excludes)",
                 excludes.any { (_, path) -> path.contains("datastore") }
+            )
+            assertTrue(
+                "data_extraction_rules.xml <$sectionName> must exclude pockethid_usage_stats.json (found: $excludes)",
+                excludes.any { (_, path) -> path.contains("pockethid_usage_stats.json") }
             )
         }
     }
@@ -368,6 +378,16 @@ class PocketSecurityStaticTest {
         assertFalse(
             "HidDeviceService must not contain hardcoded \"Ready for Bluetooth connection\"",
             code.contains("Ready for Bluetooth connection")
+        )
+        assertTrue(
+            "HidDeviceService must dynamically check RECORD_AUDIO before passing FOREGROUND_SERVICE_TYPE_MICROPHONE",
+            code.contains("RECORD_AUDIO") &&
+                code.contains("FOREGROUND_SERVICE_TYPE_MICROPHONE") &&
+                code.contains("resolveForegroundServiceType")
+        )
+        assertFalse(
+            "HidDeviceService must not use System.currentTimeMillis()",
+            Regex("""System\s*\.\s*currentTimeMillis\s*\(""").containsMatchIn(code)
         )
     }
 

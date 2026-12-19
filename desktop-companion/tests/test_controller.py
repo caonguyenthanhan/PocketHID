@@ -399,12 +399,14 @@ def test_controller_phone_auto_switch_and_instant_toggle_wakeup(
     assert controller.state == AppState.RECORDING
     assert "Xin chào mọi người" in events[-1].message
 
-    # Second toggle while listening sends stop_voice
-    assert controller.toggle_recording() == "idle"
+    # Second toggle while listening sends finish_voice and transitions to TRANSCRIBING
+    assert controller.toggle_recording() == "transcribing"
     assert controller.poll_phone_command(timeout_s=1.0) == {
-        "command": "stop_voice",
+        "command": "finish_voice",
         "language": "vi",
     }
+    controller.update_phone_status("idle")
+    assert controller.state == AppState.IDLE
 
     # Unregister phone -> auto falls back seamlessly to PC mic!
     controller.unregister_phone()
@@ -735,7 +737,7 @@ def test_switching_mic_source_while_phone_listening_never_errors(
 
     controller.set_mic_source("pc", persist=True)
     assert controller.state == AppState.IDLE
-    assert pushed[-1] == ("stop_voice", "vi")
+    assert pushed[-1] == ("cancel_voice", "vi")
     assert recorder.stop_calls == 0
 
     # Next toggle starts PC mic cleanly without any Recorder error
@@ -752,10 +754,11 @@ def test_switching_mic_source_while_phone_listening_never_errors(
     assert controller.toggle_recording() == "recording"
     assert pushed[-1] == ("start_voice", "vi")
     controller.config.mic_source = "pc"  # simulate direct race
-    assert controller.toggle_recording() == "idle"
-    assert pushed[-1] == ("stop_voice", "vi")
+    assert controller.toggle_recording() == "transcribing"
+    assert pushed[-1] == ("finish_voice", "vi")
     assert recorder.stop_calls == 0
     assert controller.last_error == ""
+    controller.update_phone_status("idle")
 
 
 def test_cycle_quick_mic_source_and_live_model_device_updates(

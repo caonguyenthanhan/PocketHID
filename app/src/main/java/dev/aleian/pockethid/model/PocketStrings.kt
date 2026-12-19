@@ -786,4 +786,115 @@ object PocketStrings {
         AppLanguage.ENGLISH -> "Saved LAN settings for $pcName, but PC unreachable: $reason"
         AppLanguage.VIETNAMESE -> "Đã lưu cấu hình LAN cho $pcName, nhưng chưa kết nối được PC: $reason"
     }
+
+    // --- v2.0.0 Voice Finish/Cancel, Lock-Screen Notifications & Telemetry ---
+    fun notifActionRecord(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Record"
+        AppLanguage.VIETNAMESE -> "Ghi âm"
+    }
+
+    fun notifActionFinishCommit(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Finish & Send"
+        AppLanguage.VIETNAMESE -> "Chốt & Xuất"
+    }
+
+    fun notifActionCancel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Cancel"
+        AppLanguage.VIETNAMESE -> "Hủy"
+    }
+
+    fun notifVoiceListening(lang: AppLanguage, lockScreenStream: Boolean) = when (lang) {
+        AppLanguage.ENGLISH -> if (lockScreenStream) "Lock-screen mic streaming to PC..." else "Listening for voice..."
+        AppLanguage.VIETNAMESE -> if (lockScreenStream) "Đang thu âm khóa màn hình gửi PC..." else "Đang nghe giọng nói..."
+    }
+
+    fun notifVoiceProcessing(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Committing voice transcript..."
+        AppLanguage.VIETNAMESE -> "Đang chốt và xuất văn bản..."
+    }
+
+    fun voiceBtnFinishCommit(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "✓ Finish & Send"
+        AppLanguage.VIETNAMESE -> "✓ Chốt & Xuất"
+    }
+
+    fun voiceBtnCancel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "✕ Cancel"
+        AppLanguage.VIETNAMESE -> "✕ Hủy"
+    }
+
+    fun settingsInlinePunctuationTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Spoken Punctuation & Line Breaks"
+        AppLanguage.VIETNAMESE -> "Dấu câu & Xuống hàng bằng giọng nói"
+    }
+
+    fun settingsInlinePunctuationDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Convert spoken comma, period, question mark, and new line automatically"
+        AppLanguage.VIETNAMESE -> "Tự chuyển 'phẩy', 'chấm', 'hỏi chấm', 'xuống hàng', 'đoạn mới' ngay trong câu"
+    }
+
+    fun settingsLockScreenSectionTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Lock-Screen & Background Mic"
+        AppLanguage.VIETNAMESE -> "Chế độ Khóa Màn Hình & Chạy Ngầm"
+    }
+
+    fun settingsLockScreenShowToggleTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Show PocketHID on Lock Screen"
+        AppLanguage.VIETNAMESE -> "Hiện PocketHID trên màn hình khóa"
+    }
+
+    fun settingsLockScreenShowToggleDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Keep quick voice buttons accessible without unlocking"
+        AppLanguage.VIETNAMESE -> "Cho phép mở nhanh nút ghi âm ngay trên màn hình khóa"
+    }
+
+    fun settingsPermMicLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Microphone Permission"
+        AppLanguage.VIETNAMESE -> "Quyền Micro (Thu âm nền)"
+    }
+
+    fun settingsPermBatteryLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Unrestricted Battery (No Doze Kill)"
+        AppLanguage.VIETNAMESE -> "Tắt tối ưu pin (Không bị tắt ngầm)"
+    }
+
+    fun settingsPermNotifLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Lock-Screen Notification Controls"
+        AppLanguage.VIETNAMESE -> "Thông báo điều khiển màn hình khóa"
+    }
+
+    fun settingsPermReady(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Ready"
+        AppLanguage.VIETNAMESE -> "Đã bật"
+    }
+
+    fun settingsPermGrantBtn(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Grant"
+        AppLanguage.VIETNAMESE -> "Cấp ngay"
+    }
+
+    fun settingsHyperOsTip(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Xiaomi / OEM tip: Enable Autostart & 'No restrictions' in Battery Saver so Bluetooth Mic stays alive when locked."
+        AppLanguage.VIETNAMESE -> "Mẹo Xiaomi / HyperOS: Bật Tự khởi chạy (Autostart) & chọn 'Không hạn chế' pin để Mic Bluetooth luôn chạy mượt khi khóa màn hình."
+    }
+
+    fun settingsStatsSectionTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "RAM, Battery & Productivity ROI"
+        AppLanguage.VIETNAMESE -> "Thống Kê RAM, Pin & Giá Trị Sử Dụng"
+    }
+
+    fun settingsStatsPhoneLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "PHONE (LIVE)"
+        AppLanguage.VIETNAMESE -> "ĐIỆN THOẠI (TRỰC TIẾP)"
+    }
+
+    fun settingsStatsLaptopLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "LAPTOP / PC (CONNECTED)"
+        AppLanguage.VIETNAMESE -> "LAPTOP / PC (ĐÃ KẾT NỐI)"
+    }
+
+    fun settingsStatsResetBtn(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Reset Usage Stats"
+        AppLanguage.VIETNAMESE -> "Đặt lại thống kê sử dụng"
+    }
 }

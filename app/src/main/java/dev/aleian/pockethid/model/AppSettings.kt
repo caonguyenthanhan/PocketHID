@@ -23,6 +23,8 @@ data class AppSettings(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val voiceLanguage: AppLanguage = AppLanguage.ENGLISH,
     val voiceAppendTrailingSpace: Boolean = true,
+    val voiceInlinePunctuation: Boolean = true,
+    val showOnLockScreen: Boolean = false,
     // Screen Behavior & Timeout Settings
     val keepScreenAwake: Boolean = false, // false = Allow screen to sleep (Default), true = Keep screen awake while PocketHID is open
     val screenSleepTimeoutMinutes: Int = 10, // 10 minutes inactivity timeout (Default)
@@ -103,6 +105,8 @@ object SettingsRepository {
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_VOICE_LANGUAGE = "voice_language"
     private const val KEY_VOICE_APPEND_TRAILING_SPACE = "voice_append_trailing_space"
+    private const val KEY_VOICE_INLINE_PUNCTUATION = "voice_inline_punctuation"
+    private const val KEY_SHOW_ON_LOCK_SCREEN = "show_on_lock_screen"
     private const val KEY_MODE_KEYBOARD = "mode_keyboard_visible"
     private const val KEY_MODE_MOUSE = "mode_mouse_visible"
     private const val KEY_MODE_GAMEPAD = "mode_gamepad_visible"
@@ -143,6 +147,8 @@ object SettingsRepository {
             language = AppLanguage.fromString(sp.getString(KEY_LANGUAGE, "ENGLISH") ?: "ENGLISH"),
             voiceLanguage = AppLanguage.fromString(sp.getString(KEY_VOICE_LANGUAGE, "ENGLISH") ?: "ENGLISH"),
             voiceAppendTrailingSpace = sp.getBoolean(KEY_VOICE_APPEND_TRAILING_SPACE, true),
+            voiceInlinePunctuation = sp.getBoolean(KEY_VOICE_INLINE_PUNCTUATION, true),
+            showOnLockScreen = sp.getBoolean(KEY_SHOW_ON_LOCK_SCREEN, false),
             keepScreenAwake = sp.getBoolean(KEY_KEEP_SCREEN_AWAKE, false),
             screenSleepTimeoutMinutes = sp.getInt(KEY_SCREEN_SLEEP_TIMEOUT, 10),
             hostOs = HostOs.fromString(sp.getString(KEY_HOST_OS, "WINDOWS") ?: "WINDOWS"),
@@ -218,6 +224,8 @@ object SettingsRepository {
             putString(KEY_LANGUAGE, finalSettings.language.name)
             putString(KEY_VOICE_LANGUAGE, finalSettings.voiceLanguage.name)
             putBoolean(KEY_VOICE_APPEND_TRAILING_SPACE, finalSettings.voiceAppendTrailingSpace)
+            putBoolean(KEY_VOICE_INLINE_PUNCTUATION, finalSettings.voiceInlinePunctuation)
+            putBoolean(KEY_SHOW_ON_LOCK_SCREEN, finalSettings.showOnLockScreen)
             putBoolean(KEY_KEEP_SCREEN_AWAKE, finalSettings.keepScreenAwake)
             putInt(KEY_SCREEN_SLEEP_TIMEOUT, finalSettings.screenSleepTimeoutMinutes)
             putString(KEY_HOST_OS, finalSettings.hostOs.name)

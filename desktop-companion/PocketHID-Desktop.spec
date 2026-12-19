@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller specification for PocketHID Desktop Companion (v1.8.0).
+"""PyInstaller specification for PocketHID Desktop Companion (v2.0.0).
 
 Explicitly pins Microsoft Visual C++ 14.40+ runtime DLLs from C:\\Windows\\System32
 so stale runtime DLLs (e.g. JDK 22's msvcp140.dll 14.36 or Python's vcruntime140.dll
@@ -189,7 +189,7 @@ datas = [(ICON_FILE, "assets")]
 binaries = []
 hiddenimports = ["pystray._win32", "PIL._tkinter_finder", "PIL.ImageTk"]
 
-for pkg in ("faster_whisper", "ctranslate2", "sounddevice", "qrcode"):
+for pkg in ("faster_whisper", "ctranslate2", "tokenizers", "sounddevice", "qrcode"):
     tmp_datas, tmp_binaries, tmp_hidden = collect_all(pkg)
     datas += tmp_datas
     binaries += tmp_binaries

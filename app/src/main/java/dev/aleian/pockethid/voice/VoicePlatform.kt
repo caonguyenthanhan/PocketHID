@@ -8,6 +8,7 @@ import android.speech.SpeechRecognizer
 
 interface ISpeechRecognizer {
     fun setRecognitionListener(listener: RecognitionListener)
+    fun stopListening()
     fun cancel()
     fun destroy()
 }
@@ -15,6 +16,9 @@ interface ISpeechRecognizer {
 class AndroidSpeechRecognizer(val recognizer: SpeechRecognizer) : ISpeechRecognizer {
     override fun setRecognitionListener(listener: RecognitionListener) {
         recognizer.setRecognitionListener(listener)
+    }
+    override fun stopListening() {
+        recognizer.stopListening()
     }
     override fun cancel() {
         recognizer.cancel()

@@ -38,6 +38,7 @@ from pockethid_desktop.config import (
     VALID_STT_BACKENDS,
     default_config_path,
     default_log_path,
+    default_stats_path,
     generate_lan_token,
     get_local_lan_ip,
     load_config,
@@ -50,6 +51,7 @@ from pockethid_desktop.lan_server import (
     TOKEN_HEADER,
 )
 from pockethid_desktop.stt_engine import create_stt_engine
+from pockethid_desktop.usage_stats import UsageStatsTracker
 from pockethid_desktop.win32_injector import Win32TextInjector, build_text_inputs
 
 logger = logging.getLogger("pockethid_desktop")
@@ -472,6 +474,44 @@ def run_self_test() -> int:
                 bt_srv.last_error or "disabled",
             )
 
+        # 9. v2.0.0 checks: ctranslate2.Generator, tokenizers, IMA-ADPCM codec, Win32 RAM/battery telemetry
+        import tokenizers  # noqa: F401
+        from pockethid_desktop.audio_codec import (
+            decode_ima_adpcm_block,
+            encode_ima_adpcm_block,
+        )
+        from pockethid_desktop.win32_system import (
+            get_laptop_battery_info,
+            get_process_memory_mb,
+            get_system_memory_info,
+        )
+
+        if not hasattr(ctranslate2, "Generator"):
+            raise RuntimeError("ctranslate2.Generator is unavailable.")
+        test_pcm = [int(8000 * ((i % 20) - 10) / 10) for i in range(160)]
+        encoded_blk = encode_ima_adpcm_block(test_pcm)
+        decoded_pcm = decode_ima_adpcm_block(
+            encoded_blk.data,
+            predictor=encoded_blk.predictor,
+            step_index=encoded_blk.step_index,
+            num_samples=encoded_blk.samples,
+        )
+        if len(decoded_pcm) != len(test_pcm):
+            raise RuntimeError(
+                f"IMA-ADPCM round-trip sample count mismatch: {len(decoded_pcm)} != {len(test_pcm)}"
+            )
+        proc_ram = get_process_memory_mb()
+        sys_ram = get_system_memory_info()
+        batt = get_laptop_battery_info()
+        logger.info(
+            "Self-test v2.0.0 OK (tokenizers=%s, adpcm=%dB, ram=%.1fMB, sys_ram=%s%%, batt=%s%%)",
+            getattr(tokenizers, "__version__", "unknown"),
+            len(encoded_blk.data),
+            proc_ram,
+            sys_ram.get("used_pct"),
+            batt.get("battery_pct"),
+        )
+
         logger.info("SELF_TEST_OK")
         _safe_print("SELF_TEST_OK")
         return 0
@@ -663,11 +703,13 @@ def _run_companion(
         device=config.audio_input_device or None,
     )
     injector = Win32TextInjector()
+    usage_stats = UsageStatsTracker(stats_path=default_stats_path())
     controller = DesktopCompanionController(
         config=config,
         recorder=recorder,
         stt_engine=stt_engine,
         injector=injector,
+        usage_stats=usage_stats,
         config_path=cfg_path,
     )
     recorder.on_max_duration = lambda: controller.stop_recording()
@@ -841,6 +883,10 @@ def _run_companion(
     except KeyboardInterrupt:
         logger.info("Interrupted by user.")
     finally:
+        try:
+            usage_stats.tick_activity(phone_connected=False, persist=True)
+        except Exception:
+            logger.debug("Error flushing usage stats on shutdown", exc_info=True)
         if instance_guard is not None:
             instance_guard.stop_wake_listener()
         if hotkey_listener is not None:

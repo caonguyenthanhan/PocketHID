@@ -1,8 +1,8 @@
-; Inno Setup 6 script for PocketHID Desktop Companion (v1.8.0)
+; Inno Setup 6 script for PocketHID Desktop Companion (v2.0.0)
 ; Packages the fast-launch PyInstaller --onedir build so PocketHID launches in < 1 second.
 
 #define MyAppName "PocketHID Desktop"
-#define MyAppVersion "1.8.0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "PocketHID"
 #define MyAppExeName "PocketHID-Desktop.exe"
 

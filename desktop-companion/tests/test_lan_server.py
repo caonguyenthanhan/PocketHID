@@ -168,7 +168,12 @@ def test_lan_server_auth_and_endpoints_end_to_end() -> None:
             payload={"text": vi_text, "auto_commands": True},
         )
         assert status == 200
-        assert body == {"ok": True, "action": "text", "text": vi_text + " "}
+        assert body == {
+            "ok": True,
+            "action": "text",
+            "text": vi_text + " ",
+            "ai_edited": False,
+        }
         assert injector.texts[-1] == vi_text + " "
 
         # 6. POST /inject/text with auto_commands=True triggers voice command
@@ -191,7 +196,12 @@ def test_lan_server_auth_and_endpoints_end_to_end() -> None:
             payload={"text": "xuống dòng", "auto_commands": False},
         )
         assert status == 200
-        assert body == {"ok": True, "action": "text", "text": "xuống dòng "}
+        assert body == {
+            "ok": True,
+            "action": "text",
+            "text": "xuống dòng ",
+            "ai_edited": False,
+        }
         assert injector.texts[-1] == "xuống dòng "
 
         # 8. POST /inject/command valid & invalid
