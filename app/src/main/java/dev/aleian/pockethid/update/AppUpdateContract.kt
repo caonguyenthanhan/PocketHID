@@ -208,9 +208,16 @@ object AppUpdateContract {
         if (!isAllowedUpdateUrl(apkAsset.downloadUrl)) return null
         if (!isAllowedUpdateUrl(sha256Asset.downloadUrl)) return null
 
+        val effectiveVersion = Regex("""(?:^|[-_])v?(\d+\.\d+\.\d+)(?:[-_.]|$)""", RegexOption.IGNORE_CASE)
+            .find(apkAsset.name)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.let(::parseSemVer)
+            ?: version
+
         return ReleaseInfo(
             tagName = tagName,
-            version = version,
+            version = effectiveVersion,
             title = title,
             releaseNotes = releaseNotes,
             htmlUrl = htmlUrl,

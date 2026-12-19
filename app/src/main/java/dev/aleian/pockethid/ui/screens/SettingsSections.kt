@@ -2214,7 +2214,7 @@ fun AppUpdateSettingsSection(
         SectionHeader(
             icon = Icons.Default.SystemUpdate,
             title = PocketStrings.settingsUpdateTitle(language),
-            subtitle = "GITHUB • 3-LAYER VERIFIED"
+            subtitle = "SHA-256"
         )
 
         Column(
@@ -2255,7 +2255,7 @@ fun AppUpdateSettingsSection(
                     checked = autoCheckUpdates,
                     onCheckedChange = onAutoCheckUpdatesChange,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = PrimaryBlue,
+                        checkedThumbColor = TextPrimary,
                         checkedTrackColor = PrimaryContainer
                     )
                 )

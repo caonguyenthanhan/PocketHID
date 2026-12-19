@@ -259,7 +259,15 @@ object GitHubAppUpdater {
                     return@withContext emitError(release, "Downloaded APK archive could not be verified")
                 }
 
-                val (_, currentVersionCode) = getInstalledVersionInfo(appContext)
+                val (currentVersionName, currentVersionCode) = getInstalledVersionInfo(appContext)
+                if (archiveInfo.longVersionCode == currentVersionCode &&
+                    archiveInfo.packageName == appContext.packageName
+                ) {
+                    tmpFile.delete()
+                    val upToDate = UpdateUiState.UpToDate(currentVersionName)
+                    _state.value = upToDate
+                    return@withContext upToDate
+                }
                 val signerCertDigests = extractSignerCertSha256List(archiveInfo)
                 val identityResult = AppUpdateContract.verifyPackageIdentity(
                     archivePackageName = archiveInfo.packageName,

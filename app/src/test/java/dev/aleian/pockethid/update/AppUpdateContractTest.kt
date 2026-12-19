@@ -300,6 +300,33 @@ class AppUpdateContractTest {
         assertNull(AppUpdateContract.parseLatestReleaseJson("{not valid json"))
     }
 
+    @Test
+    fun `parseLatestReleaseJson uses APK filename version when release tag is higher`() {
+        val mixedRelease = AppUpdateContract.parseLatestReleaseJson(
+            """
+            {
+              "tag_name": "v3.0.0",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "PocketHID-v2.4.2-android-release.apk",
+                  "size": 47880619,
+                  "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v3.0.0/PocketHID-v2.4.2-android-release.apk"
+                },
+                {
+                  "name": "PocketHID-v2.4.2-android-release.apk.sha256",
+                  "size": 102,
+                  "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v3.0.0/PocketHID-v2.4.2-android-release.apk.sha256"
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        assertNotNull(mixedRelease)
+        assertEquals(SemVer(2, 4, 2), mixedRelease!!.version)
+    }
+
     // --- Layer 2: SHA-256 Digest Parser & Verifier ---
 
     @Test
