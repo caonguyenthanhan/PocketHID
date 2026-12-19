@@ -673,7 +673,7 @@ export function VoiceAiTab({
           </Button>
         )}
         <Button
-          variant="primary"
+          variant={isDirty ? 'destructive' : 'primary'}
           loading={saving}
           disabled={!isDirty && !saving}
           onClick={() => void handleSave()}
