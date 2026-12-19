@@ -1,268 +1,179 @@
-# 📱 PocketHID — Android Universal Bluetooth HID Controller & Command Deck
+# 🖱️🎙️ PocketHID — AI One-Mouse PC Control (Điều khiển Máy tính bằng 1 Con Chuột, Không Cần Bàn Phím)
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Android_9.0%2B_(API_28%2B)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android Version" />
-  <img src="https://img.shields.io/badge/UI-Jetpack_Compose_Material_3-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Compose" />
-  <img src="https://img.shields.io/badge/Bluetooth-HID_Device_Composite_(SDP_0xC8)-0082FC?style=for-the-badge&logo=bluetooth&logoColor=white" alt="Bluetooth HID" />
-  <img src="https://img.shields.io/badge/Testing-JUnit4_100%25_Pass-brightgreen?style=for-the-badge&logo=junit5&logoColor=white" alt="Tests" />
+  <img src="https://img.shields.io/badge/Version-v2.1.0-00E5FF?style=for-the-badge" alt="PocketHID v2.1.0" />
+  <img src="https://img.shields.io/badge/Windows-Desktop_Companion_(Offline_AI)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Desktop Companion" />
+  <img src="https://img.shields.io/badge/Android-9.0%2B_(Bluetooth_HID_%2B_RFCOMM)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android Version" />
+  <img src="https://img.shields.io/badge/Privacy-100%25_Offline_%26_Local-10B981?style=for-the-badge" alt="100% Offline" />
+  <img src="https://img.shields.io/badge/Tests-412%2F412_PASS-brightgreen?style=for-the-badge" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/License-Apache_2.0-orange?style=for-the-badge" alt="License" />
 </p>
 
+> **Một tay cầm chuột. Một chiếc điện thoại đặt bên cạnh (kể cả khi đã khóa màn hình). Không cần chạm vào bàn phím.**
+>
+> **PocketHID** là hệ sinh thái **Android + Windows Desktop AI** cho phép bạn **soạn thảo văn bản tiếng Việt/Anh bằng giọng nói** và **ra lệnh AI bấm tổ hợp phím / thao tác hệ thống mà chuột thông thường không làm được** — hoàn toàn cục bộ (100% offline), riêng tư và siêu nhẹ.
+
 <p align="center">
-  <img src="image/screenshot_keyboard_landscape.jpg" alt="PocketHID Landscape Command Deck" width="100%" />
+  <img src="image/screenshot_onehand_portrait.jpg" alt="PocketHID One-Hand AI Voice Control" width="32%" />
+  <img src="image/screenshot_keyboard_landscape.jpg" alt="PocketHID Landscape Command Deck" width="64%" />
 </p>
 
 ---
 
-## 💡 Giới thiệu (Overview)
+## 🎯 Triết Lý Sản Phẩm: Chỉ Cần 1 Con Chuột + Giọng Nói AI
 
-**PocketHID** biến smartphone Android của bạn thành một bộ điều khiển **Universal Bluetooth HID Controller & Command Deck** đa năng 6-trong-1 độ trễ cực thấp:
+Hầu hết thao tác trên máy tính rơi vào 2 nhóm:
+1. **Di chuyển & chọn điểm:** 1 con chuột đã làm rất tốt.
+2. **Gõ chữ & bấm phím tắt (`Win+V`, `Ctrl+C/V`, `Enter`, `Space`, `Tab`, `Backspace`, `Alt+Tab`, `Win+Shift+S`...):** bình thường **bắt buộc phải dùng tay còn lại với lên bàn phím**.
 
-1. **⌨️ Smart Landscape Command Deck & Typing Engine**: Bàn phím cơ ảo công thái học 3 vùng với hàng phím số chuyên dụng, phím Windows độc lập, hệ thống ký tự shifted hai tầng và 6 layer chức năng chuyên sâu.
-2. **🖱️ Precision Multi-Touch Trackpad**: Bàn rê chuột cảm ứng đa điểm hỗ trợ cử chỉ 1–4 ngón, dải cuộn nhanh siêu tốc mép phải (Fast Scroll Zone) và cụm nút chuột vật lý độc lập.
-3. **🎮 Driverless Bluetooth HID Gamepad**: Tay cầm chơi game chuẩn USB HID nhận diện trực tiếp trong Windows `joy.cpl` mà không cần cài thêm driver hay phần mềm trung gian.
-4. **📽️ Presenter & Laser Remote**: Điều khiển thuyết trình chuyên nghiệp hỗ trợ cả 2 chiều cầm ngang/dọc, tích hợp các phím chức năng F5, Esc, màn hình đen/trắng và con trỏ.
-5. **📱 One-Hand Web & Video Touch Remote**: Điều khiển lướt web và xem video chỉ bằng một ngón cái, tùy biến tay thuận Trái/Phải thông minh.
-6. **🎨 Electronic Drawing Board & 🔒 Focus Mode**: Bảng vẽ / phác thảo annotation điện tử độc lập nội suy Bezier siêu mượt, kèm nút khóa chế độ `FOCUS` chống chạm nhầm khi thao tác.
+**PocketHID giải phóng hoàn toàn bàn phím** bằng kiến trúc **2 nút tách biệt** ngay trên thanh nổi Windows và trên điện thoại Android:
 
----
-
-### 🌟 Điểm Độc Bản: Chuẩn Phần Cứng Bluetooth HID — Không Cần Server / Client!
-
-PocketHID đăng ký trực tiếp **Bluetooth HID Device Profile** tiêu chuẩn của hệ điều hành Android (Composite Device: Keyboard + Mouse + Consumer Media + Gamepad):
-
-- ❌ **Không cài phần mềm máy tính (No .exe / No daemon / No companion app).**
-- ❌ **Không phụ thuộc vào mạng Wi-Fi hay cổng mạng nội bộ.**
-- ✅ **Hoạt động trực tiếp tại màn hình đăng nhập Windows/macOS, màn hình khóa và ngay cả trong BIOS/UEFI.**
-- ✅ **Chuẩn Plug & Play 100% driverless** trên Windows, macOS, Linux, ChromeOS, Android TV và Raspberry Pi.
-
----
-
-## 🕹️ 6 Chế Độ Điều Khiển Cốt Lõi (Core Modes)
-
----
-
-### 1. ⌨️ Smart Landscape Command Deck & Typing Engine
-
-Giao diện bàn phím ngang công thái học được tính toán tỉ lệ vàng theo tầm với ngón cái (Left Thumb 11% — QWERTY Keybed 78% — Right Nav 11%):
-
-<p align="center">
-  <img src="image/screenshot_keyboard_landscape.jpg" alt="PocketHID Landscape Keyboard" width="100%" />
-</p>
-
-- **Hàng phím số cố định (Dedicated Number Row):** Nằm trực tiếp phía trên hàng chữ QWERTY (` ` ` `1` `2` `3` `4` `5` `6` `7` `8` `9` `0` `-` `=`), căn chỉnh hoàn hảo không bị che khuất hay lẹm viền.
-- **Ký tự hai tầng (Dual Shifted Legends):** Hiển thị rõ nét cả ký tự chính và ký tự Shift phụ (`~` `!` `@` `#` `$` `%` `^` `&` `*` `(` `)` `_` `+`).
-- **Phím Windows chuyên dụng (`⊞ WIN`):** Nằm tại hàng bottom theo đúng chuẩn bàn phím máy tính thực tế, hỗ trợ kích hoạt Start Menu và các tổ hợp phím hệ thống (`Win+D`, `Win+Tab`, `Win+E`).
-- **Cụm phím điều hướng & soạn thảo riêng biệt (Right Nav Zone):** `DEL`, `HOME`, `END`, và cụm 4 phím mũi tên `↑` `←` `↓` `→` kích thước lớn, thao tác chính xác không chạm nhầm notch/camera.
-- **Hệ thống phím bổ trợ thông minh (Left Deck Zone):** `ESC`, `TAB`, `CAPS` (tích hợp đèn LED báo trạng thái On/Off trực quan), và phím mở nhanh `QUICK` Action Deck.
-- **6 Layer chuyển đổi linh hoạt:**
-  - `TYPE`: Bàn phím QWERTY đầy đủ.
-  - `SHORTCUTS`: Macro một chạm cho Clipboard, Window Management, Terminal (`^C`, `^V`, `^Z`, `^L`).
-  - `MEDIA`: Bảng điều khiển đa phương tiện Consumer Report ID 3 (Volume Up/Down, Mute, Play/Pause, Next, Prev).
-  - `SYSTEM`: Quản lý cửa sổ Snap (Left/Right/Maximize), Desktop ảo, Show Desktop (`Win+D`), Task View.
-  - `F-KEYS`: Dãy phím chức năng từ `F1` đến `F12` kèm `PrtSc`, `PgUp`, `PgDn`.
-  - `NUMPAD`: Bàn phím số kế toán tiêu chuẩn.
-
----
-
-### 2. 🖱️ Precision Multi-Touch Trackpad & Right Edge Fast Scroll Zone
-
-Mặt cảm ứng đa điểm diện tích cực lớn, phản hồi tức thì với thuật toán chống xung đột cử chỉ (**Gesture Priority Lock**):
-
-<p align="center">
-  <img src="image/screenshot_mouse_trackpad.jpg" alt="PocketHID Precision Trackpad" width="100%" />
-</p>
-
-| Cử chỉ | Thao tác | Tác vụ điều khiển |
+| Chế độ | Kích hoạt | Nhiệm vụ |
 | :--- | :--- | :--- |
-| **1 ngón** | **Di chuyển (Move)** | Rê chuột mượt mà (Đường cong gia tốc phi tuyến + Deadzone chống rung) |
-| | **Chạm (Tap)** | Nhấp chuột trái (Left Click) |
-| | **Chạm đúp (Double Tap)** | Nhấp đúp chuột trái (Double Left Click) |
-| | **Chạm + Giữ (Tap + Hold)** | Khóa chuột trái để kéo thả (Drag Mode) |
-| **2 ngón** | **Rê dọc / Rê ngang** | Cuộn trang dọc & cuộn trang ngang siêu mượt (hỗ trợ Natural Scroll) |
-| | **Chạm (Tap)** | Nhấp chuột phải (Right Click) |
-| | **Pinch Out (Bung 2 ngón)** | **Zoom In** (Phóng to màn hình qua `Ctrl + Wheel Up` / `Cmd + Plus`) |
-| | **Pinch In (Chụm 2 ngón)** | **Zoom Out** (Thu nhỏ màn hình qua `Ctrl + Wheel Down` / `Cmd + Minus`) |
-| **3 ngón** | **Chạm (Tap)** | Nhấp chuột giữa (Middle Click) |
-| | **Vuốt Trái / Phải** | Chuyển đổi Desktop ảo: `Ctrl + Win + ◀` / `Ctrl + Win + ▶` |
-| | **Vuốt Lên (Swipe Up)** | Mở Task View / Quản lý tác vụ: `Win + Tab` |
-| | **Vuốt Xuống (Swipe Down)** | Thu nhỏ toàn bộ về màn hình chính: `Win + D` (Show Desktop) |
-| **4 ngón** | **Chạm (Tap)** | Mở nhanh Command Deck / Quick Actions Palette |
-| | **Vuốt Trái / Phải** | Chuyển đổi ứng dụng đang chạy: `Alt + Tab` / `Alt + Shift + Tab` |
-| | **Vuốt Lên / Xuống** | Task Overview / Show Desktop |
-
-- **⚡ Right Edge Fast Scroll Zone:** Dải cuộn nhanh dọc mép phải màn hình với gia tốc 2.5x–5.0x, cuộn nhanh qua hàng nghìn dòng code hay tài liệu dài mà không chiếm vùng rê chuột chính.
-- **Cụm phím chuột vật lý chuyên biệt:** Các nút `LOCK`, `LEFT`, `MID`, `RIGHT` nằm độc lập ở đáy màn hình, cho phép giữ nút chuột bằng một tay và rê vị trí chuột bằng tay còn lại để kéo thả cửa sổ cực kỳ chuẩn xác.
+| **🎙 Gõ văn bản (Dictation)** | Nút **`Ghi âm`** trên thanh nổi PC / `Ctrl+Alt+Space` / nút **`Gõ ĐT`** trên Android | Nói ra văn bản tiếng Việt/Anh chuẩn xác, tự chuyển dấu câu & xuống hàng bằng giọng nói, tùy chọn **Tiny LLM Offline** biên soạn & ngắt dòng sạch sẽ. |
+| **⚡ AI Control / Agent (`Lệnh AI`)** | Nút **`⚡`** trên thanh nổi PC / `Ctrl+Alt+A` / nút **`⚡ Lệnh AI`** trên Android | Thực thi tức thì các tổ hợp phím & chuỗi thao tác bàn phím mà chuột không làm được (`Win+V`, `Ctrl+C/V/Z/A/S/W/T`, `Alt+Tab`, `Win+Shift+S`, `Enter`, `Tab`, chuỗi nhiều bước...) với **hàng rào an toàn 3 vùng**. |
 
 ---
 
-### 3. 🎮 Driverless Bluetooth HID Gamepad (Chuẩn Windows `joy.cpl`)
+## ✨ Tính Năng Cốt Lõi (v2.1.0)
 
-PocketHID xuất ra bộ báo cáo tay cầm tiêu chuẩn quốc tế (**Report ID 4, 13 bytes**) qua Bluetooth SDP Subclass `0xC8`:
+### 1. ⚡ AI Control & Agent 2 Tầng (Chuột Không Làm Được → Agent Làm)
+- **Tầng 1 — Instant Hotkey, Đồng âm VI/EN & Chuỗi lệnh (< 5 ms, 0 MB RAM):**
+  - Hiểu tự nhiên cả tiếng Việt lẫn phát âm đồng âm STT: `"mở windows v"` / `"windows về"` → **`Win+V`**, `"control c"` / `"căn trôn xê"` → **`Ctrl+C`**, `"control v"` → **`Ctrl+V`**, `"mở lại tab vừa đóng"` → **`Ctrl+Shift+T`**, `"chuyển cửa sổ"` → **`Alt+Tab`**, `"chụp màn hình"` → **`Win+Shift+S`**, `"về màn hình chính"` → **`Win+D`**, âm lượng & media...
+  - **Chuỗi nhiều bước:** nói *"chọn tất cả rồi sao chép rồi chuyển cửa sổ rồi dán"* → tự động thực thi `Ctrl+A → Ctrl+C → Alt+Tab → Ctrl+V`.
+  - **Macro cá nhân:** tùy biến câu nói → tổ hợp phím trong `desktop_config.json`.
+- **Tầng 2 — Local Tiny AI Agent Fallback (100% Offline):**
+  - Khi gặp câu ra lệnh tự nhiên phức tạp không khớp Tầng 1, tự dùng chung model **Qwen2.5-Instruct INT8 (CTranslate2)** đã tải (0 MB RAM trùng lặp) để lập kế hoạch phím tắt JSON có kiểm duyệt.
+- **Hàng rào An toàn 3 Vùng:**
+  - 🟢 **Vùng Xanh (chạy ngay):** `Win+V`, `Ctrl+C/V/X/Z/Y/A/S/F/W/T`, `Alt+Tab`, `Win+Shift+S`, `Win+D`, Media/Volume...
+  - 🟡 **Vùng Vàng (xác nhận 1 click `[✓ Chạy]` `[✕]` trên thanh nổi, tự hủy sau 8s):** `Alt+F4`, `Shift+Delete`, `Win+L`, `Win+R`, `Win+X`.
+  - 🔴 **Vùng Đỏ (chặn tuyệt đối):** `shutdown`, `restart`, `format`, `powershell`, `cmd`, `regedit`...
+
+### 2. 🎙️ Gõ Giọng Nói 1 Tay + Chốt Câu Tức Thì + Dấu Câu Nội Tuyến
+- **Chốt câu & Xuất văn bản ngay (Finish vs Cancel):** Bấm dừng trên PC (`⏹`) hoặc **`✓ Chốt & Xuất`** trên Android để xuất chữ ngay lập tức (kèm cứu hộ partial 1.2s), tách biệt hoàn toàn với nút **`✕ Hủy`** (hủy câu nói nhầm không gõ ra PC).
+- **Dấu câu & xuống hàng nội tuyến:** Đọc tự nhiên `phẩy`, `chấm`, `hỏi chấm`, `chấm than`, `hai chấm`, `xuống hàng`, `đoạn mới`, `gạch đầu dòng`, `mở/đóng ngoặc` + tự viết hoa sau dấu câu. Có bộ lọc bảo vệ từ ghép tiếng Việt (`chấm công`, `chấm điểm`, `nước chấm`, `phẩy tay`, `xuống hàng hóa`...).
+- **Linh hoạt 2 nguồn Mic (Tự động ĐT ↔ PC):**
+  - **Mic Điện thoại (ưu tiên, Zero-Setup Bluetooth RFCOMM):** Đặt điện thoại gần miệng để lọc nhiễu tối đa, bấm ghi âm ngay từ thanh nổi PC mà không cần Wi-Fi/cấu hình IP.
+  - **Mic PC Offline (VinAI PhoWhisper / Whisper + Audio DSP Pro):** Tự mở WASAPI 48 kHz + lọc thông cao 80 Hz + chống đỉnh tiếng click chuột + nhận diện 100% offline.
+
+### 3. 🧠 Offline Tiny LLM Biên Soạn & Ngắt Dòng (Zero Bloat)
+- Chạy hoàn toàn trên CPU Windows qua `ctranslate2.Generator` + `tokenizers` có sẵn trong bộ cài:
+  - `jncraton/Qwen2.5-0.5B-Instruct-ct2-int8` (~483 MB, nhanh & nhẹ)
+  - `jncraton/Qwen2.5-1.5B-Instruct-ct2-int8` (~1.48 GB, thông minh hơn cho biên soạn & Agent)
+- 3 chế độ (`Tắt 0 MB RAM` / `Chuẩn hóa dấu câu & ngắt dòng` / `Biên soạn mượt & gạch đầu dòng`), chống bịa chữ fail-open, và nút **`🧹 Giải phóng RAM AI`** theo nhu cầu.
+
+### 4. 🔒 Chạy Ngầm & Thu Âm Khi Khóa Màn Hình Điện Thoại (2-Tier Mic)
+- `HidDeviceService` duy trì kết nối Bluetooth RFCOMM ổn định ngay cả khi tắt/khóa màn hình điện thoại (`foregroundServiceType="connectedDevice|microphone"`).
+- **Tự động 2 tầng:** mở khóa dùng Android `SpeechRecognizer`; khi khóa/tắt màn hình tự chuyển sang thu âm **16 kHz mono nén IMA-ADPCM 4:1 (~8 KB/s)** truyền qua Bluetooth RFCOMM về PC giải mã.
+- Điều khiển trực tiếp từ **thông báo màn hình khóa** (`🎙 Ghi âm`, `⚡ Lệnh`, `⏹ Chốt & Xuất`, `✕ Hủy`) + Checklist 3 quyền chạy ngầm 1 chạm trong Cài đặt Android.
+
+### 5. 📊 Thống Kê RAM, Pin (Điện Thoại & Laptop) & Giá Trị Thời Gian (ROI)
+- Đo thực tế 100% cục bộ (RAM app/hệ thống, % pin, nhiệt độ, tốc độ hao pin thực `%/giờ` chỉ tính sau ≥ 2 phút không sạc), đồng bộ 2 chiều Laptop ↔ Điện thoại.
+- Tính thời gian tiết kiệm so với gõ tay 40 WPM theo Hôm nay / 7 ngày / Tổng cộng, kèm biểu đồ 7 ngày và xuất CSV.
+
+### 6. 📷 Ghép Đôi QR 100% Offline & Tự Động Cập Nhật Có Chữ Ký
+- Quét mã QR hiển thị trên PocketHID Desktop (`pockethid://pair?v=1&...`) để đồng bộ tức thì Bluetooth + Wi-Fi LAN (CameraX + ZXing nội bộ, không cần Google Play Services).
+- **In-App Auto-Update 3 lớp bảo mật:** kiểm tra HTTPS allowlist GitHub Releases, đối chiếu SHA-256 và chứng chỉ ký phát hành ghim cứng (`21b4dd3c...961a9`).
+
+---
+
+## 🕹️ Chế Độ Bluetooth HID Chuẩn Phần Cứng (Không Cần Cài Gì Lên Máy Đích)
+
+Bên cạnh hệ sinh thái **Desktop AI Companion**, ứng dụng Android vẫn giữ trọn vẹn sức mạnh **Bluetooth HID Composite Device (SDP `0xC8`)** hoạt động độc lập 100% driverless trên Windows, macOS, Linux, ChromeOS, Android TV (kể cả màn hình đăng nhập & BIOS):
+
+1. **⌨️ Smart Landscape Command Deck:** Bàn phím ngang 3 vùng công thái học (Left Deck / QWERTY + hàng số / Right Nav) với 6 layer (`TYPE`, `SHORTCUTS`, `MEDIA`, `SYSTEM`, `F-KEYS`, `NUMPAD`) + reverse-Telex tiếng Việt.
+2. **🖱️ Precision Multi-Touch Trackpad:** Cử chỉ 1–4 ngón, Pinch Zoom, dải cuộn nhanh mép phải (Fast Scroll 2.5x–5.0x) và cụm phím chuột vật lý.
+3. **🎮 Driverless Bluetooth Gamepad (`joy.cpl`):** Chuẩn DirectInput 13-byte Report ID 4 (11 nút, D-Pad 8 hướng, 2 cần analog 16-bit, 2 cò analog).
+4. **📽️ Presenter & Laser Remote:** Chuyển slide, F5, màn hình đen/trắng, hỗ trợ ngang & dọc.
+5. **📱 One-Hand Web & Video Remote:** Vuốt cuộn web/tua video 1 ngón cái + thanh giọng nói 3 nút (`Mic PC` / `Gõ ĐT` / `⚡ Lệnh AI`).
+6. **🎨 Electronic Drawing Board & 🔒 Focus Mode:** Bảng vẽ Bezier cục bộ + khóa chuyển chế độ chống chạm nhầm.
+
+<details>
+<summary>📸 Xem ảnh chụp các chế độ Bluetooth HID trên Android</summary>
 
 <p align="center">
-  <img src="image/screenshot_gamepad.jpg" alt="PocketHID Gamepad Controller" width="100%" />
+  <img src="image/screenshot_mouse_trackpad.jpg" alt="PocketHID Precision Trackpad" width="48%" />
+  <img src="image/screenshot_gamepad.jpg" alt="PocketHID Gamepad Controller" width="48%" />
 </p>
-
-- **Tương thích Windows Native:** Windows tự động nhận diện PocketHID ngay lập tức trong bảng điều khiển **Game Controllers (`joy.cpl`)** và **Device Manager** dưới dạng thiết bị DirectInput tiêu chuẩn mà không cần cài thêm phần mềm hay driver ảo.
-- **11 Nút bấm kỹ thuật số (Digital Buttons):** `A`, `B`, `X`, `Y`, `LB`, `RB`, `SELECT/BACK`, `START`, `GUIDE/HOME`, `L3` (nhấn cần trái), `R3` (nhấn cần phải).
-- **8-Way D-Pad (Hat Switch):** Điều hướng 8 hướng chuẩn USB HID Generic Desktop Hat Switch (`1..8`, neutral `0`).
-- **4 Trục Analog (Dual Thumbsticks):**
-  - **Left Stick (X, Y):** Đóng gói trong Pointer Physical Collection, dải giá trị chuẩn `-32768 .. +32767`.
-  - **Right Stick (Z, Rz):** Đóng gói trong Pointer Physical Collection, dải giá trị chuẩn `-32768 .. +32767`.
-  - Hỗ trợ tùy biến Deadzone, thuật toán phản hồi (Linear, Precision, Aggressive) và Sensitivity.
-- **2 Cò Analog (Analog Triggers):** `LT` và `RT` với thanh đo áp lực trực quan theo phần trăm (`0% .. 100%`, giá trị tuyến tính `0 .. 255`).
-- **Cơ chế chống kẹt phím (Anti-Stuck Protection):** Tự động phát báo cáo trung lập (`Neutral Report`) khi nhấc ngón tay, chuyển màn hình hoặc ngắt kết nối Bluetooth.
-
----
-
-### 4. 📽️ Presenter & Laser Remote (Landscape & Portrait)
-
-Chuyên dụng cho các buổi báo cáo, hội thảo, giảng dạy trên PowerPoint, Google Slides, Keynote và trình đọc PDF:
-
 <p align="center">
-  <img src="image/screenshot_presenter_landscape.jpg" alt="PocketHID Presenter Landscape" width="49%" />
-  <img src="image/screenshot_presenter_portrait.jpg" alt="PocketHID Presenter Portrait" width="49%" />
+  <img src="image/screenshot_presenter_landscape.jpg" alt="PocketHID Presenter Landscape" width="48%" />
+  <img src="image/screenshot_onehand_landscape.jpg" alt="PocketHID One-Hand Landscape" width="48%" />
 </p>
 
-- **Vùng chạm điều hướng cực lớn (`PREVIOUS` / `NEXT`):** Cho phép người thuyết trình bấm chuyển slide tự tin mà không cần nhìn vào màn hình điện thoại.
-- **Phím chức năng thuyết trình nhanh:**
-  - `▶ START F5`: Bắt đầu trình chiếu từ slide đầu tiên.
-  - `⏩ RESUME ⇧F5`: Tiếp tục trình chiếu từ slide hiện tại (`Shift + F5`).
-  - `✕ EXIT ESC`: Thoát chế độ trình chiếu.
-  - `👁️‍🗨️ BLACK (B)`: Bật/tắt màn hình đen để hướng sự chú ý về diễn giả.
-  - `💡 WHITE (W)`: Bật/tắt màn hình trắng khi cần ghi chú lên bảng chiếu.
-  - `🔦 POINTER`: Kích hoạt con trỏ laser ảo trên slide.
-- **Linh hoạt 2 tư thế cầm:** Tự động điều chỉnh layout tối ưu khi xoay ngang (Landscape) hoặc cầm đứng một tay (Portrait).
+</details>
 
 ---
 
-### 5. 📱 One-Hand Web & Video Touch Remote
+## 📦 Tải Về & Bắt Đầu Nhanh (30 Giây)
 
-Được thiết kế tỉ mỉ để người dùng lướt web hoặc xem video YouTube / Netflix thư giãn từ xa chỉ bằng một ngón cái:
+Tải bản phát hành mới nhất tại **[GitHub Releases](https://github.com/caonguyenthanhan/PocketHID/releases/latest)**:
 
-<p align="center">
-  <img src="image/screenshot_onehand_portrait.jpg" alt="PocketHID One-Hand Portrait" width="49%" />
-  <img src="image/screenshot_onehand_landscape.jpg" alt="PocketHID One-Hand Landscape" width="49%" />
-</p>
+| Thiết bị | File tải về | Ghi chú |
+| :--- | :--- | :--- |
+| **Windows PC (Khuyên dùng)** | `PocketHID-Desktop-Setup-v2.1.0.exe` | Bộ cài chuẩn Inno Setup 6, khởi chạy nhanh, tích hợp icon & tùy chọn tự chạy cùng Windows |
+| **Windows PC (Portable)** | `PocketHID-Desktop-v2.1.0-win64.exe` | 1 file `.exe` chạy ngay không cần cài đặt |
+| **Android (9.0+ / API 28+)** | `PocketHID-v2.1.0-android-release.apk` | Đã ký khóa chính thức — hỗ trợ cập nhật trực tiếp từ trong app |
 
-- **Tùy chọn tay thuận Trái / Phải (`Tay Phải ✋` / `Tay Trái 🤚`):** Đảo ngược bố cục công thái học theo tay cầm của người dùng.
-- **🌐 Chế độ lướt Web (Web Mode):**
-  - **Mặt cảm ứng trung tâm:** Vuốt lên / vuốt xuống để cuộn trang; vuốt trái để lùi trang (`Back`); vuốt phải để tiến trang (`Forward`).
-  - **Chạm đơn (Tap):** Nhấp chuột trái để mở liên kết.
-  - **Thanh công cụ nhanh:** `Lùi`, `Tiến`, `Home`, `Tải lại (F5)`, `+ Tab mới`.
-- **🎬 Chế độ xem Video (Video Mode):**
-  - Chạm đơn để Phát / Tạm dừng video (`Play/Pause`).
-  - Vuốt dọc để tăng/giảm âm lượng hệ thống với chu kỳ xung 85ms chuẩn HID.
-  - Vuốt ngang để tua nhanh 10 giây hoặc lùi 10 giây.
-  - Thanh công cụ nhanh: `Bài trước`, `Lùi 10s`, `Phát/Dừng`, `Tiến 10s`, `Bài tiếp`, `Tắt tiếng (Mute)`.
+### 3 bước thiết lập:
+1. **Cài PocketHID Desktop** trên Windows và **PocketHID APK** trên Android.
+2. **Ghép Bluetooth** điện thoại với máy tính 1 lần (hoặc mở `⚙ Mã QR & Cài đặt` trên PC rồi quét QR từ app Android).
+3. **Đặt điện thoại gần bạn & dùng 1 tay cầm chuột:**
+   - Bấm nút **Ghi âm** trên thanh nổi (hoặc `Ctrl+Alt+Space`) để nói ra văn bản.
+   - Bấm nút **`⚡`** (hoặc `Ctrl+Alt+A`) để ra lệnh bấm tổ hợp phím Windows (`Win+V`, `Ctrl+C`, `Ctrl+V`...).
 
 ---
 
-### 6. 🎨 Electronic Drawing Board & 🔒 Focus Mode Lock
-
-#### 🎨 Electronic Drawing Board (Chế độ Bảng Vẽ `DRAW`)
-Bảng vẽ và phác thảo annotation điện tử độc lập chạy trực tiếp trên thiết bị Android, tối ưu cho nhu cầu ghi chú ý tưởng, minh họa trong các buổi thuyết trình và họp trực tuyến:
-- **Nội suy Bezier bậc 2 (Quadratic Curve Smoothing):** Nét vẽ mượt mà, tự nhiên theo tốc độ di ngón tay, loại bỏ hoàn toàn hiện tượng gấp khúc hay giật lag.
-- **Lưới tọa độ Millimeter Grid:** Lưới chấm căn chỉnh 32dp tinh tế, hỗ trợ căn chỉnh bố cục, sơ đồ và ghi chú thẳng hàng.
-- **Bộ công cụ Command Deck Drawing Toolbar:**
-  - `PEN`: Bút vẽ kỹ thuật số với 4 kích thước nét linh hoạt (`2dp`, `4dp`, `8dp`, `12dp`).
-  - `ERASER`: Tẩy nét thông minh dựa trên thuật toán hình học tính khoảng cách điểm - đoạn thẳng (`distanceToSegment`) và bounding-box filtering.
-  - `UNDO / REDO`: Hoàn tác và phục hồi nét vẽ với giới hạn trần an toàn bộ nhớ chuẩn hóa `MAX_HISTORY = 50` chống tràn RAM (OOM).
-  - `CLEAR`: Xóa nhanh toàn bộ bảng vẽ với hộp thoại cảnh báo `AlertDialog` xác nhận, bảo vệ bản vẽ trước thao tác vô tình bấm nhầm.
-  - `COLOR PALETTE`: 5 mã màu tương phản cao tuyển chọn theo phong cách Command Deck: Trắng (`#FFFFFF`), Cyan (`#00E5FF`), Vàng (`#FFEA00`), Đỏ (`#FF3D00`), Xanh dương (`#2979FF`).
-- **Chống chạm nhầm đa điểm (Multi-touch Rejection):** Nhận diện nét vẽ duy nhất bằng 1 ngón tay; khi phát hiện từ 2 ngón tay trở lên chạm vào màn hình, hệ thống lập tức hủy nét vẽ nháp để không tạo vệt vẽ thừa.
-- **Hoạt động cục bộ 100%:** Xử lý render hoàn toàn tại chỗ trên Android, không cần server/companion app trên máy tính, không gửi byte vẽ thừa thãi qua Bluetooth HID.
-
-#### 🔒 Focus Mode / Mode Lock (`FOCUS`)
-Cơ chế bảo vệ trạng thái làm việc dành cho người dùng chuyên nghiệp khi đang gõ phím, rê chuột hoặc chơi game:
-- **Nút điều khiển trực quan trên Top Command Bar:** Hiển thị `○ FOCUS` khi tắt, chuyển sang `● FOCUS` với viền sáng Cyan (`#00E5FF`) khi kích hoạt.
-- **Khóa chuyển đổi giao diện:** Khi bật, toàn bộ thanh chuyển chế độ (`DeckModeSwitcher` và `NavigationBar`) bị khóa, ngăn chặn triệt để việc vô tình chạm hoặc vuốt đổi nhầm tab.
-- **Bảo toàn tương tác con:** Mọi thao tác bên trong chế độ đang chọn (gõ bàn phím, rê chuột, nhấn nút gamepad, vẽ nét) vẫn hoạt động 100% mượt mà.
-- **Tự động mở khóa an toàn:** Tự động reset về OFF khi ngắt kết nối Bluetooth hoặc khi khởi động lại ứng dụng.
-
----
-
-## 🔍 Kiến Trúc Kỹ Thuật & Khả Năng Tương Thích Host
-
-### 1. Báo Cáo HID Composite Đa Tầng (Multi-Report Architecture)
-
-PocketHID sử dụng bộ mô tả thiết bị tổng hợp (**Combo Report Descriptor**) được tối ưu hóa cho Windows HID Stack và macOS IOHIDFamily:
+## 🏗️ Kiến Trúc & Công Nghệ
 
 ```text
-┌────────────────────────────────────────────────────────┐
-│             Bluetooth HID SDP Subclass 0xC8            │
-├────────────┬─────────────────────────────┬─────────────┤
-│ Report ID  │ Chức năng                   │ Kích thước  │
-├────────────┼─────────────────────────────┼─────────────┤
-│ ID 1       │ Bàn phím tiêu chuẩn (Boot)  │ 8 Bytes     │
-│ ID 2       │ Chuột đa phím & Con lăn     │ 4 Bytes     │
-│ ID 3       │ Consumer Media Control      │ 2 Bytes     │
-│ ID 4       │ Gamepad DirectInput         │ 13 Bytes    │
-└────────────┴─────────────────────────────┴─────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    ANDROID (PocketHID App — Kotlin/Compose)             │
+│  BT HID Composite (ID 1..5)  │  HidDeviceService (2-Tier Lock-Screen)   │
+│  One-Hand UI (Gõ ĐT / ⚡Lệnh) │  IMA-ADPCM 4:1 Audio Stream + Telemetry  │
+└──────────────┬─────────────────────────────────────────┬────────────────┘
+               │ Standard Bluetooth HID (Driverless)     │ BT RFCOMM / Local LAN
+               ▼                                         ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│             WINDOWS (PocketHID Desktop Companion — Python/Win32)        │
+│  Floating No-Activate Pill ([● Ghi âm] [⚡] [ĐT/PC] [⚙]) + Global Keys   │
+│  Audio DSP Pro + PhoWhisper/Whisper STT  │  2-Tier Agent + 3-Zone Guard │
+│  Offline Tiny LLM (Qwen2.5 CT2 INT8)     │  Win32 SendInput UTF-16 & VK │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Consumer Control (Report ID 3):** Sử dụng Usage Page `0x0C` (Consumer), Collection Application `0x01` với mảng Usage 16-bit Little-Endian. Tích hợp cơ chế khóa tuần tự hóa (`Mutex`) ngăn ngừa triệt để hiện tượng sót lệnh release khi nhấp nhanh phím âm lượng.
-- **Gamepad Control (Report ID 4):** Sử dụng Usage Page `0x01` (Generic Desktop), Usage `0x05` (Game Pad) độc lập với cụm bàn phím/chuột.
-
-### 2. Bảng Chẩn Đoán & Tự Kiểm Tra (Developer Diagnostics)
-
-Tích hợp bảng kiểm thử nội bộ và tự kiểm tra 6 bước cho Media Control:
-- Tự động chạy tuần tự: `Volume Up` ➔ `Volume Down` ➔ `Mute` ➔ `Play/Pause` ➔ `Next Track` ➔ `Previous Track` kèm độ trễ giữ phím 85ms và thời gian nghỉ 20ms.
-- Hiển thị trực quan dữ liệu byte gửi đi, trạng thái phản hồi và hướng dẫn xử lý dịch vụ `hidserv` trên Windows host.
-
----
-
-## 🛠️ Công Nghệ Sử Dụng (Tech Stack)
-
-| Thành phần | Công nghệ |
+| Thành phần | Công nghệ & Kiểm thử |
 | :--- | :--- |
-| **Ngôn ngữ** | Kotlin 100% (Kotlin 2.0.21) |
-| **Giao diện (UI)** | Jetpack Compose BOM 2024.12.01, Material Design 3 |
-| **Kiến trúc** | Clean Modular Architecture, MVI StateFlow, Semantic Action Engine |
-| **Bluetooth HID** | Android Bluetooth HID Device API (`BluetoothHidDevice`, Composite SDP `0xC8`) |
-| **Kiểm thử tự động** | JUnit 4 (100% Pass: 22 test suites / 86+ unit test cases bao gồm `FocusLockTest`, `DrawingControllerTest`, `ConsumerControlMediaTest`, `GamepadReportDescriptorTest`, `GamepadMathTest`, `ActionResolverTest`, `GestureInterpreterTest`, `KeyMapperTest`, v.v.) |
-| **Yêu cầu hệ thống** | Android 9.0 (API 28) trở lên |
+| **Android App (`app/`)** | Kotlin 2.0, Jetpack Compose Material 3, Bluetooth HID Device API + Classic RFCOMM, CameraX + ZXing (100% offline), **256/256 JUnit 4 + Security/UI Contract Tests PASS (35 suites)** |
+| **Desktop Companion (`desktop-companion/`)** | Python 3.11, Win32 `SendInput` (UTF-16 + Multi-Key VK), `faster-whisper` + `ctranslate2` + `tokenizers`, `sounddevice` WASAPI DSP, PyInstaller + Inno Setup 6, **156/156 pytest PASS + frozen `--self-test` PASS** |
+| **Quyền riêng tư** | 100% xử lý cục bộ trên thiết bị của bạn; `allowBackup="false"`; không gửi dữ liệu giọng nói hay telemetry lên máy chủ ngoài |
 
 ---
 
-## 📦 Hướng Dẫn Cài Đặt & Biên Dịch (Build & Run)
+## 🛠️ Biên Dịch Từ Mã Nguồn (Developers)
 
-### 1. Yêu cầu môi trường
-- Máy tính đã cài đặt **JDK 17** hoặc **JDK 21**.
-- Android SDK (API 34/35).
-
-### 2. Biên dịch từ mã nguồn
 ```bash
 # 1. Clone repository
 git clone https://github.com/caonguyenthanhan/PocketHID.git
 cd PocketHID
 
-# 2. Chạy kiểm thử tự động (Unit Tests)
-.\gradlew.bat testDebugUnitTest
+# 2. Android — Unit tests & Debug APK (yêu cầu JDK 17 + Android SDK 35)
+.\gradlew.bat testDebugUnitTest assembleDebug
 
-# 3. Biên dịch bản cài đặt Debug APK
-.\gradlew.bat assembleDebug
-```
-
-File APK cài đặt sau khi build thành công:
-```text
-app/build/outputs/apk/debug/app-debug.apk
+# 3. Windows Desktop Companion — Tests & Installer (Python 3.11 + Inno Setup 6)
+cd desktop-companion
+pip install -e ".[dev]"
+pytest -v
+.\scripts\build_installer.ps1
 ```
 
 ---
 
-## 🚀 Hướng Dẫn Kết Nối Với Máy Tính
+## 🗺️ Lộ Trình Tiếp Theo (Roadmap v2.2+)
 
-1. **Bật Bluetooth** trên cả điện thoại và máy tính.
-2. Mở ứng dụng **PocketHID** trên điện thoại và cấp quyền Bluetooth (trên Android 12+, cấp quyền `Nearby Devices`).
-3. **Ghép đôi lần đầu:**
-   - Trong PocketHID, mở thẻ ghép đôi và nhấn **"Bật chế độ tìm kiếm (Make Discoverable)"**.
-   - Trên máy tính: Vào **Settings** ➔ **Bluetooth & Devices** ➔ **Add Device** ➔ Chọn điện thoại của bạn và xác nhận mã PIN.
-4. **Kiểm tra Gamepad trên Windows:**
-   - Nhấn `Win + R` ➔ Gõ `joy.cpl` ➔ Nhấn Enter.
-   - PocketHID sẽ xuất hiện trong danh sách Game Controllers đã cài đặt.
-   - Nhấn **Properties** ➔ **Test** để trải nghiệm đầy đủ các nút bấm, D-pad và cần xoay analog!
+- **Live Caption & Continuous Auto-Commit:** Giảm thời gian chờ tự dừng khi ghi âm điện thoại, hiển thị trực tiếp và tự chốt từng câu ngay khi ngừng hơi mà không phải đợi hết cả đoạn dài.
+- **Domain Context Window & Personal Vocabulary:** Bộ nhớ ngữ cảnh gọn nhẹ + từ điển từ khóa/thuật ngữ chuyên ngành theo từng người dùng (bơm đồng bộ vào STT, Auto-Correct 0 ms và Tiny LLM).
+- **Mở rộng lệnh Agent cho khoảng trống bàn phím:** Các thao tác cơ bản chuột không làm được (`xuống hàng`, `khoảng cách`, `Shift+Enter`, `Tab`, `Backspace/Delete` theo số lần, phím mũi tên, `Home/End`, ký tự đặc biệt...).
+- **Trigger bằng nút hông chuột (Push-to-Talk):** Giữ nút hông chuột để nói, thả ra để tự chốt.
 
 ---
 
@@ -271,5 +182,5 @@ app/build/outputs/apk/debug/app-debug.apk
 Dự án được phát hành theo giấy phép **Apache License 2.0**.
 
 <p align="center">
-  Phát triển với ❤️ bởi <b>Cao Nguyễn Thành An</b>
+  Phát triển bởi <b>Cao Nguyễn Thành An</b>
 </p>
