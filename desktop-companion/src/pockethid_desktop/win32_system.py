@@ -353,6 +353,60 @@ def get_foreground_window_title(max_chars: int = 64) -> str:
         return ""
 
 
+_NON_TEXT_SHELL_CLASSES: frozenset[str] = frozenset(
+    {
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+    }
+)
+
+
+def get_foreground_window_class() -> str:
+    """Return the Win32 window class name of the active foreground window (or ``""``)."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.argtypes = ()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        buf = ctypes.create_unicode_buffer(128)
+        user32.GetClassNameW.argtypes = (
+            wintypes.HWND,
+            wintypes.LPWSTR,
+            ctypes.c_int,
+        )
+        user32.GetClassNameW.restype = ctypes.c_int
+        copied = int(user32.GetClassNameW(hwnd, buf, 128))
+        return buf.value.strip() if copied > 0 else ""
+    except Exception:
+        logger.debug("Failed to read foreground window class", exc_info=True)
+        return ""
+
+
+def is_non_text_shell_window(window_class: str | None = None) -> bool:
+    """Return True if the foreground window is Windows Desktop/Taskbar (no text field).
+
+    Used to guard long dictations from typing stray letters into Desktop icons
+    and instead preserve them cleanly in ``TranscriptHistory`` + clipboard fallback.
+    """
+    if window_class is None:
+        if sys.platform != "win32":
+            return False
+        hwnd = get_foreground_window_hwnd()
+        if hwnd == 0:
+            return True
+        cls_name = get_foreground_window_class()
+    else:
+        cls_name = window_class.strip()
+    return cls_name in _NON_TEXT_SHELL_CLASSES
+
+
 def resolve_asset_path(relative_path: str) -> Path:
     """Resolve an asset path (e.g. ``"assets/pockethid.ico"``) in frozen or source mode."""
     clean_rel = Path(relative_path)

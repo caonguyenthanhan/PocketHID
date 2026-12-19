@@ -169,4 +169,32 @@ class BluetoothVoiceBridgeTest {
         assertNull(BluetoothVoiceBridge.parseIncomingFrame("{\"cmd\":\"start_voice\""))
         assertNull(BluetoothVoiceBridge.parseIncomingFrame("{\"other\":\"value\"}"))
     }
+
+    @Test
+    fun `buildGlossarySyncFrame and parseGlossarySyncFrame match Desktop schema 1-to-1`() {
+        val payload = dev.aleian.pockethid.model.GlossarySyncPayload(
+            glossaryEnabled = true,
+            domainContextEnabled = true,
+            userKeywords = listOf("Tiny LLM", "Context Window"),
+            userAliases = mapOf("tia libya" to "Tiny LLM", "bị up a" to "PWA"),
+            updatedAt = 1766150000L
+        )
+        val frame = BluetoothVoiceBridge.buildGlossarySyncFrame(payload)
+        assertEquals(
+            "{\"cmd\":\"sync_glossary\",\"glossary_enabled\":true,\"domain_context_enabled\":true," +
+                "\"user_keywords\":[\"Tiny LLM\",\"Context Window\"]," +
+                "\"user_aliases\":{\"tia libya\":\"Tiny LLM\",\"bị up a\":\"PWA\"}," +
+                "\"updated_at\":1766150000}\n",
+            frame
+        )
+
+        val decoded = BluetoothVoiceBridge.parseGlossarySyncFrame(frame)
+        assertEquals(payload, decoded)
+
+        // Voice command parser ignores sync_glossary frames cleanly
+        assertNull(BluetoothVoiceBridge.parseIncomingFrame(frame))
+        // Glossary parser ignores non-glossary frames cleanly
+        assertNull(BluetoothVoiceBridge.parseGlossarySyncFrame("{\"cmd\":\"pong\"}\n"))
+        assertNull(BluetoothVoiceBridge.parseGlossarySyncFrame("{\"cmd\":\"pc_telemetry\",\"battery_pct\":50}\n"))
+    }
 }

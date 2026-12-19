@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PanTool
@@ -98,6 +99,7 @@ import dev.aleian.pockethid.bridge.BridgeResult
 import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
 import dev.aleian.pockethid.bridge.DiscoveredDesktop
 import dev.aleian.pockethid.model.AppLanguage
+import dev.aleian.pockethid.model.GlossarySyncHelper
 import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.service.HidDeviceService
 import dev.aleian.pockethid.stats.DeviceTelemetryTracker
@@ -126,6 +128,9 @@ import dev.aleian.pockethid.ui.theme.TextPrimary
 import dev.aleian.pockethid.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
@@ -188,12 +193,18 @@ fun SegmentButton(
                 text = label,
                 fontSize = 11.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isSelected) OnPrimaryContainer else TextSecondary
+                color = if (isSelected) OnPrimaryContainer else TextSecondary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subLabel,
                 fontSize = 8.sp,
-                color = if (isSelected) OnPrimaryContainer.copy(alpha = 0.8f) else TextMuted
+                color = if (isSelected) OnPrimaryContainer.copy(alpha = 0.8f) else TextMuted,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -2450,6 +2461,7 @@ fun VoiceSilenceTimeoutSettingRow(
     onVoiceSilenceTimeoutMsChange: (Int) -> Unit,
     language: AppLanguage = AppLanguage.ENGLISH
 ) {
+    val isManual = voiceSilenceTimeoutMs <= 0
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2464,7 +2476,11 @@ fun VoiceSilenceTimeoutSettingRow(
                     color = TextPrimary
                 )
                 Text(
-                    text = PocketStrings.settingsVoiceSilenceTimeoutDesc(language),
+                    text = if (isManual) {
+                        PocketStrings.settingsVoiceSilenceManualHint(language)
+                    } else {
+                        PocketStrings.settingsVoiceSilenceTimeoutDesc(language)
+                    },
                     fontSize = 11.sp,
                     color = TextSecondary,
                     lineHeight = 15.sp
@@ -2472,11 +2488,15 @@ fun VoiceSilenceTimeoutSettingRow(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = String.format(Locale.US, "%.1fs", voiceSilenceTimeoutMs / 1000f),
+                text = if (isManual) {
+                    PocketStrings.settingsVoiceSilenceManual(language)
+                } else {
+                    String.format(Locale.US, "%.1fs", voiceSilenceTimeoutMs / 1000f)
+                },
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                color = PrimaryBlue
+                color = if (isManual) CyanAccent else PrimaryBlue
             )
         }
 
@@ -2489,25 +2509,222 @@ fun VoiceSilenceTimeoutSettingRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             SegmentButton(
-                label = PocketStrings.settingsVoiceSilenceFast(language),
-                subLabel = "1.2s",
-                isSelected = voiceSilenceTimeoutMs <= 1300,
-                modifier = Modifier.weight(1f)
-            ) { onVoiceSilenceTimeoutMsChange(1200) }
-
-            SegmentButton(
-                label = PocketStrings.settingsVoiceSilenceStandard(language),
-                subLabel = "1.5s",
-                isSelected = voiceSilenceTimeoutMs in 1301..2000,
+                label = "1.5s",
+                subLabel = PocketStrings.settingsVoiceSilenceFast(language),
+                isSelected = voiceSilenceTimeoutMs in 1..2250,
                 modifier = Modifier.weight(1f)
             ) { onVoiceSilenceTimeoutMsChange(1500) }
 
             SegmentButton(
-                label = PocketStrings.settingsVoiceSilenceLong(language),
-                subLabel = "2.6s",
-                isSelected = voiceSilenceTimeoutMs > 2000,
+                label = "3.0s",
+                subLabel = PocketStrings.settingsVoiceSilenceStandard(language),
+                isSelected = voiceSilenceTimeoutMs in 2251..4000,
                 modifier = Modifier.weight(1f)
-            ) { onVoiceSilenceTimeoutMsChange(2600) }
+            ) { onVoiceSilenceTimeoutMsChange(3000) }
+
+            SegmentButton(
+                label = "5.0s",
+                subLabel = PocketStrings.settingsVoiceSilenceLong(language),
+                isSelected = voiceSilenceTimeoutMs > 4000,
+                modifier = Modifier.weight(1f)
+            ) { onVoiceSilenceTimeoutMsChange(5000) }
+
+            SegmentButton(
+                label = PocketStrings.settingsVoiceSilenceManual(language),
+                subLabel = PocketStrings.settingsVoiceSilenceManualSub(language),
+                isSelected = isManual,
+                modifier = Modifier.weight(1.15f)
+            ) { onVoiceSilenceTimeoutMsChange(0) }
+        }
+    }
+}
+
+@Composable
+fun GlossaryAndContextSettingsCard(
+    glossaryEnabled: Boolean,
+    onGlossaryEnabledChange: (Boolean) -> Unit,
+    domainContextEnabled: Boolean,
+    onDomainContextEnabledChange: (Boolean) -> Unit,
+    glossaryKeywords: String,
+    onGlossaryKeywordsChange: (String) -> Unit,
+    glossaryAliases: String,
+    onGlossaryAliasesChange: (String) -> Unit,
+    glossaryUpdatedAtSec: Long,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    val keywordCount = remember(glossaryKeywords) {
+        GlossarySyncHelper.parseKeywords(glossaryKeywords).size
+    }
+    val aliasCount = remember(glossaryAliases) {
+        GlossarySyncHelper.parseAliases(glossaryAliases).size
+    }
+    val lastUpdatedLabel = remember(glossaryUpdatedAtSec) {
+        if (glossaryUpdatedAtSec <= 0L) {
+            null
+        } else {
+            runCatching {
+                DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+                    .withZone(ZoneId.systemDefault())
+                    .format(Instant.ofEpochSecond(glossaryUpdatedAtSec))
+            }.getOrNull()
+        }
+    }
+
+    CollapsibleSettingsCard(
+        title = PocketStrings.settingsGlossaryCardTitle(language),
+        subtitle = PocketStrings.settingsGlossarySummary(language, keywordCount, aliasCount),
+        expanded = expanded,
+        onToggle = onToggleExpanded,
+        icon = Icons.Default.MenuBook,
+        language = language
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = PocketStrings.settingsGlossaryEnableTitle(language),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = PocketStrings.settingsGlossaryEnableDesc(language),
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    lineHeight = 15.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = glossaryEnabled,
+                onCheckedChange = onGlossaryEnabledChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = TextPrimary,
+                    checkedTrackColor = PrimaryContainer
+                )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(DarkBorder)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = PocketStrings.settingsDomainContextEnableTitle(language),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = PocketStrings.settingsDomainContextEnableDesc(language),
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    lineHeight = 15.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = domainContextEnabled,
+                onCheckedChange = onDomainContextEnabledChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = TextPrimary,
+                    checkedTrackColor = PrimaryContainer
+                )
+            )
+        }
+
+        OutlinedTextField(
+            value = glossaryKeywords,
+            onValueChange = onGlossaryKeywordsChange,
+            label = {
+                Text(
+                    text = PocketStrings.settingsGlossaryKeywordsLabel(language),
+                    fontSize = 11.sp
+                )
+            },
+            placeholder = {
+                Text(
+                    text = PocketStrings.settingsGlossaryKeywordsPlaceholder(language),
+                    fontSize = 12.sp,
+                    color = TextMuted
+                )
+            },
+            minLines = 1,
+            maxLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = SurfaceContainerLowest,
+                unfocusedContainerColor = SurfaceContainerLowest,
+                focusedIndicatorColor = PrimaryBlue,
+                unfocusedIndicatorColor = DarkBorder,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                focusedLabelColor = PrimaryBlue,
+                unfocusedLabelColor = TextSecondary
+            )
+        )
+
+        OutlinedTextField(
+            value = glossaryAliases,
+            onValueChange = onGlossaryAliasesChange,
+            label = {
+                Text(
+                    text = PocketStrings.settingsGlossaryAliasesLabel(language),
+                    fontSize = 11.sp
+                )
+            },
+            placeholder = {
+                Text(
+                    text = PocketStrings.settingsGlossaryAliasesPlaceholder(language),
+                    fontSize = 12.sp,
+                    color = TextMuted
+                )
+            },
+            minLines = 3,
+            maxLines = 5,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = SurfaceContainerLowest,
+                unfocusedContainerColor = SurfaceContainerLowest,
+                focusedIndicatorColor = PrimaryBlue,
+                unfocusedIndicatorColor = DarkBorder,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                focusedLabelColor = PrimaryBlue,
+                unfocusedLabelColor = TextSecondary
+            )
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = PocketStrings.settingsGlossarySyncHint(language),
+                fontSize = 10.5.sp,
+                color = CyanAccent
+            )
+            if (lastUpdatedLabel != null) {
+                Text(
+                    text = PocketStrings.settingsGlossaryLastUpdated(language, lastUpdatedLabel),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = TextMuted
+                )
+            }
         }
     }
 }

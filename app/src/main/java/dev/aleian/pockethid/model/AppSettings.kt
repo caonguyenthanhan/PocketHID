@@ -24,9 +24,15 @@ data class AppSettings(
     val voiceLanguage: AppLanguage = AppLanguage.ENGLISH,
     val voiceAppendTrailingSpace: Boolean = true,
     val voiceInlinePunctuation: Boolean = true,
-    val voiceSilenceTimeoutMs: Int = 1500,
+    val voiceSilenceTimeoutMs: Int = 0,
     val voiceContinuousDictation: Boolean = true,
     val showOnLockScreen: Boolean = false,
+    // Personal Glossary & Domain Context Sync (v2.4.0, 1 Phone <-> Multiple PCs)
+    val glossaryEnabled: Boolean = true,
+    val domainContextEnabled: Boolean = true,
+    val glossaryKeywords: String = "",
+    val glossaryAliases: String = "",
+    val glossaryUpdatedAtSec: Long = 0L,
     // Screen Behavior & Timeout Settings
     val keepScreenAwake: Boolean = false, // false = Allow screen to sleep (Default), true = Keep screen awake while PocketHID is open
     val screenSleepTimeoutMinutes: Int = 10, // 10 minutes inactivity timeout (Default)
@@ -112,9 +118,24 @@ object SettingsRepository {
     private const val KEY_VOICE_CONTINUOUS_DICTATION = "voice_continuous_dictation"
     private const val KEY_SHOW_ON_LOCK_SCREEN = "show_on_lock_screen"
 
+    const val VOICE_SILENCE_MANUAL_MS: Int = 0
     const val MIN_VOICE_SILENCE_TIMEOUT_MS: Int = 800
-    const val MAX_VOICE_SILENCE_TIMEOUT_MS: Int = 5000
-    const val DEFAULT_VOICE_SILENCE_TIMEOUT_MS: Int = 1500
+    const val MAX_VOICE_SILENCE_TIMEOUT_MS: Int = 10000
+    const val DEFAULT_VOICE_SILENCE_TIMEOUT_MS: Int = VOICE_SILENCE_MANUAL_MS
+
+    private const val KEY_GLOSSARY_ENABLED = "glossary_enabled"
+    private const val KEY_DOMAIN_CONTEXT_ENABLED = "domain_context_enabled"
+    private const val KEY_GLOSSARY_KEYWORDS = "glossary_keywords"
+    private const val KEY_GLOSSARY_ALIASES = "glossary_aliases"
+    private const val KEY_GLOSSARY_UPDATED_AT_SEC = "glossary_updated_at_sec"
+
+    fun clampVoiceSilenceTimeoutMs(rawMs: Int): Int {
+        return if (rawMs <= 0) {
+            VOICE_SILENCE_MANUAL_MS
+        } else {
+            rawMs.coerceIn(MIN_VOICE_SILENCE_TIMEOUT_MS, MAX_VOICE_SILENCE_TIMEOUT_MS)
+        }
+    }
     private const val KEY_MODE_KEYBOARD = "mode_keyboard_visible"
     private const val KEY_MODE_MOUSE = "mode_mouse_visible"
     private const val KEY_MODE_GAMEPAD = "mode_gamepad_visible"
@@ -156,10 +177,16 @@ object SettingsRepository {
             voiceLanguage = AppLanguage.fromString(sp.getString(KEY_VOICE_LANGUAGE, "ENGLISH") ?: "ENGLISH"),
             voiceAppendTrailingSpace = sp.getBoolean(KEY_VOICE_APPEND_TRAILING_SPACE, true),
             voiceInlinePunctuation = sp.getBoolean(KEY_VOICE_INLINE_PUNCTUATION, true),
-            voiceSilenceTimeoutMs = sp.getInt(KEY_VOICE_SILENCE_TIMEOUT_MS, DEFAULT_VOICE_SILENCE_TIMEOUT_MS)
-                .coerceIn(MIN_VOICE_SILENCE_TIMEOUT_MS, MAX_VOICE_SILENCE_TIMEOUT_MS),
+            voiceSilenceTimeoutMs = clampVoiceSilenceTimeoutMs(
+                sp.getInt(KEY_VOICE_SILENCE_TIMEOUT_MS, DEFAULT_VOICE_SILENCE_TIMEOUT_MS)
+            ),
             voiceContinuousDictation = sp.getBoolean(KEY_VOICE_CONTINUOUS_DICTATION, true),
             showOnLockScreen = sp.getBoolean(KEY_SHOW_ON_LOCK_SCREEN, false),
+            glossaryEnabled = sp.getBoolean(KEY_GLOSSARY_ENABLED, true),
+            domainContextEnabled = sp.getBoolean(KEY_DOMAIN_CONTEXT_ENABLED, true),
+            glossaryKeywords = sp.getString(KEY_GLOSSARY_KEYWORDS, "") ?: "",
+            glossaryAliases = sp.getString(KEY_GLOSSARY_ALIASES, "") ?: "",
+            glossaryUpdatedAtSec = sp.getLong(KEY_GLOSSARY_UPDATED_AT_SEC, 0L).coerceAtLeast(0L),
             keepScreenAwake = sp.getBoolean(KEY_KEEP_SCREEN_AWAKE, false),
             screenSleepTimeoutMinutes = sp.getInt(KEY_SCREEN_SLEEP_TIMEOUT, 10),
             hostOs = HostOs.fromString(sp.getString(KEY_HOST_OS, "WINDOWS") ?: "WINDOWS"),
@@ -206,10 +233,8 @@ object SettingsRepository {
         ).count { it }
 
         val clampedSettings = newSettings.copy(
-            voiceSilenceTimeoutMs = newSettings.voiceSilenceTimeoutMs.coerceIn(
-                MIN_VOICE_SILENCE_TIMEOUT_MS,
-                MAX_VOICE_SILENCE_TIMEOUT_MS
-            )
+            voiceSilenceTimeoutMs = clampVoiceSilenceTimeoutMs(newSettings.voiceSilenceTimeoutMs),
+            glossaryUpdatedAtSec = newSettings.glossaryUpdatedAtSec.coerceAtLeast(0L)
         )
 
         val finalSettings = if (visibleCount < 3) {
@@ -246,6 +271,11 @@ object SettingsRepository {
             putInt(KEY_VOICE_SILENCE_TIMEOUT_MS, finalSettings.voiceSilenceTimeoutMs)
             putBoolean(KEY_VOICE_CONTINUOUS_DICTATION, finalSettings.voiceContinuousDictation)
             putBoolean(KEY_SHOW_ON_LOCK_SCREEN, finalSettings.showOnLockScreen)
+            putBoolean(KEY_GLOSSARY_ENABLED, finalSettings.glossaryEnabled)
+            putBoolean(KEY_DOMAIN_CONTEXT_ENABLED, finalSettings.domainContextEnabled)
+            putString(KEY_GLOSSARY_KEYWORDS, finalSettings.glossaryKeywords)
+            putString(KEY_GLOSSARY_ALIASES, finalSettings.glossaryAliases)
+            putLong(KEY_GLOSSARY_UPDATED_AT_SEC, finalSettings.glossaryUpdatedAtSec)
             putBoolean(KEY_KEEP_SCREEN_AWAKE, finalSettings.keepScreenAwake)
             putInt(KEY_SCREEN_SLEEP_TIMEOUT, finalSettings.screenSleepTimeoutMinutes)
             putString(KEY_HOST_OS, finalSettings.hostOs.name)
@@ -280,6 +310,21 @@ object SettingsRepository {
             putBoolean(KEY_AUTO_CHECK_UPDATES, finalSettings.autoCheckUpdates)
             apply()
         }
+    }
+
+    /**
+     * Applies an incoming PC glossary sync payload strictly using Last-Write-Wins.
+     * Returns `true` if [incoming] was newer and persisted locally, `false` otherwise.
+     */
+    fun applyGlossarySync(incoming: GlossarySyncPayload): Boolean {
+        val current = _settings.value
+        val local = GlossarySyncHelper.fromSettings(current)
+        if (incoming.updatedAt <= local.updatedAt) {
+            return false
+        }
+        val winner = GlossarySyncHelper.resolveLastWriteWins(local, incoming)
+        updateSettings(GlossarySyncHelper.applyToSettings(current, winner))
+        return true
     }
 
     fun resetToDefaults() {

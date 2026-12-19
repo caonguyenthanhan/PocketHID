@@ -52,6 +52,7 @@ from pockethid_desktop.stt_engine import (
     is_phowhisper_model,
 )
 from pockethid_desktop.tiny_ai_editor import TinyAiEditor
+from pockethid_desktop.transcript_history import TranscriptHistory
 from pockethid_desktop.usage_stats import UsageStatsTracker
 from pockethid_desktop.voice_commands import (
     CommandAction,
@@ -61,7 +62,10 @@ from pockethid_desktop.voice_commands import (
     parse_command_name,
 )
 from pockethid_desktop.win32_injector import TextInjector, VALID_MOUSE_ACTIONS
-from pockethid_desktop.win32_system import get_foreground_window_title
+from pockethid_desktop.win32_system import (
+    get_foreground_window_title,
+    is_non_text_shell_window,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -435,6 +439,7 @@ class DesktopCompanionController:
         parser: VoiceCommandParser | None = None,
         tiny_ai_editor: TinyAiEditor | None = None,
         usage_stats: UsageStatsTracker | None = None,
+        transcript_history: TranscriptHistory | None = None,
         on_state_change: StateListener | None = None,
         config_path: Path | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -465,6 +470,7 @@ class DesktopCompanionController:
         self._clock = clock
         self._phone_finish_timeout_s = max(0.05, float(phone_finish_timeout_s))
         self._is_bluetooth_running = is_bluetooth_running
+        self._glossary_push_fn: Callable[[Mapping[str, Any]], bool] | None = None
         self._parser = parser or VoiceCommandParser(
             enable_commands=config.auto_voice_commands,
             append_trailing_space=config.append_trailing_space,
@@ -491,6 +497,10 @@ class DesktopCompanionController:
             stats_path=None,
             clock=clock,
         )
+        self.transcript_history: TranscriptHistory = transcript_history or TranscriptHistory(
+            history_path=None
+        )
+        self._unfocused_fallback_cb: Callable[[str], None] | None = None
 
         self._lock = threading.Lock()
         self._inject_lock = threading.Lock()
@@ -547,6 +557,76 @@ class DesktopCompanionController:
         """Attach a callable reporting whether ``DesktopBluetoothServer`` is running."""
         with self._lock:
             self._is_bluetooth_running = provider
+
+    def set_glossary_push_provider(
+        self, provider: Callable[[Mapping[str, Any]], bool] | None
+    ) -> None:
+        """Attach a callable pushing ``sync_glossary`` updates to connected Bluetooth phone."""
+        with self._lock:
+            self._glossary_push_fn = provider
+
+    def set_unfocused_dictation_callback(
+        self, callback: Callable[[str], None] | None
+    ) -> None:
+        """Attach optional callback invoked (e.g. copy to clipboard) when Desktop shell has focus."""
+        with self._lock:
+            self._unfocused_fallback_cb = callback
+
+    def get_recent_transcripts(self) -> list[dict[str, Any]]:
+        """Return locally saved recent dictations (newest first)."""
+        return self.transcript_history.list_items()
+
+    def get_latest_transcript_text(self) -> str:
+        """Return the latest saved dictation text (empty if none)."""
+        entry = self.transcript_history.latest()
+        return entry.text if entry is not None else ""
+
+    def clear_recent_transcripts(self) -> None:
+        """Clear all locally saved recent dictations."""
+        self.transcript_history.clear()
+
+    def _safe_inject_dictation(
+        self,
+        final_text: str,
+        *,
+        source: str,
+        window_title: str,
+        use_live_typer: bool = False,
+    ) -> bool:
+        """Record text to local anti-loss vault, then inject (or copy fallback on Desktop shell).
+
+        Returns ``True`` if injected into a target app, ``False`` if held safely
+        in ``TranscriptHistory`` + clipboard fallback because Desktop/Taskbar had focus.
+        """
+        non_text_shell = is_non_text_shell_window()
+        self.transcript_history.record(
+            final_text,
+            source=source,
+            window_title=window_title,
+            unfocused_fallback=non_text_shell,
+        )
+        if non_text_shell:
+            if use_live_typer:
+                self.live_typer.reset()
+            with self._lock:
+                cb = self._unfocused_fallback_cb
+            if cb is not None:
+                try:
+                    cb(final_text)
+                except Exception:
+                    logger.debug("Unfocused dictation fallback callback failed", exc_info=True)
+            return False
+
+        if use_live_typer and self.config.live_type_enabled and self.live_typer.has_active_text:
+            backspaces, insert_text = self.live_typer.plan_commit(final_text)
+            with self._inject_lock:
+                self._apply_live_replace_locked(backspaces, insert_text)
+        else:
+            if use_live_typer:
+                self.live_typer.reset()
+            with self._inject_lock:
+                self.injector.inject_text(final_text)
+        return True
 
     def is_bluetooth_bridge_running(self) -> bool:
         """Return True if the Windows Bluetooth RFCOMM bridge is currently listening."""
@@ -692,6 +772,7 @@ class DesktopCompanionController:
                 "stt_loaded": bool(getattr(self.stt_engine, "is_loaded", False)),
                 "glossary_enabled": self.config.glossary_enabled,
                 "domain_context_enabled": self.config.domain_context_enabled,
+                "glossary_updated_at": self.config.glossary_updated_at,
                 "live_type_enabled": self.config.live_type_enabled,
             }
 
@@ -963,6 +1044,29 @@ class DesktopCompanionController:
         if persist:
             save_config(self.config, config_path=self.config_path)
 
+    def _sanitize_glossary_keywords(self, raw_keywords: Sequence[Any]) -> list[str]:
+        seen: set[str] = set()
+        cleaned_kw: list[str] = []
+        for kw in raw_keywords:
+            item = " ".join(str(kw).strip().split())[:80]
+            if item and item.lower() not in seen:
+                seen.add(item.lower())
+                cleaned_kw.append(item)
+            if len(cleaned_kw) >= 80:
+                break
+        return cleaned_kw
+
+    def _sanitize_glossary_aliases(self, raw_aliases: Mapping[Any, Any]) -> dict[str, str]:
+        cleaned_al: dict[str, str] = {}
+        for k, v in raw_aliases.items():
+            key = str(k).strip().lower()[:80]
+            val = str(v).strip()[:80]
+            if key and val:
+                cleaned_al[key] = val
+            if len(cleaned_al) >= 150:
+                break
+        return cleaned_al
+
     def set_glossary_settings(
         self,
         *,
@@ -970,9 +1074,16 @@ class DesktopCompanionController:
         domain_context_enabled: bool | None = None,
         user_keywords: Sequence[str] | None = None,
         user_aliases: Mapping[str, str] | None = None,
+        updated_at: int | None = None,
         persist: bool = True,
+        push_remote: bool = True,
     ) -> None:
         """Update Personal Glossary Auto-Correct & Domain Context Window live."""
+        resolved_ts = (
+            max(0, int(updated_at))
+            if updated_at is not None and not isinstance(updated_at, bool)
+            else int(time.time())
+        )
         with self._lock:
             if glossary_enabled is not None:
                 self.config.glossary_enabled = bool(glossary_enabled)
@@ -981,26 +1092,84 @@ class DesktopCompanionController:
                 self.config.domain_context_enabled = bool(domain_context_enabled)
                 self.context_window.enabled = bool(domain_context_enabled)
             if user_keywords is not None:
-                seen: set[str] = set()
-                cleaned_kw: list[str] = []
-                for kw in user_keywords:
-                    item = str(kw).strip()
-                    if item and item.lower() not in seen:
-                        seen.add(item.lower())
-                        cleaned_kw.append(item)
-                self.config.user_keywords = cleaned_kw[:80]
+                self.config.user_keywords = self._sanitize_glossary_keywords(user_keywords)
             if user_aliases is not None:
-                cleaned_al = {
-                    str(k).strip().lower(): str(v).strip()
-                    for k, v in user_aliases.items()
-                    if str(k).strip() and str(v).strip()
-                }
+                cleaned_al = self._sanitize_glossary_aliases(user_aliases)
                 self.config.user_aliases = cleaned_al
                 self.glossary.set_aliases(cleaned_al)
+            self.config.glossary_updated_at = resolved_ts
             current_state = self._state
+            push_fn = self._glossary_push_fn
         if persist:
             save_config(self.config, config_path=self.config_path)
+        if push_remote and push_fn is not None:
+            try:
+                push_fn(self.get_glossary_sync_payload())
+            except Exception:
+                logger.debug("Failed pushing glossary update to connected phone", exc_info=True)
         self._emit(current_state, message="Đã cập nhật Từ điển & Ngữ cảnh")
+
+    def get_glossary_sync_payload(self) -> dict[str, Any]:
+        """Return portable glossary payload for ``1 Phone <-> Multiple PCs`` sync.
+
+        Excludes ephemeral local context (``window_title``, ``recent_sentences``).
+        """
+        with self._lock:
+            return {
+                "glossary_enabled": bool(self.config.glossary_enabled),
+                "domain_context_enabled": bool(self.config.domain_context_enabled),
+                "user_keywords": list(self.config.user_keywords),
+                "user_aliases": dict(self.config.user_aliases),
+                "updated_at": int(self.config.glossary_updated_at),
+            }
+
+    def merge_glossary_sync(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        persist: bool = True,
+    ) -> dict[str, Any]:
+        """Merge an incoming portable glossary using strict Last-Write-Wins (``updated_at``)."""
+        if not isinstance(payload, Mapping):
+            raise ValueError("glossary sync payload must be a JSON object.")
+
+        raw_ts = payload.get("updated_at", 0)
+        if isinstance(raw_ts, bool) or not isinstance(raw_ts, (int, float)):
+            raise ValueError("field updated_at must be a non-negative integer.")
+        incoming_ts = max(0, int(raw_ts))
+
+        with self._lock:
+            local_ts = int(self.config.glossary_updated_at)
+
+        if incoming_ts < local_ts:
+            return {"action": "keep_local", "glossary": self.get_glossary_sync_payload()}
+        if incoming_ts == local_ts:
+            return {"action": "in_sync", "glossary": self.get_glossary_sync_payload()}
+
+        raw_g_en = payload.get("glossary_enabled")
+        raw_d_en = payload.get("domain_context_enabled")
+        raw_kw = payload.get("user_keywords")
+        raw_al = payload.get("user_aliases")
+
+        if raw_g_en is not None and not isinstance(raw_g_en, bool):
+            raise ValueError("field glossary_enabled must be a boolean.")
+        if raw_d_en is not None and not isinstance(raw_d_en, bool):
+            raise ValueError("field domain_context_enabled must be a boolean.")
+        if raw_kw is not None and not isinstance(raw_kw, list):
+            raise ValueError("field user_keywords must be a list of strings.")
+        if raw_al is not None and not isinstance(raw_al, Mapping):
+            raise ValueError("field user_aliases must be a JSON object.")
+
+        self.set_glossary_settings(
+            glossary_enabled=raw_g_en,
+            domain_context_enabled=raw_d_en,
+            user_keywords=raw_kw,
+            user_aliases=raw_al,
+            updated_at=incoming_ts,
+            persist=persist,
+            push_remote=False,
+        )
+        return {"action": "updated", "glossary": self.get_glossary_sync_payload()}
 
     def get_glossary_state(self) -> dict[str, Any]:
         """Return live Personal Glossary & Domain Context Window snapshot for UI."""
@@ -1011,6 +1180,7 @@ class DesktopCompanionController:
                 "domain_context_enabled": self.config.domain_context_enabled,
                 "user_keywords": list(self.config.user_keywords),
                 "user_aliases": dict(self.config.user_aliases),
+                "updated_at": int(self.config.glossary_updated_at),
                 "window_title": ctx_snap["window_title"],
                 "recent_sentences": ctx_snap["recent_sentences"],
             }
@@ -2094,8 +2264,12 @@ class DesktopCompanionController:
                     language=language,
                     window_title=window_title,
                 )
-                with self._inject_lock:
-                    self.injector.inject_text(final_text)
+                injected_ok = self._safe_inject_dictation(
+                    final_text,
+                    source=source,
+                    window_title=window_title,
+                    use_live_typer=False,
+                )
                 if self.config.domain_context_enabled:
                     self.context_window.record(final_text, window_title=window_title)
                 self.usage_stats.record_utterance(
@@ -2105,10 +2279,11 @@ class DesktopCompanionController:
                     ai_edited=ai_edited,
                 )
                 logger.info(
-                    "%s dictation action=text chars=%d ai_edited=%s",
+                    "%s dictation action=text chars=%d ai_edited=%s focused=%s",
                     source.upper(),
                     len(final_text),
                     ai_edited,
+                    injected_ok,
                 )
                 with self._lock:
                     self._last_transcript = final_text
@@ -2116,7 +2291,11 @@ class DesktopCompanionController:
                     self._active_capture_source = None
                 self._emit(
                     AppState.IDLE,
-                    message=final_text,
+                    message=(
+                        final_text
+                        if injected_ok
+                        else "⚠️ Chưa chọn ô gõ — Đã lưu Lịch sử & chép Clipboard!"
+                    ),
                     last_transcript=final_text,
                 )
         except Exception as exc:
@@ -2215,14 +2394,12 @@ class DesktopCompanionController:
             language=self.config.language,
             window_title=window_title,
         )
-        if self.config.live_type_enabled and self.live_typer.has_active_text:
-            backspaces, insert_text = self.live_typer.plan_commit(final_text)
-            with self._inject_lock:
-                self._apply_live_replace_locked(backspaces, insert_text)
-        else:
-            self.live_typer.reset()
-            with self._inject_lock:
-                self.injector.inject_text(final_text)
+        injected_ok = self._safe_inject_dictation(
+            final_text,
+            source="phone",
+            window_title=window_title,
+            use_live_typer=True,
+        )
         if self.config.domain_context_enabled:
             self.context_window.record(final_text, window_title=window_title)
         self.usage_stats.record_utterance(
@@ -2232,10 +2409,11 @@ class DesktopCompanionController:
             ai_edited=ai_edited,
         )
         logger.info(
-            "Phone dictation (%s): action=text chars=%d ai_edited=%s",
+            "Phone dictation (%s): action=text chars=%d ai_edited=%s focused=%s",
             self.phone_transport or "remote",
             len(final_text),
             ai_edited,
+            injected_ok,
         )
         with self._lock:
             self._cancel_phone_finish_timer_locked()
@@ -2249,10 +2427,21 @@ class DesktopCompanionController:
             self._phone_session.update_status("idle")
         self._emit(
             current_state,
-            message=final_text,
+            message=(
+                final_text
+                if injected_ok
+                else "⚠️ Chưa chọn ô gõ — Đã lưu Lịch sử & chép Clipboard!"
+            ),
             last_transcript=final_text,
         )
-        return {"action": "text", "text": final_text, "ai_edited": ai_edited}
+        res_payload: dict[str, Any] = {
+            "action": "text",
+            "text": final_text,
+            "ai_edited": ai_edited,
+        }
+        if not injected_ok:
+            res_payload["saved_fallback"] = True
+        return res_payload
 
     def inject_remote_command(self, command_name: str) -> dict[str, Any]:
         """Execute a named voice command sent over BT/LAN."""

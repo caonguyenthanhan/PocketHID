@@ -442,6 +442,18 @@ class DesktopLanServer:
                         self._send_json(HTTPStatus.OK, {"ok": True})
                     return
 
+                if route == "/glossary":
+                    glossary_fn = getattr(target, "get_glossary_sync_payload", None)
+                    if not callable(glossary_fn):
+                        self._send_json(
+                            HTTPStatus.NOT_IMPLEMENTED,
+                            {"ok": False, "error": "glossary_unsupported"},
+                        )
+                        return
+                    payload = glossary_fn()
+                    self._send_json(HTTPStatus.OK, {"ok": True, **payload})
+                    return
+
                 if route == "/phone/poll":
                     query = parse_qs(parsed_url.query)
                     timeout_s = DEFAULT_POLL_TIMEOUT_SECONDS
@@ -677,6 +689,32 @@ class DesktopLanServer:
                     dismiss_fn = getattr(target, "dismiss_pending_agent_action", None)
                     dismissed = bool(dismiss_fn()) if callable(dismiss_fn) else False
                     self._send_json(HTTPStatus.OK, {"ok": True, "dismissed": dismissed})
+                    return
+
+                if route == "/glossary":
+                    ok, body = self._read_json_body(required=True)
+                    if not ok or body is None:
+                        return
+                    merge_fn = getattr(target, "merge_glossary_sync", None)
+                    if not callable(merge_fn):
+                        self._send_json(
+                            HTTPStatus.NOT_IMPLEMENTED,
+                            {"ok": False, "error": "glossary_unsupported"},
+                        )
+                        return
+                    try:
+                        result = merge_fn(body)
+                    except (ValueError, TypeError) as exc:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {
+                                "ok": False,
+                                "error": "invalid_glossary",
+                                "detail": str(exc),
+                            },
+                        )
+                        return
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
                     return
 
                 if route == "/mouse":

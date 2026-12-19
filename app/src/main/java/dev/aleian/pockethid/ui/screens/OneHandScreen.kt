@@ -2,6 +2,7 @@ package dev.aleian.pockethid.ui.screens
 
 import android.Manifest
 import android.os.Build
+import android.speech.SpeechRecognizer
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -93,6 +94,7 @@ import dev.aleian.pockethid.mapping.TextInjector
 import dev.aleian.pockethid.mapping.VoiceAgentHidFallback
 import dev.aleian.pockethid.model.AppLanguage
 import dev.aleian.pockethid.model.ConnectionState
+import dev.aleian.pockethid.model.GlossarySyncHelper
 import dev.aleian.pockethid.model.HidConstants
 import dev.aleian.pockethid.model.PocketStrings
 import dev.aleian.pockethid.model.SettingsRepository
@@ -201,6 +203,8 @@ fun OneHandScreen(
     var isDeskMicArmed by rememberSaveable { mutableStateOf(false) }
     var isDeskMicSessionActive by remember { mutableStateOf(false) }
     var localVoiceMode by remember { mutableStateOf("dictation") }
+    var isManualLocalDictation by remember { mutableStateOf(false) }
+    var isSilentManualRestart by remember { mutableStateOf(false) }
     var pendingLocalAgentAfterPermission by remember { mutableStateOf(false) }
     var deskMicStatusError by remember { mutableStateOf<String?>(null) }
     var deskMicSetupWarning by remember { mutableStateOf(false) }
@@ -212,11 +216,26 @@ fun OneHandScreen(
     var lastObservedPartial by remember { mutableStateOf("") }
 
     fun effectiveLocalSilenceTimeoutMs(mode: String, configuredMs: Int): Long {
-        val clamped = configuredMs.coerceIn(
-            SettingsRepository.MIN_VOICE_SILENCE_TIMEOUT_MS,
-            SettingsRepository.MAX_VOICE_SILENCE_TIMEOUT_MS
-        ).toLong()
-        return if (mode.equals("agent", ignoreCase = true)) minOf(clamped, 1_100L) else clamped
+        val clamped = SettingsRepository.clampVoiceSilenceTimeoutMs(configuredMs)
+        return when {
+            mode.equals("agent", ignoreCase = true) -> {
+                if (clamped == SettingsRepository.VOICE_SILENCE_MANUAL_MS) 1_100L
+                else minOf(clamped.toLong(), 1_100L)
+            }
+            clamped == SettingsRepository.VOICE_SILENCE_MANUAL_MS -> 5_000L
+            else -> clamped.toLong()
+        }
+    }
+
+    fun startLocalDictation() {
+        localVoiceMode = "dictation"
+        isManualLocalDictation = (settings.voiceSilenceTimeoutMs == SettingsRepository.VOICE_SILENCE_MANUAL_MS)
+        isSilentManualRestart = false
+        val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
+        voiceController.startListening(
+            langCode,
+            effectiveLocalSilenceTimeoutMs("dictation", settings.voiceSilenceTimeoutMs)
+        )
     }
 
     val isLanBridgeReady = settings.desktopBridgeEnabled &&
@@ -280,6 +299,8 @@ fun OneHandScreen(
                     HidDeviceService.triggerAgentStart(context)
                 } else {
                     localVoiceMode = "agent"
+                    isManualLocalDictation = false
+                    isSilentManualRestart = false
                     val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
                     voiceController.startListening(
                         langCode,
@@ -287,12 +308,7 @@ fun OneHandScreen(
                     )
                 }
             } else {
-                localVoiceMode = "dictation"
-                val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
-                voiceController.startListening(
-                    langCode,
-                    effectiveLocalSilenceTimeoutMs("dictation", settings.voiceSilenceTimeoutMs)
-                )
+                startLocalDictation()
             }
         } else {
             pendingBtMicPermissionOnly = false
@@ -362,6 +378,9 @@ fun OneHandScreen(
                         deskMicStatusError = null
                         isDeskMicSessionActive = true
                         localVoiceMode = cmd.mode
+                        isManualLocalDictation = (cmd.mode == "dictation" &&
+                            SettingsRepository.settings.value.voiceSilenceTimeoutMs == SettingsRepository.VOICE_SILENCE_MANUAL_MS)
+                        isSilentManualRestart = false
                         lastPartialSentText = ""
                         val currentSettings = SettingsRepository.settings.value
                         val locale = when (cmd.language.lowercase(Locale.ROOT)) {
@@ -409,6 +428,8 @@ fun OneHandScreen(
                     }
                     PhonePollCommand.FinishVoice -> {
                         deskMicStatusError = null
+                        isManualLocalDictation = false
+                        isSilentManualRestart = false
                         withContext(Dispatchers.Main.immediate) {
                             voiceController.finishListening()
                         }
@@ -427,6 +448,8 @@ fun OneHandScreen(
                     }
                     PhonePollCommand.CancelVoice, PhonePollCommand.StopVoice -> {
                         deskMicStatusError = null
+                        isManualLocalDictation = false
+                        isSilentManualRestart = false
                         isDeskMicSessionActive = false
                         withContext(Dispatchers.Main.immediate) {
                             voiceController.cancel()
@@ -472,6 +495,10 @@ fun OneHandScreen(
 
     LaunchedEffect(voiceState, localVoiceMode, settings.voiceSilenceTimeoutMs) {
         if (voiceState != VoiceState.LISTENING) return@LaunchedEffect
+        val isManualDictation = localVoiceMode.equals("dictation", ignoreCase = true) &&
+            SettingsRepository.clampVoiceSilenceTimeoutMs(settings.voiceSilenceTimeoutMs) ==
+            SettingsRepository.VOICE_SILENCE_MANUAL_MS
+        if (isManualDictation) return@LaunchedEffect
         val timeoutMs = effectiveLocalSilenceTimeoutMs(localVoiceMode, settings.voiceSilenceTimeoutMs)
         while (isActive && voiceController.state.value == VoiceState.LISTENING) {
             delay(150L)
@@ -545,8 +572,10 @@ fun OneHandScreen(
         when (voiceState) {
             VoiceState.LISTENING -> {
                 if (isDeskMicSessionActive) {
-                    triggerFeedback(PocketStrings.oneHandDeskMicListening(currentLang), isLightHaptic = false)
-                } else {
+                    if (!isSilentManualRestart) {
+                        triggerFeedback(PocketStrings.oneHandDeskMicListening(currentLang), isLightHaptic = false)
+                    }
+                } else if (!isSilentManualRestart) {
                     dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.VOICE_LISTENING_STARTED)
                     triggerFeedback(if (isVi) "Đang nghe..." else "Listening...")
                 }
@@ -569,8 +598,17 @@ fun OneHandScreen(
                 val text = voiceController.transcript.value.trim()
                 val wasDeskMicSession = isDeskMicSessionActive
                 val finishedMode = localVoiceMode
-                isDeskMicSessionActive = false
-                localVoiceMode = "dictation"
+                val shouldRestartManual = isManualLocalDictation &&
+                    finishedMode == "dictation" &&
+                    !wasDeskMicSession &&
+                    SettingsRepository.clampVoiceSilenceTimeoutMs(currentSettings.voiceSilenceTimeoutMs) ==
+                    SettingsRepository.VOICE_SILENCE_MANUAL_MS
+                if (!shouldRestartManual) {
+                    isDeskMicSessionActive = false
+                    localVoiceMode = "dictation"
+                    isManualLocalDictation = false
+                    isSilentManualRestart = false
+                }
                 voiceController.cancel()
                 if (text.isNotBlank()) {
                     UsageStatsStore.recordVoiceUtterance(
@@ -663,15 +701,20 @@ fun OneHandScreen(
                                 }
                                 is BridgeResult.Failure -> {
                                     if (btReady && transport != null) {
+                                        val aliased = GlossarySyncHelper.applyAliases(
+                                            text = text,
+                                            aliases = GlossarySyncHelper.parseAliases(currentSettings.glossaryAliases),
+                                            enabled = currentSettings.glossaryEnabled
+                                        )
                                         val formatted = TextInjector.formatDictationText(
-                                            rawText = text,
+                                            rawText = aliased,
                                             appendTrailingSpace = currentSettings.voiceAppendTrailingSpace,
                                             applyInlinePunctuation = currentSettings.voiceInlinePunctuation
                                         )
                                         if (formatted.isNotEmpty()) {
                                             TextInjector.injectText(formatted, transport, currentSettings.pasteDelayMs)
                                         }
-                                        triggerFeedback(text.take(28))
+                                        triggerFeedback(formatted.take(28))
                                     } else {
                                         triggerFeedback(PocketStrings.oneHandVoiceLanFailed(currentLang, res.reason))
                                     }
@@ -687,15 +730,20 @@ fun OneHandScreen(
                                 }
                             }
                         } else if (btReady && transport != null) {
+                            val aliased = GlossarySyncHelper.applyAliases(
+                                text = text,
+                                aliases = GlossarySyncHelper.parseAliases(currentSettings.glossaryAliases),
+                                enabled = currentSettings.glossaryEnabled
+                            )
                             val formatted = TextInjector.formatDictationText(
-                                rawText = text,
+                                rawText = aliased,
                                 appendTrailingSpace = currentSettings.voiceAppendTrailingSpace,
                                 applyInlinePunctuation = currentSettings.voiceInlinePunctuation
                             )
                             if (formatted.isNotEmpty()) {
                                 TextInjector.injectText(formatted, transport, currentSettings.pasteDelayMs)
                             }
-                            triggerFeedback(text.take(28))
+                            triggerFeedback(formatted.take(28))
                         } else {
                             triggerFeedback(PocketStrings.noHostConnectedPrompt(currentLang))
                         }
@@ -710,8 +758,62 @@ fun OneHandScreen(
                         )
                     }
                 }
+                if (shouldRestartManual) {
+                    scope.launch {
+                        delay(120L)
+                        if (isManualLocalDictation && localVoiceMode == "dictation") {
+                            isSilentManualRestart = true
+                            val langCode = if (SettingsRepository.settings.value.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
+                            voiceController.startListening(langCode, 5_000L)
+                        }
+                    }
+                }
             }
             VoiceState.ERROR -> {
+                val lastErrCode = voiceController.lastErrorCode
+                val pendingText = voiceController.partialTranscript.value.trim()
+                    .ifBlank { voiceController.transcript.value.trim() }
+                val isBenignNoSpeech = lastErrCode == SpeechRecognizer.ERROR_NO_MATCH ||
+                    lastErrCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                if (isManualLocalDictation && localVoiceMode == "dictation" && !isDeskMicSessionActive && isBenignNoSpeech) {
+                    voiceController.cancel()
+                    if (pendingText.isNotBlank()) {
+                        val btReady = connectionState is ConnectionState.Connected || transport?.isConnected == true
+                        scope.launch {
+                            val sentViaBtRfcomm = if (BluetoothVoiceBridge.isConnected) {
+                                BluetoothVoiceBridge.sendUnicodeText(text = pendingText, autoCommands = true)
+                            } else {
+                                false
+                            }
+                            if (!sentViaBtRfcomm && btReady && transport != null) {
+                                val aliased = GlossarySyncHelper.applyAliases(
+                                    text = pendingText,
+                                    aliases = GlossarySyncHelper.parseAliases(currentSettings.glossaryAliases),
+                                    enabled = currentSettings.glossaryEnabled
+                                )
+                                val formatted = TextInjector.formatDictationText(
+                                    rawText = aliased,
+                                    appendTrailingSpace = currentSettings.voiceAppendTrailingSpace,
+                                    applyInlinePunctuation = currentSettings.voiceInlinePunctuation
+                                )
+                                if (formatted.isNotEmpty()) {
+                                    TextInjector.injectText(formatted, transport, currentSettings.pasteDelayMs)
+                                }
+                            }
+                        }
+                    }
+                    scope.launch {
+                        delay(120L)
+                        if (isManualLocalDictation && localVoiceMode == "dictation") {
+                            isSilentManualRestart = true
+                            val langCode = if (SettingsRepository.settings.value.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
+                            voiceController.startListening(langCode, 5_000L)
+                        }
+                    }
+                    return@LaunchedEffect
+                }
+                isManualLocalDictation = false
+                isSilentManualRestart = false
                 dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.VOICE_ERROR)
                 dev.aleian.pockethid.haptic.HapticFeedbackManager.play(dev.aleian.pockethid.haptic.HapticEvent.ERROR)
                 val msg = if (!voicePlatform.checkAudioPermission()) {
@@ -738,6 +840,8 @@ fun OneHandScreen(
                 }
             }
             VoiceState.UNAVAILABLE -> {
+                isManualLocalDictation = false
+                isSilentManualRestart = false
                 triggerFeedback(if (isVi) "Giọng nói không khả dụng" else "Voice unavailable")
                 if (isDeskMicArmed && isDeskMicSessionActive && lanConfigValid) {
                     isDeskMicSessionActive = false
@@ -753,6 +857,47 @@ fun OneHandScreen(
                 }
             }
             VoiceState.IDLE -> {
+                val lastErrCode = voiceController.lastErrorCode
+                val isBenignNoSpeech = lastErrCode == SpeechRecognizer.ERROR_NO_MATCH ||
+                    lastErrCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                if (isManualLocalDictation && localVoiceMode == "dictation" && !isDeskMicSessionActive && isBenignNoSpeech) {
+                    val pendingText = voiceController.partialTranscript.value.trim()
+                        .ifBlank { voiceController.transcript.value.trim() }
+                    if (pendingText.isNotBlank()) {
+                        val btReady = connectionState is ConnectionState.Connected || transport?.isConnected == true
+                        scope.launch {
+                            val sentViaBtRfcomm = if (BluetoothVoiceBridge.isConnected) {
+                                BluetoothVoiceBridge.sendUnicodeText(text = pendingText, autoCommands = true)
+                            } else {
+                                false
+                            }
+                            if (!sentViaBtRfcomm && btReady && transport != null) {
+                                val aliased = GlossarySyncHelper.applyAliases(
+                                    text = pendingText,
+                                    aliases = GlossarySyncHelper.parseAliases(currentSettings.glossaryAliases),
+                                    enabled = currentSettings.glossaryEnabled
+                                )
+                                val formatted = TextInjector.formatDictationText(
+                                    rawText = aliased,
+                                    appendTrailingSpace = currentSettings.voiceAppendTrailingSpace,
+                                    applyInlinePunctuation = currentSettings.voiceInlinePunctuation
+                                )
+                                if (formatted.isNotEmpty()) {
+                                    TextInjector.injectText(formatted, transport, currentSettings.pasteDelayMs)
+                                }
+                            }
+                        }
+                    }
+                    scope.launch {
+                        delay(120L)
+                        if (isManualLocalDictation && localVoiceMode == "dictation") {
+                            isSilentManualRestart = true
+                            val langCode = if (SettingsRepository.settings.value.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
+                            voiceController.startListening(langCode, 5_000L)
+                        }
+                    }
+                    return@LaunchedEffect
+                }
                 if (isDeskMicArmed && isDeskMicSessionActive && lanConfigValid) {
                     isDeskMicSessionActive = false
                     scope.launch {
@@ -1431,6 +1576,8 @@ fun OneHandScreen(
                                 if (isServiceBtVoiceActive) {
                                     HidDeviceService.triggerVoiceFinish(context)
                                 } else {
+                                    isManualLocalDictation = false
+                                    isSilentManualRestart = false
                                     voiceController.finishListening()
                                     scope.launch {
                                         delay(1_200L)
@@ -1474,6 +1621,8 @@ fun OneHandScreen(
                                 if (isServiceBtVoiceActive) {
                                     HidDeviceService.triggerVoiceCancel(context)
                                 } else {
+                                    isManualLocalDictation = false
+                                    isSilentManualRestart = false
                                     localVoiceMode = "dictation"
                                     voiceController.cancel()
                                 }
@@ -1568,12 +1717,7 @@ fun OneHandScreen(
                                 } else if (isBtVoiceBridgeConnected) {
                                     HidDeviceService.triggerVoiceStart(context)
                                 } else {
-                                    localVoiceMode = "dictation"
-                                    val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
-                                    voiceController.startListening(
-                                        langCode,
-                                        effectiveLocalSilenceTimeoutMs("dictation", settings.voiceSilenceTimeoutMs)
-                                    )
+                                    startLocalDictation()
                                 }
                             }
                             .padding(horizontal = 8.dp, vertical = 10.dp),
@@ -1616,6 +1760,8 @@ fun OneHandScreen(
                                     HidDeviceService.triggerAgentStart(context)
                                 } else {
                                     localVoiceMode = "agent"
+                                    isManualLocalDictation = false
+                                    isSilentManualRestart = false
                                     val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
                                     voiceController.startListening(
                                         langCode,

@@ -245,8 +245,27 @@ class PocketStringsTest {
             "a11yBack" to { PocketStrings.a11yBack(it) },
             "a11ySelectSettingsTab" to { PocketStrings.a11ySelectSettingsTab(it, "Essentials") },
             "a11yToggleSectionExpanded" to { PocketStrings.a11yToggleSection(it, "Mouse", true) },
-            "a11yToggleSectionCollapsed" to { PocketStrings.a11yToggleSection(it, "Mouse", false) }
+            "a11yToggleSectionCollapsed" to { PocketStrings.a11yToggleSection(it, "Mouse", false) },
+            // v2.4.0 Manual Stop Mode & Personal Glossary Sync
+            "settingsVoiceSilenceManual" to { PocketStrings.settingsVoiceSilenceManual(it) },
+            "settingsVoiceSilenceManualSub" to { PocketStrings.settingsVoiceSilenceManualSub(it) },
+            "settingsVoiceSilenceManualHint" to { PocketStrings.settingsVoiceSilenceManualHint(it) },
+            "settingsGlossaryCardTitle" to { PocketStrings.settingsGlossaryCardTitle(it) },
+            "settingsGlossarySummary" to { PocketStrings.settingsGlossarySummary(it, 3, 5) },
+            "settingsGlossaryEnableTitle" to { PocketStrings.settingsGlossaryEnableTitle(it) },
+            "settingsGlossaryEnableDesc" to { PocketStrings.settingsGlossaryEnableDesc(it) },
+            "settingsDomainContextEnableTitle" to { PocketStrings.settingsDomainContextEnableTitle(it) },
+            "settingsDomainContextEnableDesc" to { PocketStrings.settingsDomainContextEnableDesc(it) },
+            "settingsGlossaryKeywordsLabel" to { PocketStrings.settingsGlossaryKeywordsLabel(it) },
+            "settingsGlossaryAliasesLabel" to { PocketStrings.settingsGlossaryAliasesLabel(it) },
+            "settingsGlossarySyncHint" to { PocketStrings.settingsGlossarySyncHint(it) },
+            "settingsGlossaryLastUpdated" to { PocketStrings.settingsGlossaryLastUpdated(it, "2026-12-19 22:00") }
         )
+
+        for (lang in AppLanguage.entries) {
+            assertTrue(PocketStrings.settingsGlossaryKeywordsPlaceholder(lang).isNotBlank())
+            assertTrue(PocketStrings.settingsGlossaryAliasesPlaceholder(lang).isNotBlank())
+        }
 
         for ((name, evaluator) in stringEvaluators) {
             val en = evaluator(AppLanguage.ENGLISH)
@@ -299,6 +318,9 @@ class PocketStringsTest {
                 PocketStrings.a11yToggleSection(lang, "Gamepad", true),
                 PocketStrings.a11yToggleSection(lang, "Gamepad", false)
             )
+            assertTrue(PocketStrings.settingsGlossarySummary(lang, 7, 12).contains("7"))
+            assertTrue(PocketStrings.settingsGlossarySummary(lang, 7, 12).contains("12"))
+            assertTrue(PocketStrings.settingsGlossaryLastUpdated(lang, "2026-12-19 22:30").contains("2026-12-19 22:30"))
         }
     }
 }

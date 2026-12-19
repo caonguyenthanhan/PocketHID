@@ -173,6 +173,11 @@ def test_bt_server_end_to_end_framing_push_and_disconnect() -> None:
         initial_telem = _read_json_line(phone)
         assert initial_telem["cmd"] == "pc_telemetry"
         assert "app_ram_mb" in initial_telem
+        initial_glossary = _read_json_line(phone)
+        assert initial_glossary["cmd"] == "sync_glossary"
+        assert "user_keywords" in initial_glossary
+        assert "user_aliases" in initial_glossary
+        assert "updated_at" in initial_glossary
         st = controller.get_status()
         assert st["phone_connected"] is True
         assert st["phone_transport"] == "bluetooth"

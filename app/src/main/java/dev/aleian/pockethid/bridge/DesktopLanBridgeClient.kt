@@ -1,5 +1,7 @@
 package dev.aleian.pockethid.bridge
 
+import dev.aleian.pockethid.model.GlossarySyncHelper
+import dev.aleian.pockethid.model.GlossarySyncPayload
 import dev.aleian.pockethid.stats.PhoneTelemetrySnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +63,7 @@ object DesktopLanBridgeClient {
     private const val CONNECT_TIMEOUT_MS: Int = 2_000
     private const val READ_TIMEOUT_MS: Int = 2_000
     private const val MAX_RESPONSE_BYTES: Int = 4_096
+    private const val MAX_GLOSSARY_RESPONSE_BYTES: Int = 65_536
 
     /**
      * Returns true ONLY if [rawHost] is a strictly valid local/private LAN host:
@@ -388,6 +391,56 @@ object DesktopLanBridgeClient {
     }
 
     /**
+     * Fetches the PC Desktop Companion's current glossary & context (`GET /glossary`).
+     */
+    suspend fun fetchGlossary(
+        host: String,
+        port: Int,
+        token: String
+    ): GlossarySyncPayload? {
+        return when (
+            val result = executeRequest(
+                host = host,
+                port = port,
+                token = token,
+                method = "GET",
+                path = "/glossary",
+                jsonBody = null,
+                maxResponseBytes = MAX_GLOSSARY_RESPONSE_BYTES
+            )
+        ) {
+            is BridgeResult.Success -> GlossarySyncHelper.parseSyncFrame(result.message, requireCmd = false)
+            is BridgeResult.Failure -> null
+        }
+    }
+
+    /**
+     * Sends the phone's glossary payload to PC (`POST /glossary`) for Last-Write-Wins merge.
+     * Returns the authoritative merged payload from PC, or `null` on failure.
+     */
+    suspend fun syncGlossary(
+        host: String,
+        port: Int,
+        token: String,
+        payload: GlossarySyncPayload
+    ): GlossarySyncPayload? {
+        return when (
+            val result = executeRequest(
+                host = host,
+                port = port,
+                token = token,
+                method = "POST",
+                path = "/glossary",
+                jsonBody = GlossarySyncHelper.buildJsonPayload(payload),
+                maxResponseBytes = MAX_GLOSSARY_RESPONSE_BYTES
+            )
+        ) {
+            is BridgeResult.Success -> GlossarySyncHelper.parseSyncFrame(result.message, requireCmd = false)
+            is BridgeResult.Failure -> null
+        }
+    }
+
+    /**
      * Broadcasts a local-LAN UDP discovery probe on [discoveryPort] and collects valid
      * PocketHID Desktop Companion replies for up to [timeoutMs].
      * Strictly filters sender IPs through [isAllowedLocalHost] and deduplicates by `host:port`.
@@ -481,7 +534,8 @@ object DesktopLanBridgeClient {
         method: String,
         path: String,
         jsonBody: String?,
-        readTimeoutMs: Int = READ_TIMEOUT_MS
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+        maxResponseBytes: Int = MAX_RESPONSE_BYTES
     ): BridgeResult = withContext(Dispatchers.IO) {
         val configError = validateConfig(host, port, token)
         if (configError != null) {
@@ -534,7 +588,7 @@ object DesktopLanBridgeClient {
             } else {
                 conn.errorStream
             }
-            val responseText = readBoundedUtf8(responseStream).trim()
+            val responseText = readBoundedUtf8(responseStream, maxResponseBytes).trim()
 
             if (statusCode in 200..299) {
                 BridgeResult.Success(responseText.ifBlank { "OK" })
@@ -739,12 +793,12 @@ object DesktopLanBridgeClient {
         return null
     }
 
-    private fun readBoundedUtf8(stream: InputStream?): String {
+    private fun readBoundedUtf8(stream: InputStream?, maxBytes: Int = MAX_RESPONSE_BYTES): String {
         if (stream == null) return ""
         return stream.use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(1024)
-            var remaining = MAX_RESPONSE_BYTES
+            var remaining = maxBytes
             while (remaining > 0) {
                 val read = input.read(buffer, 0, minOf(buffer.size, remaining))
                 if (read <= 0) break

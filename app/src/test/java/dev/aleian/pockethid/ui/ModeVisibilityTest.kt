@@ -92,11 +92,23 @@ class ModeVisibilityTest {
         val prefs = FakePrefs.createFakePrefs()
         SettingsRepository.init(prefs)
 
-        // Defaults
-        assertEquals(1500, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+        // Defaults: 0 = Manual (Never auto-stop!)
+        assertEquals(0, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
         assertTrue(SettingsRepository.settings.value.voiceContinuousDictation)
 
-        // Clamp below minimum (800) and above maximum (5000)
+        // 0 is explicitly valid and NOT clamped to 800
+        SettingsRepository.updateSettings(
+            SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = 0)
+        )
+        assertEquals(0, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+
+        // Negative values normalize to 0 (manual mode)
+        SettingsRepository.updateSettings(
+            SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = -500)
+        )
+        assertEquals(0, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+
+        // Non-zero values clamp to 800..10000
         SettingsRepository.updateSettings(
             SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = 200, voiceContinuousDictation = false)
         )
@@ -104,16 +116,77 @@ class ModeVisibilityTest {
         assertFalse(SettingsRepository.settings.value.voiceContinuousDictation)
 
         SettingsRepository.updateSettings(
-            SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = 9999)
+            SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = 15000)
         )
-        assertEquals(5000, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+        assertEquals(10000, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
 
-        // Persist valid preset (2600ms) and reload from SharedPreferences
+        // Persist valid presets (1500, 3000, 5000, 0) and reload from SharedPreferences
+        for (preset in listOf(1500, 3000, 5000, 0)) {
+            SettingsRepository.updateSettings(
+                SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = preset)
+            )
+            SettingsRepository.init(prefs)
+            assertEquals(preset, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+        }
+    }
+
+    @Test
+    fun testGlossarySettingsPersistenceAndLastWriteWinsSync() {
+        val prefs = FakePrefs.createFakePrefs()
+        SettingsRepository.init(prefs)
+
+        assertTrue(SettingsRepository.settings.value.glossaryEnabled)
+        assertTrue(SettingsRepository.settings.value.domainContextEnabled)
+        assertEquals("", SettingsRepository.settings.value.glossaryKeywords)
+        assertEquals("", SettingsRepository.settings.value.glossaryAliases)
+        assertEquals(0L, SettingsRepository.settings.value.glossaryUpdatedAtSec)
+
         SettingsRepository.updateSettings(
-            SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = 2600, voiceContinuousDictation = false)
+            SettingsRepository.settings.value.copy(
+                glossaryEnabled = false,
+                domainContextEnabled = true,
+                glossaryKeywords = "Tiny LLM, Context Window",
+                glossaryAliases = "tia libya = Tiny LLM",
+                glossaryUpdatedAtSec = 1766150000L
+            )
         )
         SettingsRepository.init(prefs)
-        assertEquals(2600, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
-        assertFalse(SettingsRepository.settings.value.voiceContinuousDictation)
+        val reloaded = SettingsRepository.settings.value
+        assertFalse(reloaded.glossaryEnabled)
+        assertTrue(reloaded.domainContextEnabled)
+        assertEquals("Tiny LLM, Context Window", reloaded.glossaryKeywords)
+        assertEquals("tia libya = Tiny LLM", reloaded.glossaryAliases)
+        assertEquals(1766150000L, reloaded.glossaryUpdatedAtSec)
+
+        // Older incoming payload is ignored
+        val olderApplied = SettingsRepository.applyGlossarySync(
+            dev.aleian.pockethid.model.GlossarySyncPayload(
+                glossaryEnabled = true,
+                domainContextEnabled = false,
+                userKeywords = listOf("Old"),
+                userAliases = mapOf("old" to "new"),
+                updatedAt = 1766149999L
+            )
+        )
+        assertFalse(olderApplied)
+        assertEquals(1766150000L, SettingsRepository.settings.value.glossaryUpdatedAtSec)
+
+        // Newer incoming payload wins and persists
+        val newerApplied = SettingsRepository.applyGlossarySync(
+            dev.aleian.pockethid.model.GlossarySyncPayload(
+                glossaryEnabled = true,
+                domainContextEnabled = false,
+                userKeywords = listOf("PSCAD", "TRV"),
+                userAliases = mapOf("bị up a" to "PWA"),
+                updatedAt = 1766150500L
+            )
+        )
+        assertTrue(newerApplied)
+        SettingsRepository.init(prefs)
+        assertTrue(SettingsRepository.settings.value.glossaryEnabled)
+        assertFalse(SettingsRepository.settings.value.domainContextEnabled)
+        assertEquals("PSCAD, TRV", SettingsRepository.settings.value.glossaryKeywords)
+        assertEquals("bị up a = PWA", SettingsRepository.settings.value.glossaryAliases)
+        assertEquals(1766150500L, SettingsRepository.settings.value.glossaryUpdatedAtSec)
     }
 }

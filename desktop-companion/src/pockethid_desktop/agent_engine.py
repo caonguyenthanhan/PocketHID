@@ -105,6 +105,13 @@ _LEADING_FILLERS_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 
+_TONELESS_LEADING_FILLERS_RE = re.compile(
+    r"^(?:hay|lam\s+on|giup\s+toi|giup\s+minh|vui\s+long|toi\s+muon|minh\s+muon|"
+    r"cho\s+toi|cho\s+minh|bam\s+to\s+hop\s+phim|nhan\s+to\s+hop\s+phim|"
+    r"bam\s+phim|nhan\s+phim|go\s+phim|bam|nhan|mo\s+phim|mo|please|press|hit|run|open)\s+",
+    re.IGNORECASE,
+)
+
 # Tier-Red hard-blocked destructive/system keywords
 _RED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
@@ -121,6 +128,25 @@ _RED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(r"(?<!\w)(?:regedit|registry\s+editor|chạy\s+powershell|mở\s+powershell|mở\s+cmd)(?!\w)", re.IGNORECASE),
+        "Chặn tự mở công cụ quản trị/shell hệ thống.",
+    ),
+)
+
+_TONELESS_RED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"(?<!\w)(?:tat\s+may|tat\s+nguon|shutdown|power\s*off)(?!\w)"),
+        "Chặn thao tác tắt máy để bảo vệ dữ liệu.",
+    ),
+    (
+        re.compile(r"(?<!\w)(?:khoi\s+dong\s+lai|restart|reboot)(?!\w)"),
+        "Chặn thao tác khởi động lại máy tính.",
+    ),
+    (
+        re.compile(r"(?<!\w)(?:format\s+o|dinh\s+dang\s+o|xoa\s+o\s+dia|rm\s+-rf|del\s+/s|rd\s+/s)(?!\w)"),
+        "Chặn lệnh xóa/định dạng hệ thống nguy hiểm.",
+    ),
+    (
+        re.compile(r"(?<!\w)(?:regedit|registry\s+editor|chay\s+powershell|mo\s+powershell|mo\s+cmd)(?!\w)"),
         "Chặn tự mở công cụ quản trị/shell hệ thống.",
     ),
 )
@@ -234,30 +260,48 @@ _INTENT_TABLE: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
     "bộ nhớ tạm": ((("win", "v"), "Lịch sử Clipboard"),),
     "lịch sử sao chép": ((("win", "v"), "Lịch sử Clipboard"),),
     "sao chép": ((("ctrl", "c"), "Sao chép"),),
+    "chép": ((("ctrl", "c"), "Sao chép"),),
     "copy": ((("ctrl", "c"), "Sao chép"),),
     "cóp pi": ((("ctrl", "c"), "Sao chép"),),
+    "cóp y": ((("ctrl", "c"), "Sao chép"),),
     "cóp": ((("ctrl", "c"), "Sao chép"),),
     "dán": ((("ctrl", "v"), "Dán"),),
     "dán ra": ((("ctrl", "v"), "Dán"),),
     "dán vào": ((("ctrl", "v"), "Dán"),),
     "paste": ((("ctrl", "v"), "Dán"),),
+    "pết": ((("ctrl", "v"), "Dán"),),
     "dán không định dạng": ((("ctrl", "shift", "v"), "Dán văn bản thuần"),),
     "cắt": ((("ctrl", "x"), "Cắt"),),
+    "cắt bỏ": ((("ctrl", "x"), "Cắt"),),
     "cut": ((("ctrl", "x"), "Cắt"),),
     "hoàn tác": ((("ctrl", "z"), "Hoàn tác"),),
+    "thu hồi": ((("ctrl", "z"), "Hoàn tác"),),
+    "quay lại": ((("ctrl", "z"), "Hoàn tác"),),
     "quay lại thao tác": ((("ctrl", "z"), "Hoàn tác"),),
+    "lùi lại": ((("ctrl", "z"), "Hoàn tác"),),
+    "bỏ bước vừa rồi": ((("ctrl", "z"), "Hoàn tác"),),
     "undo": ((("ctrl", "z"), "Hoàn tác"),),
+    "hân đu": ((("ctrl", "z"), "Hoàn tác"),),
+    "ân đu": ((("ctrl", "z"), "Hoàn tác"),),
+    "ăn đu": ((("ctrl", "z"), "Hoàn tác"),),
+    "un đu": ((("ctrl", "z"), "Hoàn tác"),),
     "làm lại": ((("ctrl", "y"), "Làm lại"),),
+    "tiến tới": ((("ctrl", "y"), "Làm lại"),),
+    "khôi phục thao tác": ((("ctrl", "y"), "Làm lại"),),
     "redo": ((("ctrl", "y"), "Làm lại"),),
+    "rì đu": ((("ctrl", "y"), "Làm lại"),),
     "chọn tất cả": ((("ctrl", "a"), "Chọn tất cả"),),
     "chọn hết": ((("ctrl", "a"), "Chọn tất cả"),),
+    "chọn hát": ((("ctrl", "a"), "Chọn tất cả"),),
     "bôi đen tất cả": ((("ctrl", "a"), "Chọn tất cả"),),
     "bôi đen hết": ((("ctrl", "a"), "Chọn tất cả"),),
     "tô đen hết": ((("ctrl", "a"), "Chọn tất cả"),),
+    "tô đen tất cả": ((("ctrl", "a"), "Chọn tất cả"),),
     "select all": ((("ctrl", "a"), "Chọn tất cả"),),
     "lưu": ((("ctrl", "s"), "Lưu"),),
     "lưu lại": ((("ctrl", "s"), "Lưu"),),
     "lưu file": ((("ctrl", "s"), "Lưu"),),
+    "lưu tệp": ((("ctrl", "s"), "Lưu"),),
     "save": ((("ctrl", "s"), "Lưu"),),
     "tìm kiếm": ((("ctrl", "f"), "Tìm kiếm"),),
     "tìm trong trang": ((("ctrl", "f"), "Tìm kiếm"),),
@@ -266,10 +310,15 @@ _INTENT_TABLE: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
     "thay thế": ((("ctrl", "h"), "Tìm & Thay thế"),),
     "replace": ((("ctrl", "h"), "Tìm & Thay thế"),),
     "in đậm": ((("ctrl", "b"), "In đậm"),),
+    "chữ đậm": ((("ctrl", "b"), "In đậm"),),
+    "đậm": ((("ctrl", "b"), "In đậm"),),
     "bold": ((("ctrl", "b"), "In đậm"),),
     "in nghiêng": ((("ctrl", "i"), "In nghiêng"),),
+    "chữ nghiêng": ((("ctrl", "i"), "In nghiêng"),),
+    "nghiêng": ((("ctrl", "i"), "In nghiêng"),),
     "italic": ((("ctrl", "i"), "In nghiêng"),),
     "gạch chân": ((("ctrl", "u"), "Gạch chân"),),
+    "gạch dưới chữ": ((("ctrl", "u"), "Gạch chân"),),
     "underline": ((("ctrl", "u"), "Gạch chân"),),
     "xóa từ": ((("ctrl", "backspace"), "Xóa từ"),),
     "xoá từ": ((("ctrl", "backspace"), "Xóa từ"),),
@@ -674,10 +723,228 @@ _REPEATABLE_INTENT_KEYS: frozenset[str] = frozenset(
         "xóa từ", "xoá từ", "xóa từ phải", "xoá từ phải",
         "lên trang", "xuống trang", "page up", "page down", "pageup", "pagedown",
         "trái", "phải", "lên", "xuống", "sang trái", "sang phải", "đi lên", "đi xuống",
-        "chọn từ trái", "chọn từ phải", "hoàn tác", "undo", "làm lại", "redo",
+        "chọn từ trái", "chọn từ phải",
+        "hoàn tác", "thu hồi", "quay lại", "lùi lại", "bỏ bước vừa rồi",
+        "undo", "hân đu", "ân đu", "ăn đu", "un đu",
+        "làm lại", "tiến tới", "khôi phục thao tác", "redo", "rì đu",
         "phóng to", "zoom in", "thu nhỏ", "zoom out",
     }
 )
+
+
+def strip_vietnamese_tones(text: str) -> str:
+    """Strip Vietnamese diacritics and map ``đ/Đ -> d`` for phonetic matching.
+
+    Runs in < 1 ms with 0 MB extra RAM and is ONLY used for Agent command
+    matching (never modifies dictation text).
+    """
+    if not isinstance(text, str):
+        return ""
+    nfc = unicodedata.normalize("NFC", text)
+    nfd = unicodedata.normalize("NFD", nfc)
+    without_marks = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+    normalized_d = without_marks.replace("đ", "d").replace("Đ", "d")
+    stripped = _EDGE_PUNCT_RE.sub("", normalized_d.strip().lower())
+    return _MULTI_SPACE_RE.sub(" ", stripped)
+
+
+# Precomputed tone-insensitive tables (built directly from NFC tables to avoid drift)
+_TONELESS_INTENT_TABLE: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {}
+for _intent_key, _intent_val in _INTENT_TABLE.items():
+    _TONELESS_INTENT_TABLE.setdefault(strip_vietnamese_tones(_intent_key), _intent_val)
+
+_TONELESS_TEXT_INTENT_TABLE: dict[str, tuple[str, str]] = {}
+for _sym_key, _sym_val in _TEXT_INTENT_TABLE.items():
+    _TONELESS_TEXT_INTENT_TABLE.setdefault(strip_vietnamese_tones(_sym_key), _sym_val)
+
+_TONELESS_NUMBER_WORDS: dict[str, int] = {}
+for _num_key, _num_val in _NUMBER_WORDS.items():
+    _TONELESS_NUMBER_WORDS.setdefault(strip_vietnamese_tones(_num_key), _num_val)
+_TONELESS_NUM_ALT = "|".join(sorted(_TONELESS_NUMBER_WORDS.keys(), key=len, reverse=True))
+
+_TONELESS_REPEATABLE_INTENT_KEYS: frozenset[str] = frozenset(
+    strip_vietnamese_tones(k) for k in _REPEATABLE_INTENT_KEYS
+)
+
+_TONELESS_REPEATABLE_PATTERNS: tuple[tuple[re.Pattern[str], tuple[str, ...], str], ...] = (
+    (
+        re.compile(rf"^xuong\s+(?P<n>{_TONELESS_NUM_ALT})\s+hang$"),
+        ("enter",),
+        "Enter",
+    ),
+    (
+        re.compile(
+            rf"^(?:xuong|di\s+xuong|mui\s+ten\s+xuong|down)\s+(?P<n>{_TONELESS_NUM_ALT})(?:\s+(?:dong|lan|buoc|lines?|times?))?$"
+        ),
+        ("down",),
+        "Xuống",
+    ),
+    (
+        re.compile(
+            rf"^(?:len|di\s+len|mui\s+ten\s+len|up)\s+(?P<n>{_TONELESS_NUM_ALT})(?:\s+(?:dong|hang|lan|buoc|lines?|times?))?$"
+        ),
+        ("up",),
+        "Lên",
+    ),
+    (
+        re.compile(
+            rf"^(?:trai|sang\s+trai|qua\s+trai|mui\s+ten\s+trai|left)\s+(?P<n>{_TONELESS_NUM_ALT})(?:\s+(?:lan|buoc|ky\s+tu|chu|o|times?))?$"
+        ),
+        ("left",),
+        "Trái",
+    ),
+    (
+        re.compile(
+            rf"^(?:phai|sang\s+phai|qua\s+phai|mui\s+ten\s+phai|right)\s+(?P<n>{_TONELESS_NUM_ALT})(?:\s+(?:lan|buoc|ky\s+tu|chu|o|times?))?$"
+        ),
+        ("right",),
+        "Phải",
+    ),
+    (
+        re.compile(
+            rf"^(?:cach|cach\s+ra|khoang\s+cach|dau\s+cach|space)\s+(?P<n>{_TONELESS_NUM_ALT})(?:\s+(?:cai|lan|o|khoang|times?))?$"
+        ),
+        ("space",),
+        "Space",
+    ),
+    (
+        re.compile(
+            rf"^(?:xoa|xoa\s+lui)\s+(?P<n>{_TONELESS_NUM_ALT})\s+(?:ky\s+tu|chu\s+cai|chu|cai|lan|chars?|times?)$"
+        ),
+        ("backspace",),
+        "Backspace",
+    ),
+    (
+        re.compile(rf"^xoa\s+(?P<n>{_TONELESS_NUM_ALT})\s+(?:tu|words?)$"),
+        ("ctrl", "backspace"),
+        "Xóa từ",
+    ),
+    (
+        re.compile(rf"^xoa\s+(?P<n>{_TONELESS_NUM_ALT})\s+(?:tu\s+phai|tu\s+sau)$"),
+        ("ctrl", "delete"),
+        "Xóa từ phải",
+    ),
+    (
+        re.compile(
+            rf"^(?:xoa\s+phai|xoa\s+ky\s+tu\s+sau|delete)\s+(?P<n>{_TONELESS_NUM_ALT})(?:\s+(?:ky\s+tu|chu|cai|lan|times?))?$"
+        ),
+        ("delete",),
+        "Delete",
+    ),
+    (
+        re.compile(rf"^(?:chon|boi\s+den)\s+(?P<n>{_TONELESS_NUM_ALT})\s+tu\s+trai$"),
+        ("ctrl", "shift", "left"),
+        "Chọn từ trái",
+    ),
+    (
+        re.compile(rf"^(?:chon|boi\s+den)\s+(?P<n>{_TONELESS_NUM_ALT})\s+tu\s+phai$"),
+        ("ctrl", "shift", "right"),
+        "Chọn từ phải",
+    ),
+)
+
+_TONELESS_SUFFIX_REPEAT_RE = re.compile(
+    rf"^(?P<base>.+?)\s+(?P<n>{_TONELESS_NUM_ALT})\s+(?:lan|cai|buoc|times?)$"
+)
+
+# Multi-word tone-insensitive phonetic normalizations (ONLY used when >=1 modifier present)
+_TONELESS_PHONETIC_PHRASE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"(?<!\w)(?:phim\s+)?(?:(?:cua\s+so\s+)?(?:windows|window|win\s+do|uyn\s+do|uyn|win)|cua\s+so)(?!\w)"
+        ),
+        " win ",
+    ),
+    (
+        re.compile(
+            r"(?<!\w)(?:phim\s+)?(?:control|ctrl|can\s+trol|con\s+trol|can\s+tron|con\s+tron|con\s+tro|khon\s+tro|can\s+tren|can\s+toi|can\s+cho|con\s+cho)(?!\w)"
+        ),
+        " ctrl ",
+    ),
+    (re.compile(r"(?<!\w)(?:phim\s+)?(?:shift|sip|xip|sep)(?!\w)"), " shift "),
+    (re.compile(r"(?<!\w)(?:phim\s+)?(?:alt|an|on)(?!\w)"), " alt "),
+    (re.compile(r"(?<!\w)(?:ve\s+kep|ve\s+dup|dup\s+bo\s+liu|dap\s+liu)(?!\w)"), " w "),
+    (re.compile(r"(?<!\w)(?:e\s+ro|a\s+ro)(?!\w)"), " r "),
+    (re.compile(r"(?<!\w)(?:en\s+lo)(?!\w)"), " l "),
+    (re.compile(r"(?<!\w)(?:i\s+dai)(?!\w)"), " y "),
+    (re.compile(r"(?<!\w)(?:en\s+to)(?!\w)"), " enter "),
+    (re.compile(r"(?<!\w)(?:page\s+up|len\s+trang)(?!\w)"), " pageup "),
+    (re.compile(r"(?<!\w)(?:page\s+down|xuong\s+trang)(?!\w)"), " pagedown "),
+    (re.compile(r"(?<!\w)(?:print\s+screen|chup\s+man)(?!\w)"), " printscreen "),
+    (re.compile(r"(?<!\w)(?:dau\s+cong|cong)(?!\w)"), " plus "),
+    (re.compile(r"(?<!\w)(?:dau\s+tru|tru)(?!\w)"), " minus "),
+    (re.compile(r"(?<!\w)(?:dau\s+cham|cham)(?!\w)"), " period "),
+    (re.compile(r"(?<!\w)to\s+hop(?!\w)"), " "),
+    (re.compile(r"(?<!\w)(?:ep|f)\s*(1[0-2]|[1-9])(?!\w)"), r" f\1 "),
+)
+
+# Tone-insensitive single-token phonetic aliases for explicit hotkey chords
+_TONELESS_KEY_TOKENS: dict[str, str] = {
+    "ctrl": "ctrl",
+    "win": "win",
+    "alt": "alt",
+    "shift": "shift",
+    # Letters & Vietnamese STT homophones (toneless)
+    "a": "a", "ay": "a", "ai": "a",
+    "b": "b", "be": "b", "bi": "b",
+    "c": "c", "co": "c", "xe": "c", "xi": "c", "se": "c", "xo": "c", "xay": "c", "xai": "c",
+    "d": "d", "de": "d", "di": "d", "do": "d",
+    "e": "e",
+    "f": "f", "ep": "f", "fo": "f",
+    "g": "g", "gie": "g", "go": "g",
+    "h": "h", "hat": "h", "ho": "h",
+    "i": "i",
+    "j": "j",
+    "k": "k", "ca": "k", "kay": "k",
+    "l": "l", "eo": "l", "lo": "l",
+    "m": "m", "em": "m", "mo": "m",
+    "n": "n", "en": "n", "no": "n",
+    "o": "o",
+    "p": "p", "pe": "p", "pi": "p", "po": "p",
+    "q": "q", "quy": "q", "kiu": "q",
+    "r": "r", "ro": "r",
+    "s": "s", "et": "s", "es": "s", "xet": "s", "so": "s",
+    "t": "t", "te": "t", "ti": "t", "to": "t",
+    "u": "u",
+    "v": "v", "ve": "v", "vi": "v", "vo": "v", "vay": "v",
+    "w": "w", "dup": "w",
+    "x": "x", "ich": "x", "it": "x", "ech": "x",
+    "y": "y", "oai": "y",
+    "z": "z", "dat": "z", "giat": "z", "det": "z", "giet": "z", "zet": "z", "dep": "z", "ret": "z",
+    # Digits
+    "0": "0", "khong": "0",
+    "1": "1", "mot": "1",
+    "2": "2", "hai": "2",
+    "3": "3", "ba": "3",
+    "4": "4", "bon": "4",
+    "5": "5", "nam": "5",
+    "6": "6", "sau": "6",
+    "7": "7", "bay": "7",
+    "8": "8", "tam": "8",
+    "9": "9", "chin": "9",
+    # Special keys
+    "tab": "tab", "tap": "tab",
+    "enter": "enter",
+    "esc": "escape", "escape": "escape",
+    "space": "space", "cach": "space",
+    "backspace": "backspace",
+    "delete": "delete", "del": "delete", "deo": "delete",
+    "home": "home",
+    "end": "end",
+    "insert": "insert",
+    "pageup": "pageup",
+    "pagedown": "pagedown",
+    "left": "left", "trai": "left",
+    "right": "right", "phai": "right",
+    "up": "up", "len": "up",
+    "down": "down", "xuong": "down",
+    "printscreen": "printscreen",
+    "plus": "plus", "+": "plus",
+    "minus": "minus", "-": "minus",
+    "period": "period", ".": "period",
+    "comma": "comma", ",": "comma",
+    **{f"f{i}": f"f{i}" for i in range(1, 13)},
+}
 
 
 def _try_parse_repeatable_intent(phrase: str) -> list[AgentStep] | None:
@@ -719,11 +986,47 @@ def _strip_fillers(phrase: str) -> str:
     return cur
 
 
+def _try_parse_toneless_repeatable_intent(phrase: str) -> list[AgentStep] | None:
+    """Tone-insensitive fallback parser for repeatable Agent commands (1..10 repeats)."""
+    for pattern, keys, label in _TONELESS_REPEATABLE_PATTERNS:
+        m = pattern.match(phrase)
+        if m is not None:
+            count = _TONELESS_NUMBER_WORDS.get(m.group("n"), 1)
+            count = max(1, min(MAX_REPEAT_COUNT, count))
+            return [AgentStep(keys=keys, label=label, repeat=count)]
+
+    m_suf = _TONELESS_SUFFIX_REPEAT_RE.match(phrase)
+    if m_suf is not None:
+        base = m_suf.group("base").strip()
+        count = _TONELESS_NUMBER_WORDS.get(m_suf.group("n"), 1)
+        count = max(1, min(MAX_REPEAT_COUNT, count))
+        if base in _TONELESS_REPEATABLE_INTENT_KEYS:
+            intent_def = _TONELESS_INTENT_TABLE.get(base)
+            if intent_def is not None and len(intent_def) == 1:
+                keys, label = intent_def[0]
+                return [AgentStep(keys=keys, label=label, repeat=count)]
+    return None
+
+
+def _strip_toneless_fillers(phrase: str) -> str:
+    cur = phrase.strip()
+    for _ in range(3):
+        updated = _TONELESS_LEADING_FILLERS_RE.sub("", cur).strip()
+        if updated == cur:
+            break
+        cur = updated
+    return cur
+
+
 def classify_text_safety(raw_text: str) -> tuple[AgentSafetyLevel, str]:
     """Check whether the raw spoken command hits any Tier-Red blocked rule."""
     normalized = normalize_agent_phrase(raw_text)
     for pattern, reason in _RED_PATTERNS:
         if pattern.search(normalized):
+            return AgentSafetyLevel.RED, reason
+    toneless = strip_vietnamese_tones(normalized)
+    for pattern, reason in _TONELESS_RED_PATTERNS:
+        if pattern.search(toneless):
             return AgentSafetyLevel.RED, reason
     return AgentSafetyLevel.GREEN, ""
 
@@ -781,6 +1084,52 @@ def _try_parse_spoken_hotkey(clause: str) -> tuple[str, ...] | None:
                 continue
             deduped.append(k)
         # Reject modifier-only except single "win"
+        non_mods = [k for k in deduped if k not in MODIFIER_KEYS]
+        if not non_mods and deduped != ["win"]:
+            return None
+        if len(non_mods) > 1:
+            return None
+        return tuple(deduped)
+
+    if len(mapped) == 1 and mapped[0] in {
+        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+        "escape", "enter", "tab", "backspace", "delete", "home", "end",
+        "pageup", "pagedown", "printscreen",
+    }:
+        return (mapped[0],)
+
+    return None
+
+
+def _try_parse_toneless_hotkey(toneless_clause: str) -> tuple[str, ...] | None:
+    """Parse a tone-stripped spoken VI/EN hotkey phrase like ``'can cho dat'``."""
+    work = f" {toneless_clause} "
+    for pattern, replacement in _TONELESS_PHONETIC_PHRASE_REPLACEMENTS:
+        work = pattern.sub(replacement, work)
+    work = work.replace("+", " ")
+    raw_tokens = [t for t in _MULTI_SPACE_RE.split(work.strip()) if t]
+    if not raw_tokens:
+        return None
+
+    # Drop toneless filler tokens inside chords (note: 'to hop' is already removed above)
+    filtered = [t for t in raw_tokens if t not in {"va", "voi", "phim", "hop", "bam", "nhan", "mo"}]
+    if not filtered or len(filtered) > 4:
+        return None
+
+    mapped: list[str] = []
+    for tok in filtered:
+        key = _TONELESS_KEY_TOKENS.get(tok)
+        if key is None:
+            return None
+        mapped.append(key)
+
+    has_modifier = any(k in MODIFIER_KEYS for k in mapped)
+    if has_modifier:
+        deduped: list[str] = []
+        for k in mapped:
+            if k in MODIFIER_KEYS and k in deduped:
+                continue
+            deduped.append(k)
         non_mods = [k for k in deduped if k not in MODIFIER_KEYS]
         if not non_mods and deduped != ["win"]:
             return None
@@ -884,9 +1233,41 @@ class AgentCommandEngine:
             if rep_steps is not None:
                 return rep_steps, "tier1_instant"
 
-        # 1C. Spoken hotkey chord parser with VI/EN phonetic alias repair
+        # 1C. Spoken hotkey chord parser with exact VI/EN phonetic alias repair
         for cand in candidates:
             chord = _try_parse_spoken_hotkey(cand)
+            if chord is not None:
+                return [AgentStep(keys=chord, label=format_hotkey_label(chord))], "tier1_instant"
+
+        # 1D. Tone-insensitive fallback (ONLY for Agent command matching)
+        toneless_candidates: list[str] = []
+        for cand in candidates:
+            tl = strip_vietnamese_tones(cand)
+            if tl and tl not in toneless_candidates:
+                toneless_candidates.append(tl)
+            tl_stripped = _strip_toneless_fillers(tl)
+            if tl_stripped and tl_stripped not in toneless_candidates:
+                toneless_candidates.append(tl_stripped)
+
+        for tl_cand in toneless_candidates:
+            intent_def = _TONELESS_INTENT_TABLE.get(tl_cand)
+            if intent_def is not None:
+                steps = [AgentStep(keys=keys, label=label) for keys, label in intent_def]
+                return steps, "tier1_instant"
+
+        for tl_cand in toneless_candidates:
+            sym_def = _TONELESS_TEXT_INTENT_TABLE.get(tl_cand)
+            if sym_def is not None:
+                sym_text, sym_label = sym_def
+                return [AgentStep(keys=(), label=sym_label, text=sym_text)], "tier1_instant"
+
+        for tl_cand in toneless_candidates:
+            rep_steps = _try_parse_toneless_repeatable_intent(tl_cand)
+            if rep_steps is not None:
+                return rep_steps, "tier1_instant"
+
+        for tl_cand in toneless_candidates:
+            chord = _try_parse_toneless_hotkey(tl_cand)
             if chord is not None:
                 return [AgentStep(keys=chord, label=format_hotkey_label(chord))], "tier1_instant"
 

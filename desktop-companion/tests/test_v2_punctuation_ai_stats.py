@@ -274,6 +274,7 @@ def test_bt_lock_screen_audio_stream_transcribes_and_injects() -> None:
         cli_sock.sendall(encode_bt_frame({"cmd": "hello", "device_name": "Xiaomi Locked"}))
         assert _read_json_line(cli_sock)["cmd"] == "welcome"
         assert _read_json_line(cli_sock)["cmd"] == "pc_telemetry"
+        assert _read_json_line(cli_sock)["cmd"] == "sync_glossary"
 
         # Stream 3 x 100ms IMA-ADPCM blocks from locked phone -> PC STT
         cli_sock.sendall(

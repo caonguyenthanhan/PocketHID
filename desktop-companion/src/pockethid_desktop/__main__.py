@@ -51,6 +51,7 @@ from pockethid_desktop.lan_server import (
     TOKEN_HEADER,
 )
 from pockethid_desktop.stt_engine import create_stt_engine
+from pockethid_desktop.transcript_history import TranscriptHistory, default_history_path
 from pockethid_desktop.usage_stats import UsageStatsTracker
 from pockethid_desktop.win32_injector import Win32TextInjector, build_text_inputs
 
@@ -579,6 +580,31 @@ def run_self_test() -> int:
             raise RuntimeError("iPhone PWA manifest missing standalone mode.")
         logger.info("Self-test v2.3.0 Live-Type + Win32 Mouse + iPhone Safari PWA OK")
 
+        # 13. v2.4.0 checks: Tone-insensitive phonetic Agent + Last-Write-Wins glossary sync
+        for spoken_undo in ("cần cho dắt.", "hân đu.", "thu hồi."):
+            p_undo = agent_eng.plan(spoken_undo)
+            if not p_undo.steps or p_undo.steps[0].keys != ("ctrl", "z"):
+                raise RuntimeError(f"v2.4.0 Agent failed undo for {spoken_undo!r}: {p_undo}")
+        p_copy = agent_eng.plan("cân trôn cơ")
+        if not p_copy.steps or p_copy.steps[0].keys != ("ctrl", "c"):
+            raise RuntimeError(f"v2.4.0 Agent failed copy for 'cân trôn cơ': {p_copy}")
+        merge_res = controller.merge_glossary_sync(
+            {
+                "glossary_enabled": True,
+                "domain_context_enabled": True,
+                "user_keywords": ["PSCAD", "TRV"],
+                "user_aliases": {"pét cát": "PSCAD"},
+                "updated_at": 100,
+            },
+            persist=False,
+        )
+        if merge_res["action"] != "updated" or controller.config.glossary_updated_at != 100:
+            raise RuntimeError(f"v2.4.0 glossary sync failed: {merge_res}")
+        stale_res = controller.merge_glossary_sync({"updated_at": 50}, persist=False)
+        if stale_res["action"] != "keep_local":
+            raise RuntimeError(f"v2.4.0 glossary LWW failed: {stale_res}")
+        logger.info("Self-test v2.4.0 Phonetic Agent + Glossary LWW Sync OK")
+
         logger.info("SELF_TEST_OK")
         _safe_print("SELF_TEST_OK")
         return 0
@@ -771,12 +797,14 @@ def _run_companion(
     )
     injector = Win32TextInjector()
     usage_stats = UsageStatsTracker(stats_path=default_stats_path())
+    transcript_history = TranscriptHistory(history_path=default_history_path())
     controller = DesktopCompanionController(
         config=config,
         recorder=recorder,
         stt_engine=stt_engine,
         injector=injector,
         usage_stats=usage_stats,
+        transcript_history=transcript_history,
         config_path=cfg_path,
     )
     recorder.on_max_duration = lambda: controller.stop_recording()
@@ -856,6 +884,7 @@ def _run_companion(
     )
     if config.bluetooth_bridge_enabled:
         bt_server = DesktopBluetoothServer(target=controller)
+        controller.set_glossary_push_provider(bt_server.push_glossary_sync)
         if bt_server.start():
             logger.info(
                 "Bluetooth Voice Bridge ready on RFCOMM channel %d (UUID %s).",

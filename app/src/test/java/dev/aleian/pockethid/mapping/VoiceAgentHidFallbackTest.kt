@@ -143,4 +143,54 @@ class VoiceAgentHidFallbackTest {
         val chained = VoiceAgentHidFallback.resolve("xóa 2 từ rồi xuống 2 hàng")
         assertEquals(listOf("Ctrl + Backspace", "Ctrl + Backspace", "Enter", "Enter"), chained.map { it.label })
     }
+
+    @Test
+    fun `stripVietnameseTones folds diacritics and d-stroke without losing spaces`() {
+        assertEquals("can cho dat", VoiceAgentHidFallback.stripVietnameseTones("Cần   cho dắt"))
+        assertEquals("chon tat ca", VoiceAgentHidFallback.stripVietnameseTones("Chọn tất cả"))
+        assertEquals("dieu khien doi bo go", VoiceAgentHidFallback.stripVietnameseTones("Điều khiển đổi bộ gõ"))
+    }
+
+    @Test
+    fun `resolves tone-insensitive Vietnamese synonyms and real PhoWhisper mishearings`() {
+        assertEquals("Ctrl + Z", VoiceAgentHidFallback.resolve("cần cho dắt").single().label)
+        assertEquals("Ctrl + Z", VoiceAgentHidFallback.resolve("hân đu").single().label)
+        assertEquals("Ctrl + Z", VoiceAgentHidFallback.resolve("ân đu").single().label)
+        assertEquals("Ctrl + Z", VoiceAgentHidFallback.resolve("thu hồi").single().label)
+        assertEquals("Ctrl + Z", VoiceAgentHidFallback.resolve("quay lại").single().label)
+        assertEquals("Ctrl + Z", VoiceAgentHidFallback.resolve("bỏ bước vừa rồi").single().label)
+        assertEquals("Ctrl + A", VoiceAgentHidFallback.resolve("cân trôn a").single().label)
+        assertEquals("Ctrl + A", VoiceAgentHidFallback.resolve("chọn hát").single().label)
+        assertEquals("Ctrl + A", VoiceAgentHidFallback.resolve("bôi đen hết").single().label)
+        assertEquals("Ctrl + C", VoiceAgentHidFallback.resolve("cân trôn cơ").single().label)
+        assertEquals("Ctrl + C", VoiceAgentHidFallback.resolve("cóp pi").single().label)
+        assertEquals("Ctrl + V", VoiceAgentHidFallback.resolve("cân trôn về").single().label)
+        assertEquals("Ctrl + V", VoiceAgentHidFallback.resolve("dan ra").single().label)
+        assertEquals("Ctrl + X", VoiceAgentHidFallback.resolve("cân trôn ích").single().label)
+        assertEquals("Ctrl + I", VoiceAgentHidFallback.resolve("cân trôn i").single().label)
+        assertEquals("Ctrl + I", VoiceAgentHidFallback.resolve("in nghiêng").single().label)
+        assertEquals("Ctrl + Y", VoiceAgentHidFallback.resolve("cân trôn i dài").single().label)
+        assertEquals("Ctrl + Y", VoiceAgentHidFallback.resolve("khôi phục thao tác").single().label)
+        assertEquals("Ctrl + S", VoiceAgentHidFallback.resolve("cần cho ét").single().label)
+
+        // Repeatable undo/redo with Vietnamese tones & units
+        val undo2 = VoiceAgentHidFallback.resolve("thu hồi 2 lần")
+        assertEquals(listOf("Ctrl + Z", "Ctrl + Z"), undo2.map { it.label })
+        val redo3 = VoiceAgentHidFallback.resolve("lam lai ba lan")
+        assertEquals(listOf("Ctrl + Y", "Ctrl + Y", "Ctrl + Y"), redo3.map { it.label })
+
+        // Tone-stripped spoken modifiers
+        assertEquals("Ctrl + S", VoiceAgentHidFallback.resolve("con tro s").single().label)
+        assertEquals("Win + V", VoiceAgentHidFallback.resolve("uyn do v").single().label)
+        assertEquals("Win + E", VoiceAgentHidFallback.resolve("cua so e").single().label)
+        assertEquals("Shift + Enter", VoiceAgentHidFallback.resolve("xip enter").single().label)
+        assertEquals("Alt + Tab", VoiceAgentHidFallback.resolve("an tab").single().label)
+
+        // Tone-stripped Red safety blocks remain strictly blocked
+        assertTrue(VoiceAgentHidFallback.resolve("tat may").isEmpty())
+        assertTrue(VoiceAgentHidFallback.resolve("khoa may").isEmpty())
+        assertTrue(VoiceAgentHidFallback.resolve("xoa vinh vien").isEmpty())
+        assertTrue(VoiceAgentHidFallback.resolve("dong ung dung").isEmpty())
+        assertTrue(VoiceAgentHidFallback.resolve("khoi dong lai").isEmpty())
+    }
 }

@@ -386,6 +386,8 @@ class FloatingMicPill:
         on_click_settings: Callable[[], None] | None = None,
         on_click_stats: Callable[[], None] | None = None,
         on_click_glossary: Callable[[], None] | None = None,
+        on_click_copy_latest: Callable[[], None] | None = None,
+        on_click_history: Callable[[], None] | None = None,
         on_click_hide: Callable[[], None] | None = None,
         on_click_quit: Callable[[], None] | None = None,
         get_status: Callable[[], dict[str, Any]] | None = None,
@@ -406,6 +408,8 @@ class FloatingMicPill:
         self._on_click_settings = on_click_settings
         self._on_click_stats = on_click_stats
         self._on_click_glossary = on_click_glossary
+        self._on_click_copy_latest = on_click_copy_latest
+        self._on_click_history = on_click_history
         self._on_click_hide = on_click_hide
         self._on_click_quit = on_click_quit
         self._get_status = get_status
@@ -695,6 +699,15 @@ class FloatingMicPill:
             command=self._invoke_switch_source,
         )
         self._context_menu.add_command(
+            label="📋 Chép câu vừa nói (Gần nhất)",
+            command=self._invoke_copy_latest,
+        )
+        self._context_menu.add_command(
+            label="🕘 Lịch sử 30 câu gần đây",
+            command=self._invoke_history,
+        )
+        self._context_menu.add_separator()
+        self._context_menu.add_command(
             label="📷 Mã QR & Cài đặt",
             command=self._invoke_settings,
         )
@@ -901,6 +914,14 @@ class FloatingMicPill:
     def _invoke_glossary(self) -> None:
         if self._on_click_glossary is not None:
             self._on_click_glossary()
+
+    def _invoke_copy_latest(self) -> None:
+        if self._on_click_copy_latest is not None:
+            self._on_click_copy_latest()
+
+    def _invoke_history(self) -> None:
+        if self._on_click_history is not None:
+            self._on_click_history()
 
     def _on_cancel_click(self, _event: Any) -> str:
         if self._on_click_cancel is not None:
@@ -3013,10 +3034,16 @@ class GlossaryContextDialog:
         win_title = str(state.get("window_title") or "Chưa ghi nhận")
         recent = state.get("recent_sentences") or []
         recent_preview = " | ".join(recent[-3:]) if recent else "(chưa có câu gần đây)"
+        updated_at = int(state.get("updated_at") or 0)
+        sync_label = (
+            time.strftime("%H:%M:%S %d/%m", time.localtime(updated_at))
+            if updated_at > 0
+            else "Chưa đồng bộ lần nào"
+        )
         tk.Label(
             ctx_card,
             text=(
-                f"🪟 Ngữ cảnh gần nhất — App: {win_title}\n"
+                f"🪟 Ngữ cảnh gần nhất — App: {win_title}  •  🔄 Đồng bộ ĐT↔PC: {sync_label}\n"
                 f"💬 3 câu gần nhất: {_truncate_preview(recent_preview, max_chars=96)}"
             ),
             bg="#1E293B",
@@ -3140,6 +3167,231 @@ class GlossaryContextDialog:
         self._on_close()
 
 
+class RecentTranscriptsDialog:
+    """100% local Anti-Loss history dialog for recovering recent dictations."""
+
+    def __init__(
+        self,
+        *,
+        parent: Any,
+        controller: DesktopCompanionController,
+        on_toast: Callable[[str], None],
+        on_close: Callable[[], None],
+    ) -> None:
+        import tkinter as tk
+
+        self._tk = tk
+        self._controller = controller
+        self._on_toast = on_toast
+        self._on_close = on_close
+        self._closed = False
+        self._items: list[dict[str, Any]] = []
+
+        bg = "#18181B"
+        card = "#27272A"
+        border = "#3F3F46"
+        fg = "#F4F4F5"
+        muted = "#A1A1AA"
+
+        win = tk.Toplevel(parent)
+        self.window = win
+        win.title(f"🕘 Lịch Sử Câu Vừa Nói (Anti-Loss) — PocketHID v{__version__}")
+        _apply_window_icon(win)
+        win.configure(bg=bg)
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+
+        container = tk.Frame(win, bg=bg, padx=14, pady=12)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            container,
+            text="🕘 Lịch Sử 30 Câu Gần Đây (Lưu Cục Bộ — Chống Mất Văn Bản)",
+            bg=bg,
+            fg="#38BDF8",
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        list_card = tk.Frame(
+            container,
+            bg=card,
+            padx=8,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        list_card.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+
+        self._listbox = tk.Listbox(
+            list_card,
+            width=76,
+            height=10,
+            bg=bg,
+            fg=fg,
+            selectbackground="#0E7490",
+            selectforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9),
+            activestyle="none",
+        )
+        self._listbox.pack(fill=tk.X)
+        self._listbox.bind("<<ListboxSelect>>", self._on_select)
+
+        self._preview = tk.Text(
+            list_card,
+            width=76,
+            height=5,
+            bg="#0F172A",
+            fg="#E2E8F0",
+            relief=tk.FLAT,
+            font=("Consolas", 9),
+            wrap=tk.WORD,
+        )
+        self._preview.pack(fill=tk.X, pady=(8, 0))
+        self._preview.configure(state=tk.DISABLED)
+
+        btn_row = tk.Frame(container, bg=bg)
+        btn_row.pack(fill=tk.X)
+        tk.Button(
+            btn_row,
+            text="📋 Sao chép đoạn đang chọn",
+            command=self._handle_copy_selected,
+            bg="#22C55E",
+            fg="#052E16",
+            activebackground="#16A34A",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Button(
+            btn_row,
+            text="↺ Làm mới",
+            command=self._populate,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Button(
+            btn_row,
+            text="🗑 Xóa lịch sử",
+            command=self._handle_clear,
+            bg="#7F1D1D",
+            fg="#FEE2E2",
+            activebackground="#DC2626",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.LEFT)
+        tk.Button(
+            btn_row,
+            text="Đóng",
+            command=self.close,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=14,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.RIGHT)
+
+        tk.Label(
+            container,
+            text="100% cục bộ trên máy tính (~/.pockethid/recent_transcripts.json) — không gửi lên mạng.",
+            bg=bg,
+            fg=muted,
+            font=("Segoe UI", 8),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(6, 0))
+
+        self._populate()
+        win.update_idletasks()
+        req_w = win.winfo_reqwidth()
+        req_h = win.winfo_reqheight()
+        pos_x = max(16, (win.winfo_screenwidth() - req_w) // 2)
+        pos_y = max(16, (win.winfo_screenheight() - req_h) // 2)
+        win.geometry(f"+{pos_x}+{pos_y}")
+
+    def _populate(self) -> None:
+        self._items = self._controller.get_recent_transcripts()
+        self._listbox.delete(0, self._tk.END)
+        if not self._items:
+            self._listbox.insert(self._tk.END, "(Chưa có câu nào được lưu)")
+            self._set_preview("")
+            return
+        for item in self._items:
+            ts = int(item.get("timestamp") or 0)
+            time_str = time.strftime("%H:%M:%S", time.localtime(ts)) if ts > 0 else "--:--:--"
+            src = "ĐT" if item.get("source") == "phone" else "PC"
+            flag = "⚠️ " if item.get("unfocused_fallback") else ""
+            snippet = _truncate_preview(str(item.get("text") or ""), max_chars=74)
+            self._listbox.insert(self._tk.END, f"[{time_str} · {src}] {flag}{snippet}")
+        self._listbox.selection_set(0)
+        self._set_preview(str(self._items[0].get("text") or ""))
+
+    def _set_preview(self, text: str) -> None:
+        self._preview.configure(state=self._tk.NORMAL)
+        self._preview.delete("1.0", self._tk.END)
+        self._preview.insert("1.0", text)
+        self._preview.configure(state=self._tk.DISABLED)
+
+    def _on_select(self, _event: Any = None) -> None:
+        sel = self._listbox.curselection()
+        if not sel or sel[0] >= len(self._items):
+            return
+        self._set_preview(str(self._items[sel[0]].get("text") or ""))
+
+    def _handle_copy_selected(self) -> None:
+        sel = self._listbox.curselection()
+        if not sel or sel[0] >= len(self._items):
+            return
+        text = str(self._items[sel[0]].get("text") or "")
+        if not text:
+            return
+        self.window.clipboard_clear()
+        self.window.clipboard_append(text)
+        self.window.update()
+        self._on_toast("📋 Đã sao chép đoạn văn bản!")
+
+    def _handle_clear(self) -> None:
+        self._controller.clear_recent_transcripts()
+        self._populate()
+        self._on_toast("Đã xóa sạch lịch sử cục bộ")
+
+    def bring_to_front(self) -> None:
+        if self._closed:
+            return
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_force()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+        self._on_close()
+
+
 class TrayApp:
     """System tray controller integrating ``pystray`` with ``FloatingMicPill``."""
 
@@ -3174,6 +3426,7 @@ class TrayApp:
         self._settings_dialog: PairingSettingsDialog | None = None
         self._stats_dialog: StatsDashboardDialog | None = None
         self._glossary_dialog: GlossaryContextDialog | None = None
+        self._history_dialog: RecentTranscriptsDialog | None = None
 
         self.pill = FloatingMicPill(
             on_click_toggle=self._handle_toggle_recording,
@@ -3188,10 +3441,13 @@ class TrayApp:
             on_click_settings=self.open_settings,
             on_click_stats=self.open_stats,
             on_click_glossary=self.open_glossary,
+            on_click_copy_latest=self.copy_latest_transcript,
+            on_click_history=self.open_history,
             on_click_hide=self.hide_pill_to_tray,
             on_click_quit=self.stop,
             get_status=controller.get_status,
         )
+        self.controller.set_unfocused_dictation_callback(self._handle_unfocused_dictation)
         self.controller.add_listener(self._on_controller_event)
 
     def _notify(self, message: str, title: str = "PocketHID Desktop") -> None:
@@ -3218,6 +3474,42 @@ class TrayApp:
 
     def _handle_quick_switch_source(self) -> None:
         self.controller.cycle_quick_mic_source(persist=True)
+
+    def _handle_unfocused_dictation(self, text: str) -> None:
+        self.pill.copy_to_clipboard(text)
+        self._notify(
+            "Chưa chọn ô nhập chữ trên PC — đoạn văn vừa nói đã được lưu vào Lịch sử và sao chép sẵn vào Clipboard (Ctrl+V để dán)!",
+            "PocketHID — Đã bảo vệ bản ghi âm",
+        )
+
+    def copy_latest_transcript(self) -> None:
+        """Copy the most recent locally saved dictation back to the clipboard."""
+        text = self.controller.get_latest_transcript_text()
+        if not text:
+            self.pill.post_toast("Chưa có câu nào trong lịch sử")
+            return
+        self.pill.copy_to_clipboard(text)
+        self.pill.post_toast("📋 Đã chép câu vừa nói!")
+
+    def open_history(self) -> None:
+        """Open or focus the local Anti-Loss Recent Transcripts dialog on the Tk thread."""
+
+        def _open_on_main_thread() -> None:
+            if self._history_dialog is not None:
+                self._history_dialog.bring_to_front()
+                return
+
+            def _clear_ref() -> None:
+                self._history_dialog = None
+
+            self._history_dialog = RecentTranscriptsDialog(
+                parent=self.pill.root,
+                controller=self.controller,
+                on_toast=self.pill.post_toast,
+                on_close=_clear_ref,
+            )
+
+        self.pill.post_action(_open_on_main_thread)
 
     def hide_pill_to_tray(self) -> None:
         """Hide the floating mic pill cleanly to the system tray and notify the user."""
@@ -3418,6 +3710,14 @@ class TrayApp:
                 lambda _i, _it: self._handle_quick_switch_source(),
             ),
             pystray.MenuItem(
+                "📋 Chép câu vừa nói",
+                lambda _i, _it: self.copy_latest_transcript(),
+            ),
+            pystray.MenuItem(
+                "🕘 Lịch sử 30 câu gần đây",
+                lambda _i, _it: self.open_history(),
+            ),
+            pystray.MenuItem(
                 "📷 Hiện Mã QR & Cài đặt",
                 lambda _i, _it: self.open_settings(),
             ),
@@ -3557,6 +3857,11 @@ class TrayApp:
         if self._glossary_dialog is not None:
             try:
                 self.pill.post_action(self._glossary_dialog.close)
+            except Exception:
+                pass
+        if self._history_dialog is not None:
+            try:
+                self.pill.post_action(self._history_dialog.close)
             except Exception:
                 pass
         self.pill.request_quit()

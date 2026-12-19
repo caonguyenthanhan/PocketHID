@@ -35,9 +35,12 @@ logger = logging.getLogger(__name__)
 VIETNAMESE_INITIAL_PROMPT: str = DEFAULT_WHISPER_INITIAL_PROMPT
 AGENT_INITIAL_PROMPT: str = (
     "Lệnh phím tắt Windows: Windows V, Win V, Ctrl C, Ctrl V, Ctrl X, Ctrl Z, Ctrl Y, "
-    "Ctrl A, Ctrl S, Ctrl F, Ctrl W, Ctrl T, Ctrl Shift T, Alt Tab, Alt F4, "
-    "Win Shift S, Win D, Win E, Win L, F5, F11, Escape, Enter, Shift Enter, Tab, Shift Tab, "
-    "Backspace, Delete, Home, End, xuống hàng, xuống dòng, khoảng cách, dấu cách, xóa từ, "
+    "Ctrl A, Ctrl S, Ctrl F, Ctrl W, Ctrl T, Ctrl Shift T, "
+    "Ctrl+Z, Ctrl+Y, Ctrl+A, Ctrl+C, Ctrl+V, "
+    "Alt Tab, Alt F4, Win Shift S, Win D, Win E, Win L, F5, F11, Escape, Enter, "
+    "Shift Enter, Tab, Shift Tab, Backspace, Delete, Home, End, "
+    "thu hồi, hoàn tác, chọn hết, sao chép, dán, "
+    "xuống hàng, xuống dòng, khoảng cách, dấu cách, xóa từ, "
     "đầu dòng, cuối dòng, mũi tên trái phải lên xuống, chọn dòng, đổi bộ gõ."
 )
 

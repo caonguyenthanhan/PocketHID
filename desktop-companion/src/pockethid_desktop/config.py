@@ -185,6 +185,7 @@ class DesktopConfig:
     domain_context_enabled: bool = True
     user_keywords: list[str] = field(default_factory=lambda: list(DEFAULT_USER_KEYWORDS))
     user_aliases: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_USER_ALIASES))
+    glossary_updated_at: int = 0
     language: str = DEFAULT_LANGUAGE
     mic_source: str = DEFAULT_MIC_SOURCE
     stt_backend: str = DEFAULT_STT_BACKEND
@@ -239,16 +240,27 @@ class DesktopConfig:
             if item and item.lower() not in seen_kw:
                 seen_kw.add(item.lower())
                 clean_kw.append(item)
-        self.user_keywords = clean_kw[:60]
+        self.user_keywords = clean_kw[:80]
         if not isinstance(self.user_aliases, dict):
             raise ValueError(
                 f"user_aliases must be a dict, got {type(self.user_aliases).__name__}."
             )
         self.user_aliases = {
-            str(k).strip().lower(): str(v).strip()
+            str(k).strip().lower()[:80]: str(v).strip()[:80]
             for k, v in self.user_aliases.items()
             if str(k).strip() and str(v).strip()
         }
+        if len(self.user_aliases) > 150:
+            self.user_aliases = dict(list(self.user_aliases.items())[:150])
+        if isinstance(self.glossary_updated_at, bool) or not isinstance(
+            self.glossary_updated_at, int
+        ):
+            raise ValueError(
+                "glossary_updated_at must be a non-negative integer, "
+                f"got {type(self.glossary_updated_at).__name__}."
+            )
+        if self.glossary_updated_at < 0:
+            self.glossary_updated_at = 0
         self.language = self.language.strip().lower()
         self.mic_source = self.mic_source.strip().lower()
         self.stt_backend = self.stt_backend.strip().lower()

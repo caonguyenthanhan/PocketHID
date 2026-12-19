@@ -311,6 +311,7 @@ def test_controller_agent_pc_mic_yellow_confirm_and_bridges() -> None:
         cli_sock.sendall(encode_bt_frame({"cmd": "hello", "device_name": "Pixel Agent"}))
         assert _read_json_line(cli_sock)["cmd"] == "welcome"
         assert _read_json_line(cli_sock)["cmd"] == "pc_telemetry"
+        assert _read_json_line(cli_sock)["cmd"] == "sync_glossary"
 
         assert controller.toggle_agent_recording() == "recording"
         pushed = _read_json_line(cli_sock)

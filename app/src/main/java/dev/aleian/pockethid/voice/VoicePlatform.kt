@@ -54,7 +54,7 @@ class AndroidVoicePlatform(private val context: Context) : IVoicePlatform {
         languageCode: String,
         silenceTimeoutMs: Long
     ) {
-        val clampedSilenceMs = silenceTimeoutMs.coerceIn(800L, 5000L)
+        val clampedSilenceMs = silenceTimeoutMs.coerceIn(800L, 10000L)
         val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, languageCode)

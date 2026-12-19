@@ -73,6 +73,7 @@ import dev.aleian.pockethid.ui.theme.SurfaceCard
 import dev.aleian.pockethid.ui.theme.SurfaceContainerLowest
 import dev.aleian.pockethid.ui.theme.TextPrimary
 import dev.aleian.pockethid.ui.theme.TextSecondary
+import java.time.Instant
 import java.util.Locale
 
 private const val SETTINGS_TAB_ESSENTIALS = 0
@@ -97,6 +98,7 @@ fun SettingsScreen(
 
     var selectedTab by rememberSaveable { mutableIntStateOf(SETTINGS_TAB_ESSENTIALS) }
     var expandedControlSection by rememberSaveable { mutableStateOf<String?>(CONTROL_SECTION_MOUSE) }
+    var glossaryExpanded by rememberSaveable { mutableStateOf(false) }
 
     var pollingRate by remember(currentSettings) { mutableFloatStateOf(currentSettings.pollingRate) }
     var deadZone by remember(currentSettings) { mutableIntStateOf(currentSettings.deadZonePx) }
@@ -135,6 +137,10 @@ fun SettingsScreen(
     var voiceSilenceTimeoutMs by remember(currentSettings) { mutableIntStateOf(currentSettings.voiceSilenceTimeoutMs) }
     var voiceContinuousDictation by remember(currentSettings) { mutableStateOf(currentSettings.voiceContinuousDictation) }
     var showOnLockScreen by remember(currentSettings) { mutableStateOf(currentSettings.showOnLockScreen) }
+    var glossaryEnabled by remember(currentSettings) { mutableStateOf(currentSettings.glossaryEnabled) }
+    var domainContextEnabled by remember(currentSettings) { mutableStateOf(currentSettings.domainContextEnabled) }
+    var glossaryKeywords by remember(currentSettings) { mutableStateOf(currentSettings.glossaryKeywords) }
+    var glossaryAliases by remember(currentSettings) { mutableStateOf(currentSettings.glossaryAliases) }
 
     var modeKeyboardVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeKeyboardVisible) }
     var modeMouseVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeMouseVisible) }
@@ -204,6 +210,10 @@ fun SettingsScreen(
         voiceSilenceTimeoutMs != currentSettings.voiceSilenceTimeoutMs ||
         voiceContinuousDictation != currentSettings.voiceContinuousDictation ||
         showOnLockScreen != currentSettings.showOnLockScreen ||
+        glossaryEnabled != currentSettings.glossaryEnabled ||
+        domainContextEnabled != currentSettings.domainContextEnabled ||
+        glossaryKeywords != currentSettings.glossaryKeywords ||
+        glossaryAliases != currentSettings.glossaryAliases ||
         modeKeyboardVisible != currentSettings.modeKeyboardVisible ||
         modeMouseVisible != currentSettings.modeMouseVisible ||
         modeGamepadVisible != currentSettings.modeGamepadVisible ||
@@ -221,6 +231,15 @@ fun SettingsScreen(
             ?.takeIf { it in DesktopLanBridgeClient.MIN_PORT..DesktopLanBridgeClient.MAX_PORT }
             ?: DesktopLanBridgeClient.DEFAULT_PORT
         desktopBridgePortText = resolvedBridgePort.toString()
+        val glossaryChanged = glossaryEnabled != currentSettings.glossaryEnabled ||
+            domainContextEnabled != currentSettings.domainContextEnabled ||
+            glossaryKeywords != currentSettings.glossaryKeywords ||
+            glossaryAliases != currentSettings.glossaryAliases
+        val nextGlossaryUpdatedAtSec = if (glossaryChanged) {
+            maxOf(Instant.now().epochSecond, currentSettings.glossaryUpdatedAtSec + 1L)
+        } else {
+            currentSettings.glossaryUpdatedAtSec
+        }
         val updated = currentSettings.copy(
             pollingRate = pollingRate,
             deadZonePx = deadZone,
@@ -262,12 +281,14 @@ fun SettingsScreen(
             voiceLanguage = voiceLanguage,
             voiceAppendTrailingSpace = voiceAppendTrailingSpace,
             voiceInlinePunctuation = voiceInlinePunctuation,
-            voiceSilenceTimeoutMs = voiceSilenceTimeoutMs.coerceIn(
-                SettingsRepository.MIN_VOICE_SILENCE_TIMEOUT_MS,
-                SettingsRepository.MAX_VOICE_SILENCE_TIMEOUT_MS
-            ),
+            voiceSilenceTimeoutMs = SettingsRepository.clampVoiceSilenceTimeoutMs(voiceSilenceTimeoutMs),
             voiceContinuousDictation = voiceContinuousDictation,
             showOnLockScreen = showOnLockScreen,
+            glossaryEnabled = glossaryEnabled,
+            domainContextEnabled = domainContextEnabled,
+            glossaryKeywords = glossaryKeywords,
+            glossaryAliases = glossaryAliases,
+            glossaryUpdatedAtSec = nextGlossaryUpdatedAtSec,
             desktopBridgeEnabled = desktopBridgeEnabled,
             desktopBridgeHost = desktopBridgeHost.trim(),
             desktopBridgePort = resolvedBridgePort,
@@ -323,6 +344,10 @@ fun SettingsScreen(
         voiceSilenceTimeoutMs = SettingsRepository.DEFAULT_VOICE_SILENCE_TIMEOUT_MS
         voiceContinuousDictation = true
         showOnLockScreen = false
+        glossaryEnabled = true
+        domainContextEnabled = true
+        glossaryKeywords = ""
+        glossaryAliases = ""
         desktopBridgeEnabled = false
         desktopBridgeHost = ""
         desktopBridgePortText = DesktopLanBridgeClient.DEFAULT_PORT.toString()
@@ -497,6 +522,22 @@ fun SettingsScreen(
                         onVoiceInlinePunctuationChange = { voiceInlinePunctuation = it },
                         voiceAppendTrailingSpace = voiceAppendTrailingSpace,
                         onVoiceAppendTrailingSpaceChange = { voiceAppendTrailingSpace = it },
+                        language = appLanguage
+                    )
+
+                    // 2b. Compact Collapsible Personal Glossary & Domain Context Card (default collapsed)
+                    GlossaryAndContextSettingsCard(
+                        glossaryEnabled = glossaryEnabled,
+                        onGlossaryEnabledChange = { glossaryEnabled = it },
+                        domainContextEnabled = domainContextEnabled,
+                        onDomainContextEnabledChange = { domainContextEnabled = it },
+                        glossaryKeywords = glossaryKeywords,
+                        onGlossaryKeywordsChange = { glossaryKeywords = it },
+                        glossaryAliases = glossaryAliases,
+                        onGlossaryAliasesChange = { glossaryAliases = it },
+                        glossaryUpdatedAtSec = currentSettings.glossaryUpdatedAtSec,
+                        expanded = glossaryExpanded,
+                        onToggleExpanded = { glossaryExpanded = !glossaryExpanded },
                         language = appLanguage
                     )
 

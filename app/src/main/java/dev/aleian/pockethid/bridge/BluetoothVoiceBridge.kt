@@ -5,6 +5,8 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.os.Build
 import android.util.Log
+import dev.aleian.pockethid.model.GlossarySyncHelper
+import dev.aleian.pockethid.model.GlossarySyncPayload
 import dev.aleian.pockethid.stats.PhoneTelemetrySnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +91,9 @@ object BluetoothVoiceBridge {
     private val _incomingCommands = MutableSharedFlow<BtVoiceCommand>(extraBufferCapacity = 8)
     val incomingCommands: SharedFlow<BtVoiceCommand> = _incomingCommands.asSharedFlow()
 
+    private val _incomingGlossarySync = MutableSharedFlow<GlossarySyncPayload>(extraBufferCapacity = 4)
+    val incomingGlossarySync: SharedFlow<GlossarySyncPayload> = _incomingGlossarySync.asSharedFlow()
+
     private val _remoteVoiceState = MutableStateFlow("idle")
     val remoteVoiceState: StateFlow<String> = _remoteVoiceState.asStateFlow()
 
@@ -159,6 +164,18 @@ object BluetoothVoiceBridge {
      * Builds a line-delimited (`\n`-terminated) keepalive ping JSON frame.
      */
     fun buildPingFrame(): String = "{\"cmd\":\"ping\"}\n"
+
+    /**
+     * Builds a line-delimited (`\n`-terminated) `sync_glossary` frame matching Desktop schema 1:1.
+     */
+    fun buildGlossarySyncFrame(payload: GlossarySyncPayload): String =
+        GlossarySyncHelper.buildSyncFrame(payload)
+
+    /**
+     * Parses a `sync_glossary` JSON frame from Desktop Companion, or returns `null`.
+     */
+    fun parseGlossarySyncFrame(line: String): GlossarySyncPayload? =
+        GlossarySyncHelper.parseSyncFrame(line, requireCmd = true)
 
     /**
      * Builds an `audio_start` frame initiating a lock-screen IMA-ADPCM 4:1 audio stream to PC STT.
@@ -413,6 +430,13 @@ object BluetoothVoiceBridge {
     }
 
     /**
+     * Sends a `sync_glossary` payload over the active Bluetooth RFCOMM socket.
+     */
+    suspend fun sendGlossarySync(payload: GlossarySyncPayload): Boolean {
+        return sendFrame(buildGlossarySyncFrame(payload))
+    }
+
+    /**
      * Cleanly closes any open Bluetooth RFCOMM socket and cancels the reconnect loop.
      */
     fun disconnect() {
@@ -501,6 +525,11 @@ object BluetoothVoiceBridge {
                     val pcTelem = parsePcTelemetryFrame(line)
                     if (pcTelem != null) {
                         _pcTelemetry.value = pcTelem
+                        continue
+                    }
+                    val glossarySync = parseGlossarySyncFrame(line)
+                    if (glossarySync != null) {
+                        _incomingGlossarySync.tryEmit(glossarySync)
                         continue
                     }
                     val cmd = parseIncomingFrame(line)

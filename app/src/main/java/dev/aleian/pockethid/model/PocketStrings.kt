@@ -960,6 +960,82 @@ object PocketStrings {
         AppLanguage.VIETNAMESE -> "Câu dài"
     }
 
+    fun settingsVoiceSilenceManual(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Manual"
+        AppLanguage.VIETNAMESE -> "Thủ công"
+    }
+
+    fun settingsVoiceSilenceManualSub(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Never auto"
+        AppLanguage.VIETNAMESE -> "Không tự dừng"
+    }
+
+    fun settingsVoiceSilenceManualHint(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Manual mode: never auto-stops — tap Finish or Cancel when you are done"
+        AppLanguage.VIETNAMESE -> "Chế độ thủ công: không bao giờ tự dừng — chỉ dừng khi bạn bấm Chốt hoặc Hủy"
+    }
+
+    // --- v2.4.0 Personal Glossary & Domain Context Sync ---
+    fun settingsGlossaryCardTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Personal Glossary & Context"
+        AppLanguage.VIETNAMESE -> "Từ điển & Ngữ cảnh cá nhân"
+    }
+
+    fun settingsGlossarySummary(lang: AppLanguage, keywordCount: Int, aliasCount: Int) = when (lang) {
+        AppLanguage.ENGLISH -> "$keywordCount keywords • $aliasCount aliases"
+        AppLanguage.VIETNAMESE -> "$keywordCount từ khóa • $aliasCount từ sửa"
+    }
+
+    fun settingsGlossaryEnableTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Instant phonetic fix (0 ms)"
+        AppLanguage.VIETNAMESE -> "Tự sửa từ nghe nhầm 0 ms"
+    }
+
+    fun settingsGlossaryEnableDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Replaces misheard words using your personal alias list before typing"
+        AppLanguage.VIETNAMESE -> "Tự thay từ nghe nhầm theo bảng từ điển cá nhân trước khi gõ"
+    }
+
+    fun settingsDomainContextEnableTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Window & 3-sentence context"
+        AppLanguage.VIETNAMESE -> "Nhớ ngữ cảnh cửa sổ & 3 câu"
+    }
+
+    fun settingsDomainContextEnableDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Shares recent sentences and active app topic with Desktop STT"
+        AppLanguage.VIETNAMESE -> "Giữ chủ đề ứng dụng đang mở và 3 câu gần nhất cho STT trên PC"
+    }
+
+    fun settingsGlossaryKeywordsLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Keywords (comma-separated, max 80)"
+        AppLanguage.VIETNAMESE -> "Từ khóa chuyên ngành (cách dấu phẩy, tối đa 80)"
+    }
+
+    fun settingsGlossaryKeywordsPlaceholder(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Tiny LLM, Context Window, PSCAD, TRV"
+        AppLanguage.VIETNAMESE -> "Tiny LLM, Context Window, PSCAD, TRV"
+    }
+
+    fun settingsGlossaryAliasesLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Aliases (wrong = right, one per line, max 150)"
+        AppLanguage.VIETNAMESE -> "Từ sửa nhanh (nghe nhầm = từ đúng, mỗi dòng 1 cặp, tối đa 150)"
+    }
+
+    fun settingsGlossaryAliasesPlaceholder(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "concert = context\ntia libya = Tiny LLM"
+        AppLanguage.VIETNAMESE -> "concert = context\ntia libya = Tiny LLM"
+    }
+
+    fun settingsGlossarySyncHint(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "2-way auto-sync over BT/LAN with every PC (Last-Write-Wins)"
+        AppLanguage.VIETNAMESE -> "Tự đồng bộ 2 chiều BT/LAN với mọi PC (Bản mới hơn thắng)"
+    }
+
+    fun settingsGlossaryLastUpdated(lang: AppLanguage, formattedTime: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Last updated: $formattedTime"
+        AppLanguage.VIETNAMESE -> "Cập nhật gần nhất: $formattedTime"
+    }
+
     fun settingsVoiceContinuousTitle(lang: AppLanguage) = when (lang) {
         AppLanguage.ENGLISH -> "Continuous Dictation (Auto-Commit)"
         AppLanguage.VIETNAMESE -> "Nói liên tục (Tự chốt từng vế câu)"

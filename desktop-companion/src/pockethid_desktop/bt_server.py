@@ -16,9 +16,13 @@ Wire protocol (line-delimited UTF-8 JSON, ``\\n``-terminated, max 16 KB/line):
       -> injects Vietnamese Unicode text / voice command and replies ``{"cmd": "ack", "ok": true, ...}``
     - ``{"cmd": "inject_command", "command": "..."}``
       -> executes named command and replies ``{"cmd": "ack", "ok": true, ...}``
+    - ``{"cmd": "sync_glossary", ...}``
+      -> merges portable glossary payload; replies ``{"cmd": "sync_glossary", ...}``
+      when local PC glossary is newer (``keep_local``) or ``{"cmd": "ack", "ok": true, ...}``
 - Outgoing (PC -> Android, pushed immediately with < 5 ms latency):
     - ``{"cmd": "start_voice", "language": "vi"|"en"|"auto"}``
     - ``{"cmd": "stop_voice"}``
+    - ``{"cmd": "sync_glossary", ...}``
 """
 
 from __future__ import annotations
@@ -445,6 +449,7 @@ class DesktopBluetoothServer:
         self._accept_thread: threading.Thread | None = None
 
         self._active_client_sock: socket.socket | None = None
+        self._active_send_frame: Callable[[Mapping[str, Any]], bool] | None = None
         self._active_client_thread: threading.Thread | None = None
         self._active_client_seq: int = 0
 
@@ -646,6 +651,7 @@ class DesktopBluetoothServer:
                 self._active_client_seq += 1
                 new_seq = self._active_client_seq
                 self._active_client_sock = client_sock
+                self._active_send_frame = None
                 client_thread = threading.Thread(
                     target=self.serve_client_socket,
                     args=(client_sock, peer_label),
@@ -671,6 +677,15 @@ class DesktopBluetoothServer:
         if isinstance(peer, tuple) and peer:
             return str(peer[0])
         return str(peer)
+
+    def push_glossary_sync(self, payload: Mapping[str, Any]) -> bool:
+        """Push a ``sync_glossary`` frame over the active client socket, if any."""
+        with self._lock:
+            send_fn = self._active_send_frame
+        if send_fn is None:
+            return False
+        frame = {**payload, "cmd": "sync_glossary"}
+        return bool(send_fn(frame))
 
     def serve_client_socket(
         self,
@@ -715,6 +730,10 @@ class DesktopBluetoothServer:
                     except OSError:
                         pass
                     return False
+
+        with self._lock:
+            if self._active_client_seq == my_seq:
+                self._active_send_frame = _send_frame
 
         def _push_command(command: str, language: str) -> bool:
             if command == "start_voice":
@@ -804,6 +823,7 @@ class DesktopBluetoothServer:
             with self._lock:
                 if self._active_client_seq == my_seq:
                     self._active_client_sock = None
+                    self._active_send_frame = None
                     should_unregister = True
             if should_unregister:
                 try:
@@ -864,6 +884,14 @@ class DesktopBluetoothServer:
                         send_frame(tel_payload)
                 except Exception:
                     logger.debug("Initial pc_telemetry push skipped", exc_info=True)
+            glossary_fn = getattr(self._target, "get_glossary_sync_payload", None)
+            if callable(glossary_fn):
+                try:
+                    glossary_payload = glossary_fn()
+                    if isinstance(glossary_payload, Mapping):
+                        send_frame({**glossary_payload, "cmd": "sync_glossary"})
+                except Exception:
+                    logger.debug("Initial sync_glossary push skipped", exc_info=True)
             return
 
         if cmd == "ping":
@@ -1031,6 +1059,37 @@ class DesktopBluetoothServer:
                     tel_fn(msg)
                 except Exception:
                     logger.debug("Ignoring malformed phone_telemetry", exc_info=True)
+            return
+
+        if cmd == "sync_glossary":
+            merge_fn = getattr(self._target, "merge_glossary_sync", None)
+            if not callable(merge_fn):
+                send_frame({"cmd": "ack", "ok": False, "error": "glossary_unsupported"})
+                return
+            try:
+                res = merge_fn(msg)
+            except Exception as exc:
+                logger.exception("Bluetooth sync_glossary failed")
+                send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
+                return
+            action = res.get("action") if isinstance(res, Mapping) else None
+            glossary = res.get("glossary") if isinstance(res, Mapping) else None
+            if action == "keep_local" and isinstance(glossary, Mapping):
+                send_frame({**glossary, "cmd": "sync_glossary"})
+                return
+            updated_at = (
+                glossary.get("updated_at", 0)
+                if isinstance(glossary, Mapping)
+                else 0
+            )
+            send_frame(
+                {
+                    "cmd": "ack",
+                    "ok": True,
+                    "action": action or "in_sync",
+                    "updated_at": updated_at,
+                }
+            )
             return
 
         send_frame({"cmd": "error", "error": "unknown_command", "received": cmd})

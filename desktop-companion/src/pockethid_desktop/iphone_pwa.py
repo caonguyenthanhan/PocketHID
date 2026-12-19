@@ -295,6 +295,24 @@ main {{ flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 1
 .dpad {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; max-width: 270px; margin: 0 auto; width: 100%; }}
 .sym-grid {{ display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }}
 .sym-grid .btn {{ min-height: 44px; font-size: 16px; font-family: ui-monospace, SFMono-Regular, monospace; padding: 0; }}
+.glossary-card {{
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  padding: 12px; display: flex; flex-direction: column; gap: 8px;
+}}
+.glossary-title {{ display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; }}
+.glossary-meta {{ font-size: 11px; color: var(--muted); font-weight: 500; }}
+.glossary-check {{
+  display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg); cursor: pointer;
+}}
+.glossary-check input {{ width: 16px; height: 16px; accent-color: var(--cyan); flex-shrink: 0; }}
+.glossary-field-label {{ font-size: 11px; color: var(--muted); font-weight: 600; }}
+.glossary-textarea {{
+  width: 100%; resize: vertical; background: #0F0F13; color: var(--fg);
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
+  font-size: 13px; line-height: 1.35; font-family: inherit; outline: none;
+}}
+.glossary-textarea:focus {{ border-color: var(--cyan); }}
+.glossary-mono {{ font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }}
 
 /* Bottom navigation */
 nav {{
@@ -364,10 +382,10 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
         <div class="voice-header">
           <span id="voiceHint">Chạm ô dưới → bấm nút 🎙 trên bàn phím iPhone</span>
           <select id="pauseSelect" class="pause-select" aria-label="Tự gửi khi ngừng nói">
-            <option value="1200">Tự gửi 1.2s</option>
-            <option value="1500" selected>Tự gửi 1.5s</option>
-            <option value="2600">Tự gửi 2.6s</option>
-            <option value="0">Gửi thủ công</option>
+            <option value="1500">Tự gửi 1.5s</option>
+            <option value="3000">Tự gửi 3.0s</option>
+            <option value="5000">Tự gửi 5.0s</option>
+            <option value="0" selected>Thủ công (không tự gửi)</option>
           </select>
         </div>
         <textarea id="voiceInput" autocomplete="off" autocorrect="on" spellcheck="true"
@@ -466,6 +484,26 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
         <button class="btn" data-agent="xóa nguyên dòng">Xóa dòng</button>
       </div>
 
+      <div class="glossary-card">
+        <div class="glossary-title">
+          <span>📖 Từ điển &amp; Ngữ cảnh PC</span>
+          <span id="glossaryMeta" class="glossary-meta"></span>
+        </div>
+        <label class="glossary-check">
+          <input id="glossaryEnabled" type="checkbox" checked />
+          <span>Tự sửa từ nghe nhầm 0 ms</span>
+        </label>
+        <label class="glossary-check">
+          <input id="domainContextEnabled" type="checkbox" checked />
+          <span>Nhớ ngữ cảnh cửa sổ &amp; 3 câu</span>
+        </label>
+        <label class="glossary-field-label" for="glossaryKeywords">Từ khóa ưu tiên (ngăn bằng dấu phẩy)</label>
+        <textarea id="glossaryKeywords" class="glossary-textarea" rows="2" placeholder="Tiny LLM, Context Window, PocketHID..."></textarea>
+        <label class="glossary-field-label" for="glossaryAliases">Từ nghe nhầm → từ đúng (mỗi dòng 1 cặp)</label>
+        <textarea id="glossaryAliases" class="glossary-textarea glossary-mono" rows="3" placeholder="nghe nhầm = từ đúng"></textarea>
+        <button id="saveGlossaryBtn" class="btn btn-primary" style="width:100%;">💾 Lưu &amp; Đồng bộ PC</button>
+      </div>
+
       <div style="margin-top:auto;padding-top:8px;">
         <button id="reauthBtn" class="btn" style="width:100%;">🔑 Đổi Token / Ghép đôi lại</button>
       </div>
@@ -495,7 +533,9 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
 
   let token = "";
   let mode = "dictation"; // "dictation" | "agent"
-  let pauseMs = Number(localStorage.getItem(PAUSE_KEY) || 1500);
+  const savedPause = localStorage.getItem(PAUSE_KEY);
+  const allowedPauses = new Set([0, 1500, 3000, 5000]);
+  let pauseMs = (savedPause !== null && allowedPauses.has(Number(savedPause))) ? Number(savedPause) : 0;
   let mouseSens = Number(localStorage.getItem(SENS_KEY) || 1.5);
   let pauseTimer = null;
   let lastPartialSent = "";
@@ -516,6 +556,12 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
   const confirmLabel = $("confirmLabel");
   const authModal = $("authModal");
   const tokenInput = $("tokenInput");
+  const glossaryEnabled = $("glossaryEnabled");
+  const domainContextEnabled = $("domainContextEnabled");
+  const glossaryKeywords = $("glossaryKeywords");
+  const glossaryAliases = $("glossaryAliases");
+  const glossaryMeta = $("glossaryMeta");
+  const saveGlossaryBtn = $("saveGlossaryBtn");
 
   let toastTimer = null;
   function showToast(msg) {{
@@ -573,6 +619,69 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
     return await res.json();
   }}
 
+  function renderGlossaryForm(data) {{
+    if (!data || typeof data !== "object") return;
+    if ("glossary_enabled" in data) glossaryEnabled.checked = Boolean(data.glossary_enabled);
+    if ("domain_context_enabled" in data) domainContextEnabled.checked = Boolean(data.domain_context_enabled);
+    const kws = Array.isArray(data.user_keywords) ? data.user_keywords : [];
+    glossaryKeywords.value = kws.join(", ");
+    const aliases = (data.user_aliases && typeof data.user_aliases === "object") ? data.user_aliases : {{}};
+    glossaryAliases.value = Object.entries(aliases).map(([k, v]) => `${{k}} = ${{v}}`).join("\\n");
+    const ts = Number(data.updated_at || 0);
+    glossaryMeta.textContent = ts > 0 ? new Date(ts * 1000).toLocaleTimeString("vi-VN", {{ hour: "2-digit", minute: "2-digit" }}) : "";
+  }}
+
+  async function loadGlossary() {{
+    try {{
+      const g = await api("/glossary", "GET");
+      if (g && g.ok) renderGlossaryForm(g);
+    }} catch (_e) {{}}
+  }}
+
+  async function saveGlossary() {{
+    const rawKws = (glossaryKeywords.value || "").split(/[,\\n]+/);
+    const seen = new Set();
+    const userKeywords = [];
+    for (const part of rawKws) {{
+      const clean = part.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {{
+        seen.add(clean.toLowerCase());
+        userKeywords.push(clean);
+      }}
+    }}
+    const userAliases = {{}};
+    const lines = (glossaryAliases.value || "").split(/\\r?\\n/);
+    for (const line of lines) {{
+      const idx = line.indexOf("=");
+      if (idx <= 0) continue;
+      const src = line.slice(0, idx).trim();
+      const dst = line.slice(idx + 1).trim();
+      if (src && dst) userAliases[src] = dst;
+    }}
+    const payload = {{
+      glossary_enabled: Boolean(glossaryEnabled.checked),
+      domain_context_enabled: Boolean(domainContextEnabled.checked),
+      user_keywords: userKeywords,
+      user_aliases: userAliases,
+      updated_at: Math.floor(Date.now() / 1000),
+    }};
+    try {{
+      const res = await api("/glossary", "POST", payload);
+      if (res && res.ok) {{
+        if (res.glossary) renderGlossaryForm(res.glossary);
+        if (res.action === "keep_local") {{
+          showToast("ℹ️ Đã giữ bản từ điển mới hơn trên PC");
+        }} else {{
+          showToast("✅ Đã lưu & đồng bộ PC");
+        }}
+      }} else {{
+        showToast("❌ Không đồng bộ được từ điển");
+      }}
+    }} catch (_e) {{
+      showToast("❌ Lỗi lưu từ điển lên PC");
+    }}
+  }}
+
   async function checkHealthAndRegister() {{
     try {{
       const h = await api("/health", "GET");
@@ -581,6 +690,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
         statusBadge.textContent = `LAN v${{h.version || "{safe_ver}"}}`;
         authModal.classList.remove("show");
         await api("/phone/register", "POST", {{ device_name: "iPhone Safari" }});
+        loadGlossary();
       }}
     }} catch (_e) {{
       connDot.className = "dot err";
@@ -588,6 +698,8 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
   }}
 
   function setMode(nextMode) {{
+    clearTimeout(pauseTimer);
+    pauseTimer = null;
     mode = nextMode;
     if (mode === "agent") {{
       modeDictBtn.className = "";
@@ -678,9 +790,16 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
 
   pauseSelect.value = String(pauseMs);
   pauseSelect.addEventListener("change", () => {{
-    pauseMs = Number(pauseSelect.value || 1500);
+    const parsed = Number(pauseSelect.value);
+    pauseMs = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
     try {{ localStorage.setItem(PAUSE_KEY, String(pauseMs)); }} catch (_e) {{}}
+    if (pauseMs === 0) {{
+      clearTimeout(pauseTimer);
+      pauseTimer = null;
+    }}
   }});
+
+  saveGlossaryBtn.addEventListener("click", () => saveGlossary());
 
   modeDictBtn.addEventListener("click", () => setMode("dictation"));
   modeAgentBtn.addEventListener("click", () => setMode("agent"));
@@ -823,6 +942,7 @@ nav button.active {{ background: rgba(6,182,212,0.16); color: var(--cyan); }}
       const name = btn.getAttribute("data-tab");
       document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b === btn));
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${{name}}`));
+      if (name === "keys" && token) loadGlossary();
     }});
   }});
 

@@ -23,6 +23,7 @@ data class HidAgentChord(
 object VoiceAgentHidFallback {
 
     private val VI_LOCALE = Locale("vi", "VN")
+    private val COMBINING_MARKS_RE = Regex("\\p{InCombiningDiacriticalMarks}+")
     private val EDGE_PUNCT = Regex("^[\\s.,!?;:…\"'()\\[\\]{}\\-–—]+|[\\s.,!?;:…\"'()\\[\\]{}\\-–—]+$")
     private val MULTI_SPACE = Regex("\\s+")
     private val FILLERS = Regex(
@@ -30,14 +31,38 @@ object VoiceAgentHidFallback {
             "bấm\\s+phím|nhấn\\s+phím|bấm|nhấn|mở\\s+phím|mở|please|press|hit|open)\\s+",
         RegexOption.IGNORE_CASE
     )
+    private val FILLERS_TONE_STRIPPED = Regex(
+        "^(?:hay|lam\\s+on|giup\\s+toi|giup\\s+minh|vui\\s+long|bam\\s+to\\s+hop\\s+phim|" +
+            "bam\\s+phim|nhan\\s+phim|bam|nhan|mo\\s+phim|mo|please|press|hit|open)\\s+",
+        RegexOption.IGNORE_CASE
+    )
     private val CHAIN_SPLIT = Regex(
-        "\\s+(?:xong\\s+rồi|sau\\s+đó|tiếp\\s+theo|rồi|and\\s+then|then)\\s+",
+        "\\s+(?:xong\\s+rồi|sau\\s+đó|tiếp\\s+theo|rồi|xong\\s+roi|sau\\s+do|tiep\\s+theo|roi|and\\s+then|then)\\s+",
         RegexOption.IGNORE_CASE
     )
     private val RED_BLOCK_RE = Regex(
         "(?<![\\p{L}\\p{N}_])(?:tắt\\s+máy|shutdown|khởi\\s+động\\s+lại|restart|reboot|format|powershell|regedit|alt\\s*f4|đóng\\s+ứng\\s+dụng|khóa\\s+máy|xóa\\s+vĩnh\\s+viễn|xoá\\s+vĩnh\\s+viễn)(?![\\p{L}\\p{N}_])",
         RegexOption.IGNORE_CASE
     )
+    private val RED_BLOCK_TONE_STRIPPED_RE = Regex(
+        "(?<![a-z0-9_])(?:tat\\s+may|shutdown|khoi\\s+dong\\s+lai|restart|reboot|format|powershell|regedit|alt\\s*f4|dong\\s+ung\\s+dung|khoa\\s+may|xoa\\s+vinh\\s+vien)(?![a-z0-9_])",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Strips Vietnamese diacritics (NFD combining marks) and maps `đ/Đ -> d` for
+     * tone-insensitive shortcut/intent matching ONLY. NEVER use on dictation text!
+     */
+    fun stripVietnameseTones(text: String): String {
+        if (text.isEmpty()) return ""
+        val nfd = Normalizer.normalize(text, Normalizer.Form.NFD)
+        val noMarks = COMBINING_MARKS_RE.replace(nfd, "")
+        val folded = noMarks
+            .replace('đ', 'd')
+            .replace('Đ', 'd')
+            .lowercase(Locale.ROOT)
+        return MULTI_SPACE.replace(folded, " ").trim()
+    }
 
     private const val MAX_REPEAT = 10
 
@@ -315,9 +340,120 @@ object VoiceAgentHidFallback {
         "đổi ngôn ngữ gõ" to HidAgentChord(HidConstants.KEY_NONE, MOD_CTRL_SHIFT, "Ctrl + Shift"),
         "ctrl shift" to HidAgentChord(HidConstants.KEY_NONE, MOD_CTRL_SHIFT, "Ctrl + Shift"),
         "control shift" to HidAgentChord(HidConstants.KEY_NONE, MOD_CTRL_SHIFT, "Ctrl + Shift"),
+        "in nghiêng" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
+        "italic" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
+        "ctrl i" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
+        "control i" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
         "escape" to HidAgentChord(HidConstants.KEY_ESC, 0, "Esc"),
         "thoát" to HidAgentChord(HidConstants.KEY_ESC, 0, "Esc")
     )
+
+    private val TONE_STRIPPED_SYNONYMS: Map<String, HidAgentChord> = mapOf(
+        // Undo (Ctrl + Z)
+        "hoan tac" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "thu hoi" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "quay lai" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "lui lai" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "bo buoc vua roi" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "undo" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "han du" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "an du" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "un du" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "can cho dat" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "can tron dat" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "can tron det" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "can tron giat" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "can tron z" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "con tron z" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        "ctrl z" to HidAgentChord(HidConstants.KEY_Z, MOD_CTRL, "Ctrl + Z"),
+        // Redo (Ctrl + Y)
+        "lam lai" to HidAgentChord(HidConstants.KEY_Y, MOD_CTRL, "Ctrl + Y"),
+        "tien toi" to HidAgentChord(HidConstants.KEY_Y, MOD_CTRL, "Ctrl + Y"),
+        "khoi phuc thao tac" to HidAgentChord(HidConstants.KEY_Y, MOD_CTRL, "Ctrl + Y"),
+        "redo" to HidAgentChord(HidConstants.KEY_Y, MOD_CTRL, "Ctrl + Y"),
+        "ri du" to HidAgentChord(HidConstants.KEY_Y, MOD_CTRL, "Ctrl + Y"),
+        "can tron i dai" to HidAgentChord(HidConstants.KEY_Y, MOD_CTRL, "Ctrl + Y"),
+        "can tron oai" to HidAgentChord(HidConstants.KEY_Y, MOD_CTRL, "Ctrl + Y"),
+        "ctrl y" to HidAgentChord(HidConstants.KEY_Y, MOD_CTRL, "Ctrl + Y"),
+        // Select All (Ctrl + A)
+        "chon tat ca" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        "chon het" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        "chon hat" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        "boi den het" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        "boi den tat ca" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        "to den het" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        "can cho a" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        "can tron a" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        "ctrl a" to HidAgentChord(HidConstants.KEY_A, MOD_CTRL, "Ctrl + A"),
+        // Copy (Ctrl + C)
+        "sao chep" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        "copy" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        "cop" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        "cop pi" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        "can cho co" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        "can tron co" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        "can cho xe" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        "can tron xe" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        "ctrl c" to HidAgentChord(HidConstants.KEY_C, MOD_CTRL, "Ctrl + C"),
+        // Paste (Ctrl + V)
+        "dan" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        "dan vao" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        "dan ra" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        "paste" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        "can cho ve" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        "can tron ve" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        "can cho vi" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        "can tron vi" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        "ctrl v" to HidAgentChord(HidConstants.KEY_V, MOD_CTRL, "Ctrl + V"),
+        // Cut (Ctrl + X)
+        "cat" to HidAgentChord(HidConstants.KEY_X, MOD_CTRL, "Ctrl + X"),
+        "cut" to HidAgentChord(HidConstants.KEY_X, MOD_CTRL, "Ctrl + X"),
+        "can cho ich" to HidAgentChord(HidConstants.KEY_X, MOD_CTRL, "Ctrl + X"),
+        "can tron ich" to HidAgentChord(HidConstants.KEY_X, MOD_CTRL, "Ctrl + X"),
+        "can cho it" to HidAgentChord(HidConstants.KEY_X, MOD_CTRL, "Ctrl + X"),
+        "ctrl x" to HidAgentChord(HidConstants.KEY_X, MOD_CTRL, "Ctrl + X"),
+        // Italic (Ctrl + I)
+        "in nghieng" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
+        "italic" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
+        "can tron i" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
+        "can cho i" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
+        "ctrl i" to HidAgentChord(HidConstants.KEY_I, MOD_CTRL, "Ctrl + I"),
+        // Save (Ctrl + S)
+        "luu" to HidAgentChord(HidConstants.KEY_S, MOD_CTRL, "Ctrl + S"),
+        "luu lai" to HidAgentChord(HidConstants.KEY_S, MOD_CTRL, "Ctrl + S"),
+        "save" to HidAgentChord(HidConstants.KEY_S, MOD_CTRL, "Ctrl + S"),
+        "can tron s" to HidAgentChord(HidConstants.KEY_S, MOD_CTRL, "Ctrl + S"),
+        "can cho et" to HidAgentChord(HidConstants.KEY_S, MOD_CTRL, "Ctrl + S"),
+        "ctrl s" to HidAgentChord(HidConstants.KEY_S, MOD_CTRL, "Ctrl + S")
+    )
+
+    private val SAFE_PHRASES_TONE_STRIPPED: Map<String, HidAgentChord> by lazy {
+        val map = LinkedHashMap<String, HidAgentChord>()
+        for ((key, chord) in SAFE_PHRASES) {
+            map.putIfAbsent(stripVietnameseTones(key), chord)
+        }
+        for ((key, chord) in TONE_STRIPPED_SYNONYMS) {
+            map[key] = chord
+        }
+        map
+    }
+
+    private val SPOKEN_MODIFIER_RULES: List<Pair<Regex, String>> = listOf(
+        // Multi-word modifiers first (longest match priority)
+        Regex("(?<![a-z0-9])(?:can\\s+cho|can\\s+tron|can\\s+tren|can\\s+toi|con\\s+tron|con\\s+tro|khon\\s+tro)(?![a-z0-9])") to "ctrl",
+        Regex("(?<![a-z0-9])(?:uyn\\s+do|win\\s+do|cua\\s+so|windows|window)(?![a-z0-9])") to "win",
+        Regex("(?<![a-z0-9])(?:uyn)(?![a-z0-9])") to "win",
+        Regex("(?<![a-z0-9])(?:shift|sip|xip|sep)(?![a-z0-9])") to "shift",
+        Regex("(?<![a-z0-9])(?:alt|an|on)(?![a-z0-9])") to "alt"
+    )
+
+    private val COUNT_WORDS_TONE_STRIPPED: Map<String, Int> by lazy {
+        COUNT_WORDS.entries.associate { (k, v) -> stripVietnameseTones(k) to v }
+    }
+
+    private val REPEAT_UNITS_TONE_STRIPPED: Set<String> by lazy {
+        REPEAT_UNITS.map { stripVietnameseTones(it) }.toSet()
+    }
 
     private fun normalizeRaw(raw: String): String {
         val nfc = Normalizer.normalize(raw, Normalizer.Form.NFC)
@@ -335,8 +471,44 @@ object VoiceAgentHidFallback {
         return cleaned
     }
 
+    private fun stripFillersToneStripped(norm: String): String {
+        var cleaned = norm
+        repeat(2) {
+            val next = FILLERS_TONE_STRIPPED.replaceFirst(cleaned, "").trim()
+            if (next == cleaned) return@repeat
+            cleaned = next
+        }
+        return cleaned
+    }
+
+    private fun normalizeToneStrippedModifiers(toneStripped: String): String {
+        var out = toneStripped
+        for ((regex, replacement) in SPOKEN_MODIFIER_RULES) {
+            out = regex.replace(out, replacement)
+        }
+        return MULTI_SPACE.replace(out, " ").trim()
+    }
+
+    private fun lookupToneStrippedPhrase(rawNorm: String): HidAgentChord? {
+        val toneStripped = stripVietnameseTones(rawNorm)
+        if (toneStripped.isEmpty()) return null
+        SAFE_PHRASES_TONE_STRIPPED[toneStripped]?.let { return it }
+
+        val fillerStripped = stripFillersToneStripped(toneStripped)
+        if (fillerStripped != toneStripped) {
+            SAFE_PHRASES_TONE_STRIPPED[fillerStripped]?.let { return it }
+        }
+
+        val modNormalized = normalizeToneStrippedModifiers(fillerStripped)
+        if (modNormalized != fillerStripped) {
+            SAFE_PHRASES_TONE_STRIPPED[modNormalized]?.let { return it }
+        }
+        return null
+    }
+
     private fun parseCountToken(token: String): Int? {
         COUNT_WORDS[token]?.let { return it }
+        COUNT_WORDS_TONE_STRIPPED[stripVietnameseTones(token)]?.let { return it }
         if (token.isNotEmpty() && token.all { it in '0'..'9' }) {
             val parsed = token.toIntOrNull() ?: return null
             if (parsed <= 0) return null
@@ -345,19 +517,24 @@ object VoiceAgentHidFallback {
         return null
     }
 
+    private fun isRepeatUnit(token: String): Boolean {
+        return token in REPEAT_UNITS || stripVietnameseTones(token) in REPEAT_UNITS_TONE_STRIPPED
+    }
+
     private fun lookupSinglePhrase(rawNorm: String): HidAgentChord? {
         if (rawNorm.isEmpty()) return null
         SAFE_PHRASES[rawNorm]?.let { return it }
         val stripped = stripFillers(rawNorm)
-        return SAFE_PHRASES[stripped]
+        SAFE_PHRASES[stripped]?.let { return it }
+        return lookupToneStrippedPhrase(rawNorm)
     }
 
     private fun parseRepeatedCandidate(text: String): List<HidAgentChord>? {
         val tokens = text.split(' ').filter { it.isNotEmpty() }
         if (tokens.size < 2) return null
 
-        // Pattern 1a: "<base> <count> <unit>" (e.g. "cách 3 cái", "trái 4 lần", "tab 2 lần", "xóa hai lần")
-        if (tokens.size >= 3 && tokens.last() in REPEAT_UNITS) {
+        // Pattern 1a: "<base> <count> <unit>" (e.g. "cách 3 cái", "trái 4 lần", "thu hồi 2 lần", "tab 2 lần")
+        if (tokens.size >= 3 && isRepeatUnit(tokens.last())) {
             val count = parseCountToken(tokens[tokens.lastIndex - 1])
             if (count != null) {
                 val base = tokens.subList(0, tokens.lastIndex - 1).joinToString(" ")
@@ -414,10 +591,11 @@ object VoiceAgentHidFallback {
         val rawNorm = normalizeRaw(raw)
         if (rawNorm.isEmpty()) return emptyList()
 
-        // Preserve exact lookup order: check SAFE_PHRASES[rawNorm] BEFORE SAFE_PHRASES[stripFillers(rawNorm)]
+        // Preserve exact lookup order: raw exact -> filler-stripped -> tone-stripped
         SAFE_PHRASES[rawNorm]?.let { return listOf(it) }
         val stripped = stripFillers(rawNorm)
         SAFE_PHRASES[stripped]?.let { return listOf(it) }
+        lookupToneStrippedPhrase(rawNorm)?.let { return listOf(it) }
 
         parseRepeatedCandidate(rawNorm)?.let { return it }
         if (stripped != rawNorm) {
@@ -433,6 +611,7 @@ object VoiceAgentHidFallback {
     fun resolve(rawText: String): List<HidAgentChord> {
         if (rawText.isBlank()) return emptyList()
         if (RED_BLOCK_RE.containsMatchIn(rawText)) return emptyList()
+        if (RED_BLOCK_TONE_STRIPPED_RE.containsMatchIn(stripVietnameseTones(rawText))) return emptyList()
 
         val singleClause = lookupClauseChords(rawText)
         if (singleClause.isNotEmpty()) return singleClause
