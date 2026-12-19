@@ -46,13 +46,39 @@ Lần đầu dùng micro PC có thể cần tải mô hình nhận diện giọn
 ## Hình ảnh thực tế
 
 <p align="center">
-  <img src="image/screenshot_onehand_portrait.jpg" alt="Điều khiển một tay" width="30%" />
-  <img src="image/screenshot_keyboard_landscape.jpg" alt="Bàn phím ngang" width="66%" />
+  <img src="image/screenshot_desktop_hub_connect.png" alt="PocketHID Desktop v3.0.0 — Kết nối" width="88%" />
+</p>
+<p align="center">
+  <img src="image/screenshot_desktop_pill.png" alt="Thanh micro nổi không cướp focus" width="46%" />
 </p>
 
 <details>
-<summary>Xem thêm 5 ảnh chế độ Android</summary>
+<summary>Xem thêm giao diện Desktop v3.0.0 (Giọng nói & AI, Từ điển, Lịch sử, Hệ thống, QR iPhone)</summary>
 
+<p align="center">
+  <img src="image/screenshot_desktop_hub_voice.png" alt="Giọng nói và AI" width="48%" />
+  <img src="image/screenshot_desktop_hub_glossary.png" alt="Từ điển cá nhân" width="48%" />
+</p>
+<p align="center">
+  <img src="image/screenshot_desktop_hub_history.png" alt="Lịch sử văn bản" width="48%" />
+  <img src="image/screenshot_desktop_hub_system.png" alt="Hệ thống và thống kê" width="48%" />
+</p>
+<p align="center">
+  <img src="image/screenshot_desktop_hub_connect_iphone.png" alt="Ghép nối iPhone Safari" width="60%" />
+</p>
+
+</details>
+
+<details>
+<summary>Xem ảnh Android & iPhone Safari</summary>
+
+<p align="center">
+  <img src="image/screenshot_onehand_portrait.jpg" alt="Điều khiển một tay" width="28%" />
+  <img src="image/screenshot_iphone_pwa.png" alt="Giao diện iPhone Safari" width="28%" />
+</p>
+<p align="center">
+  <img src="image/screenshot_keyboard_landscape.jpg" alt="Bàn phím ngang" width="62%" />
+</p>
 <p align="center">
   <img src="image/screenshot_mouse_trackpad.jpg" alt="Trackpad" width="48%" />
   <img src="image/screenshot_gamepad.jpg" alt="Gamepad" width="48%" />
@@ -63,7 +89,7 @@ Lần đầu dùng micro PC có thể cần tải mô hình nhận diện giọn
   <img src="image/screenshot_onehand_landscape.jpg" alt="Một tay ngang" width="48%" />
 </p>
 
-> Chưa có ảnh mới cho giao diện Desktop mới (`v3.0.0`), Cài đặt Android 3 tab và iPhone Safari.
+> Chưa có ảnh mới cho màn hình Cài đặt Android 3 tab (chạy `--target android` khi cắm điện thoại qua USB).
 
 </details>
 
@@ -91,6 +117,12 @@ python -m pip install -e ".[dev]"
 python -m pytest
 cd web; npm ci; npm test; npm run build
 cd ..\shell; npm ci; npm run build
+```
+
+```powershell
+# Chụp lại ảnh giao diện (dữ liệu demo cô lập, tự nhận Edge/Chrome; hỗ trợ --target android)
+python desktop-companion\scripts\capture_snapshots.py --list
+python desktop-companion\scripts\capture_snapshots.py
 ```
 
 Android dùng Bluetooth HID + RFCOMM; Desktop `v3.0.0` theo kiến trúc 3 lớp (Tauri v2 + WebView2, FastAPI `--onedir` bind `127.0.0.1:0` có token, React 18 + Tailwind 3). Kiểm thử: Android **276/276** PASS (`v2.4.2`), Desktop **403/403** pytest + frozen service smoke PASS, Web UI **0 vi phạm contract** (`v3.0.0`).
