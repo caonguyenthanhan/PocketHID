@@ -317,18 +317,49 @@ class AudioDuckManager:
         self._state_path: Path = state_path if state_path is not None else default_state_path()
         self._lock = threading.Lock()
         self._leases: set[str] = set()
-        self._saved: dict | None = None
+        self._active_endpoints: set[str] = set()
+        self._pending_records: dict[str, dict] = {}
         self._handoff_timer: threading.Timer | None = None
 
     @property
     def is_active(self) -> bool:
         with self._lock:
-            return self._saved is not None
+            return bool(self._active_endpoints)
 
     def _cancel_handoff_timer_locked(self) -> None:
         if self._handoff_timer is not None:
             self._handoff_timer.cancel()
             self._handoff_timer = None
+
+    def _load_records_from_disk_locked(self) -> dict[str, dict]:
+        if not self._state_path.exists():
+            return {}
+        try:
+            raw = json.loads(self._state_path.read_text(encoding="utf-8"))
+        except Exception:
+            self._remove_state_file()
+            return {}
+        if not isinstance(raw, dict):
+            self._remove_state_file()
+            return {}
+        if isinstance(raw.get("records"), dict):
+            out: dict[str, dict] = {}
+            for key, rec in raw["records"].items():
+                if isinstance(rec, dict):
+                    ep_id = str(rec.get("endpoint_id", key))
+                    out[ep_id] = rec
+            return out
+        # Backwards compatibility with legacy single-record format.
+        if "applied_mode" in raw:
+            ep_id = str(raw.get("endpoint_id", ""))
+            return {ep_id: raw}
+        return {}
+
+    def _persist_records_locked(self, records: dict[str, dict]) -> bool:
+        if not records:
+            self._remove_state_file()
+            return True
+        return self._write_state_file({"records": records})
 
     def _write_state_file(self, data: dict) -> bool:
         try:
@@ -445,23 +476,31 @@ class AudioDuckManager:
 
         return False, True
 
+    def _restore_pending_locked(self, *, context: str) -> bool:
+        any_restored = False
+        remaining: dict[str, dict] = {}
+        for ep_id, record in list(self._pending_records.items()):
+            restored, should_delete = self._restore_from_record(record, context=context)
+            if restored:
+                any_restored = True
+            if not should_delete:
+                remaining[ep_id] = record
+        self._pending_records = remaining
+        self._persist_records_locked(self._pending_records)
+        return any_restored
+
     def recover_stale_state(self) -> bool:
         """Recover audio left muted/ducked by a previous crashed process."""
         with self._lock:
-            if self._saved is not None or not self._state_path.exists():
+            if not self._state_path.exists():
                 return False
-            try:
-                record = json.loads(self._state_path.read_text(encoding="utf-8"))
-            except Exception:
-                self._remove_state_file()
+            disk_records = self._load_records_from_disk_locked()
+            if not disk_records:
                 return False
-            if not isinstance(record, dict):
-                self._remove_state_file()
-                return False
-            restored, should_delete = self._restore_from_record(record, context="crash-recovery")
-            if should_delete:
-                self._remove_state_file()
-            return restored
+            for ep_id, rec in disk_records.items():
+                if ep_id not in self._pending_records:
+                    self._pending_records[ep_id] = rec
+            return self._restore_pending_locked(context="crash-recovery")
 
     def acquire(
         self,
@@ -470,27 +509,29 @@ class AudioDuckManager:
         mode: str = "keep",
         exclude_headphones: bool = True,
     ) -> bool:
-        """Acquire a named capture lease and apply mute/duck on the first lease.
+        """Acquire a named capture lease and apply mute/duck on the current endpoint.
 
-        Returns True if audio is actively muted/ducked after this call.
+        Supports multiple endpoints independently: if Speaker A is unplugged
+        while still pending recovery, a new session on Speaker B still mutes B
+        without overwriting A's recovery record.
         """
         norm_mode = (mode or "keep").strip().lower()
         with self._lock:
             self._leases.add(lease)
-            if self._saved is not None:
-                return True
             if norm_mode not in ("duck", "mute"):
-                return False
+                return bool(self._active_endpoints)
 
             snap = self._backend.get_snapshot()
             if snap is None:
-                return False
+                return bool(self._active_endpoints)
+            if snap.endpoint_id in self._active_endpoints:
+                return True
             if exclude_headphones and snap.is_headphone:
                 logger.debug("Audio duck skipped: active output is headphones/headset")
-                return False
+                return bool(self._active_endpoints)
             if snap.muted:
                 # Already muted before capture started; never touch or unmute later.
-                return False
+                return bool(self._active_endpoints)
 
             record = {
                 "endpoint_id": snap.endpoint_id,
@@ -505,27 +546,33 @@ class AudioDuckManager:
 
             if norm_mode == "mute":
                 record["applied_muted"] = True
-                if not self._write_state_file(record):
+                staged = dict(self._pending_records)
+                staged[snap.endpoint_id] = record
+                if not self._persist_records_locked(staged):
                     logger.warning("Audio duck skipped: failed to persist recovery state")
-                    return False
+                    return bool(self._active_endpoints)
                 if not self._backend_set_mute(True, snap.endpoint_id or None):
-                    self._remove_state_file()
-                    return False
-                self._saved = record
+                    self._persist_records_locked(self._pending_records)
+                    return bool(self._active_endpoints)
+                self._pending_records = staged
+                self._active_endpoints.add(snap.endpoint_id)
                 return True
 
             # norm_mode == "duck"
             if snap.volume <= DUCK_TARGET_VOLUME + 1e-6:
                 # Already at or below 10%; keep as-is.
-                return False
+                return bool(self._active_endpoints)
             record["applied_volume"] = DUCK_TARGET_VOLUME
-            if not self._write_state_file(record):
+            staged = dict(self._pending_records)
+            staged[snap.endpoint_id] = record
+            if not self._persist_records_locked(staged):
                 logger.warning("Audio duck skipped: failed to persist recovery state")
-                return False
+                return bool(self._active_endpoints)
             if not self._backend_set_volume(DUCK_TARGET_VOLUME, snap.endpoint_id or None):
-                self._remove_state_file()
-                return False
-            self._saved = record
+                self._persist_records_locked(self._pending_records)
+                return bool(self._active_endpoints)
+            self._pending_records = staged
+            self._active_endpoints.add(snap.endpoint_id)
             return True
 
     def hold_handoff(
@@ -537,7 +584,7 @@ class AudioDuckManager:
     ) -> None:
         """Hold an existing mute/duck briefly across phone->PC fallback handoff."""
         with self._lock:
-            if self._saved is None:
+            if not self._active_endpoints:
                 return
             self._cancel_handoff_timer_locked()
             self._leases.add(lease)
@@ -562,33 +609,22 @@ class AudioDuckManager:
         return self.release(lease)
 
     def release(self, lease: str) -> bool:
-        """Release a named lease; restores audio only when the last lease exits.
-
-        Returns True if audio was restored.
-        """
+        """Release a named lease; restores all reachable pending endpoints when last lease exits."""
         with self._lock:
             if lease == "phone_handoff":
                 self._cancel_handoff_timer_locked()
             self._leases.discard(lease)
-            if self._leases or self._saved is None:
+            if self._leases or (not self._active_endpoints and not self._pending_records):
                 return False
-            record = self._saved
-            restored, should_delete = self._restore_from_record(record, context="release")
-            if should_delete:
-                self._saved = None
-                self._remove_state_file()
-            return restored
+            self._active_endpoints.clear()
+            return self._restore_pending_locked(context="release")
 
     def release_all(self) -> bool:
         """Force-release all leases (e.g. during graceful shutdown)."""
         with self._lock:
             self._cancel_handoff_timer_locked()
             self._leases.clear()
-            if self._saved is None:
+            if not self._active_endpoints and not self._pending_records:
                 return False
-            record = self._saved
-            restored, should_delete = self._restore_from_record(record, context="shutdown")
-            if should_delete:
-                self._saved = None
-                self._remove_state_file()
-            return restored
+            self._active_endpoints.clear()
+            return self._restore_pending_locked(context="shutdown")

@@ -665,6 +665,81 @@ def test_multi_device_switch_restores_original_endpoint_without_touching_new(tmp
     assert not state_file.exists()
 
 
+def test_three_device_unplugged_a_keeps_recovery_while_muting_b(tmp_path: Path) -> None:
+    class ThreeDeviceBackend:
+        def __init__(self) -> None:
+            self.devices: dict[str, EndpointSnapshot] = {
+                "spk-a": EndpointSnapshot("spk-a", muted=False, volume=0.70, is_headphone=False),
+                "spk-b": EndpointSnapshot("spk-b", muted=False, volume=0.60, is_headphone=False),
+                "spk-c": EndpointSnapshot("spk-c", muted=False, volume=0.50, is_headphone=False),
+            }
+            self.default_id = "spk-a"
+            self.unplugged: set[str] = set()
+
+        def get_snapshot(self, endpoint_id: str | None = None) -> EndpointSnapshot | None:
+            target = endpoint_id or self.default_id
+            if target in self.unplugged:
+                return None
+            return self.devices.get(target)
+
+        def set_mute(self, muted: bool, endpoint_id: str | None = None) -> bool:
+            target = endpoint_id or self.default_id
+            if target in self.unplugged:
+                return False
+            cur = self.devices.get(target)
+            if cur is None:
+                return False
+            self.devices[target] = EndpointSnapshot(cur.endpoint_id, bool(muted), cur.volume, cur.is_headphone)
+            return True
+
+        def set_volume(self, level: float, endpoint_id: str | None = None) -> bool:
+            target = endpoint_id or self.default_id
+            if target in self.unplugged:
+                return False
+            cur = self.devices.get(target)
+            if cur is None:
+                return False
+            self.devices[target] = EndpointSnapshot(cur.endpoint_id, cur.muted, float(level), cur.is_headphone)
+            return True
+
+    state_file = tmp_path / "duck_multi.json"
+    backend = ThreeDeviceBackend()
+    mgr = AudioDuckManager(backend=backend, state_path=state_file)
+
+    # 1. Start recording on Speaker A -> A gets muted
+    assert mgr.acquire("pc", mode="mute") is True
+    assert backend.devices["spk-a"].muted is True
+
+    # 2. Unplug Speaker A while muted & switch default to Speaker B
+    backend.unplugged.add("spk-a")
+    backend.default_id = "spk-b"
+    assert mgr.release("pc") is False  # A unreachable -> kept in recovery map
+    assert mgr.is_active is False
+    assert state_file.exists()
+
+    # 3. Start NEW recording on Speaker B -> B MUST get muted AND A's record MUST NOT be overwritten!
+    assert mgr.acquire("pc", mode="mute") is True
+    assert backend.devices["spk-b"].muted is True
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    assert "spk-a" in saved["records"]
+    assert "spk-b" in saved["records"]
+
+    # 4. Stop recording on B -> B restores immediately, A stays pending until reconnected
+    assert mgr.release("pc") is True
+    assert backend.devices["spk-b"].muted is False
+    assert state_file.exists()
+
+    # 5. Simulate restart while A is still unplugged, then reconnect A -> A recovers cleanly!
+    mgr2 = AudioDuckManager(backend=backend, state_path=state_file)
+    assert mgr2.recover_stale_state() is False
+    assert state_file.exists()
+
+    backend.unplugged.discard("spk-a")
+    assert mgr2.recover_stale_state() is True
+    assert backend.devices["spk-a"].muted is False
+    assert not state_file.exists()
+
+
 def test_recorder_stop_error_emits_audio_ducked_false(tmp_path: Path) -> None:
     from unittest.mock import MagicMock
     from pockethid_desktop.app import AppState, DesktopCompanionController
