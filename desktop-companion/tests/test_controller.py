@@ -394,10 +394,11 @@ def test_controller_phone_auto_switch_and_instant_toggle_wakeup(
     assert poll_out == [{"command": "start_voice", "language": "vi"}]
     assert wakeup_ms < 50.0, f"Expected < 50ms poll wakeup, got {wakeup_ms:.1f}ms"
 
-    # Live partial status from phone updates controller state & emits partial preview
+    # Live partial status from phone updates controller state & live-types directly at cursor
     controller.update_phone_status("listening", partial_text="Xin chào mọi người")
     assert controller.state == AppState.RECORDING
     assert "Xin chào mọi người" in events[-1].message
+    assert injector.texts == ["Xin chào mọi người"]
 
     # Second toggle while listening sends finish_voice and transitions to TRANSCRIBING
     assert controller.toggle_recording() == "transcribing"
@@ -417,7 +418,7 @@ def test_controller_phone_auto_switch_and_instant_toggle_wakeup(
     assert recorder.start_calls == 1
     assert controller.toggle_recording() == "transcribing"
     assert controller.wait_until_idle(timeout=3.0)
-    assert injector.texts == ["Từ micro PC "]
+    assert injector.texts[-1] == "Từ micro PC "
 
     # Explicit mic_source="phone" when phone disconnected -> clear Vietnamese error
     controller.set_mic_source("phone", persist=True)

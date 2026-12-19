@@ -291,6 +291,25 @@ def get_pc_display_name() -> str:
     return name or "PocketHID PC"
 
 
+def get_foreground_window_hwnd() -> int:
+    """Return the Win32 HWND of the current active foreground window.
+
+    Safely returns ``0`` on non-Windows platforms, when no window is focused,
+    or on any Win32 API error.
+    """
+    if sys.platform != "win32":
+        return 0
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.argtypes = ()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        hwnd = user32.GetForegroundWindow()
+        return int(hwnd or 0)
+    except Exception:
+        logger.debug("Failed to read foreground window HWND", exc_info=True)
+        return 0
+
+
 def get_foreground_window_title(max_chars: int = 64) -> str:
     """Return the title of the current active foreground window (local-only, 0 MB).
 

@@ -19,17 +19,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Mouse
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -37,13 +42,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aleian.pockethid.bridge.DesktopLanBridgeClient
@@ -60,13 +69,20 @@ import dev.aleian.pockethid.ui.theme.DarkSurfaceVariant
 import dev.aleian.pockethid.ui.theme.OnPrimaryContainer
 import dev.aleian.pockethid.ui.theme.PrimaryBlue
 import dev.aleian.pockethid.ui.theme.PrimaryContainer
-import dev.aleian.pockethid.ui.theme.StatusConnected
 import dev.aleian.pockethid.ui.theme.SurfaceCard
-import dev.aleian.pockethid.ui.theme.SurfaceContainerHigh
 import dev.aleian.pockethid.ui.theme.SurfaceContainerLowest
-import dev.aleian.pockethid.ui.theme.TextMuted
 import dev.aleian.pockethid.ui.theme.TextPrimary
 import dev.aleian.pockethid.ui.theme.TextSecondary
+import java.util.Locale
+
+private const val SETTINGS_TAB_ESSENTIALS = 0
+private const val SETTINGS_TAB_CONTROLS = 1
+private const val SETTINGS_TAB_SYSTEM = 2
+
+private const val CONTROL_SECTION_MOUSE = "mouse"
+private const val CONTROL_SECTION_KEYBOARD = "keyboard"
+private const val CONTROL_SECTION_ONE_HAND = "one_hand"
+private const val CONTROL_SECTION_GAMEPAD = "gamepad"
 
 @Composable
 fun SettingsScreen(
@@ -78,6 +94,9 @@ fun SettingsScreen(
     val currentSettings by SettingsRepository.settings.collectAsState()
     val connState by (transport?.connectionState?.collectAsState()
         ?: remember { mutableStateOf(ConnectionState.Disconnected) })
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(SETTINGS_TAB_ESSENTIALS) }
+    var expandedControlSection by rememberSaveable { mutableStateOf<String?>(CONTROL_SECTION_MOUSE) }
 
     var pollingRate by remember(currentSettings) { mutableFloatStateOf(currentSettings.pollingRate) }
     var deadZone by remember(currentSettings) { mutableIntStateOf(currentSettings.deadZonePx) }
@@ -137,8 +156,7 @@ fun SettingsScreen(
 
     val handleModeVisibilityChange: (Boolean, (Boolean) -> Unit) -> Unit = { newValue, setter ->
         if (!newValue && visibleModesCount <= 3) {
-            val msg = if (appLanguage == AppLanguage.VIETNAMESE) "Cần ít nhất 3 chế độ!" else "At least 3 modes must be visible!"
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, PocketStrings.settingsMinModesToast(appLanguage), Toast.LENGTH_SHORT).show()
         } else {
             setter(newValue)
         }
@@ -149,575 +167,617 @@ fun SettingsScreen(
         else -> "WIN-11-PRO-DESK"
     }
 
+    val hasUnsavedChanges = pollingRate != currentSettings.pollingRate ||
+        deadZone != currentSettings.deadZonePx ||
+        accelFactor != currentSettings.accelerationFactor ||
+        hapticTrackpad != currentSettings.hapticsTrackpad ||
+        hapticIntensity != currentSettings.hapticIntensity ||
+        naturalScroll != currentSettings.naturalScroll ||
+        dragLock != currentSettings.dragLock ||
+        pasteDelay != currentSettings.pasteDelayMs ||
+        keyboardHaptics != currentSettings.keyboardHaptics ||
+        hapticsEnabled != currentSettings.hapticsEnabled ||
+        soundEffectsEnabled != currentSettings.soundEffectsEnabled ||
+        keepAwake != currentSettings.keepAwakeTimeout ||
+        gpLeftDeadzone != currentSettings.gamepadLeftDeadzone ||
+        gpLeftSens != currentSettings.gamepadLeftSensitivity ||
+        gpLeftCurve != currentSettings.gamepadLeftCurve ||
+        gpRightDeadzone != currentSettings.gamepadRightDeadzone ||
+        gpRightSens != currentSettings.gamepadRightSensitivity ||
+        gpRightCurve != currentSettings.gamepadRightCurve ||
+        gpTriggerSens != currentSettings.gamepadTriggerSensitivity ||
+        gpInvertY != currentSettings.gamepadInvertY ||
+        pinchZoomEnabled != currentSettings.pinchZoomEnabled ||
+        pinchThreshold != currentSettings.pinchThresholdPx ||
+        zoomMode != currentSettings.zoomMode ||
+        keepScreenAwake != currentSettings.keepScreenAwake ||
+        screenSleepTimeoutMinutes != currentSettings.screenSleepTimeoutMinutes ||
+        oneHandHandedness != currentSettings.oneHandHandedness ||
+        oneHandSeekStep != currentSettings.oneHandSeekStepSeconds ||
+        oneHandScrollSens != currentSettings.oneHandScrollSensitivity ||
+        fastScrollEnabled != currentSettings.fastScrollEnabled ||
+        fastScrollMultiplier != currentSettings.fastScrollMultiplier ||
+        appLanguage != currentSettings.language ||
+        voiceLanguage != currentSettings.voiceLanguage ||
+        voiceAppendTrailingSpace != currentSettings.voiceAppendTrailingSpace ||
+        voiceInlinePunctuation != currentSettings.voiceInlinePunctuation ||
+        voiceSilenceTimeoutMs != currentSettings.voiceSilenceTimeoutMs ||
+        voiceContinuousDictation != currentSettings.voiceContinuousDictation ||
+        showOnLockScreen != currentSettings.showOnLockScreen ||
+        modeKeyboardVisible != currentSettings.modeKeyboardVisible ||
+        modeMouseVisible != currentSettings.modeMouseVisible ||
+        modeGamepadVisible != currentSettings.modeGamepadVisible ||
+        modePresenterVisible != currentSettings.modePresenterVisible ||
+        modeOneHandVisible != currentSettings.modeOneHandVisible ||
+        modeDrawVisible != currentSettings.modeDrawVisible ||
+        desktopBridgeEnabled != currentSettings.desktopBridgeEnabled ||
+        desktopBridgeHost.trim() != currentSettings.desktopBridgeHost ||
+        desktopBridgePortText != currentSettings.desktopBridgePort.toString() ||
+        desktopBridgeToken.trim() != currentSettings.desktopBridgeToken ||
+        autoCheckUpdates != currentSettings.autoCheckUpdates
+
+    val saveAllSettings: () -> Unit = {
+        val resolvedBridgePort = desktopBridgePortText.toIntOrNull()
+            ?.takeIf { it in DesktopLanBridgeClient.MIN_PORT..DesktopLanBridgeClient.MAX_PORT }
+            ?: DesktopLanBridgeClient.DEFAULT_PORT
+        desktopBridgePortText = resolvedBridgePort.toString()
+        val updated = currentSettings.copy(
+            pollingRate = pollingRate,
+            deadZonePx = deadZone,
+            accelerationFactor = accelFactor,
+            hapticsTrackpad = hapticTrackpad,
+            hapticIntensity = hapticIntensity,
+            naturalScroll = naturalScroll,
+            dragLock = dragLock,
+            pasteDelayMs = pasteDelay,
+            keyboardHaptics = keyboardHaptics,
+            hapticsEnabled = hapticsEnabled,
+            soundEffectsEnabled = soundEffectsEnabled,
+            keepAwakeTimeout = keepAwake,
+            gamepadLeftDeadzone = gpLeftDeadzone,
+            gamepadLeftSensitivity = gpLeftSens,
+            gamepadLeftCurve = gpLeftCurve,
+            gamepadRightDeadzone = gpRightDeadzone,
+            gamepadRightSensitivity = gpRightSens,
+            gamepadRightCurve = gpRightCurve,
+            gamepadTriggerSensitivity = gpTriggerSens,
+            gamepadInvertY = gpInvertY,
+            pinchZoomEnabled = pinchZoomEnabled,
+            pinchThresholdPx = pinchThreshold,
+            zoomMode = zoomMode,
+            keepScreenAwake = keepScreenAwake,
+            screenSleepTimeoutMinutes = screenSleepTimeoutMinutes,
+            oneHandHandedness = oneHandHandedness,
+            oneHandSeekStepSeconds = oneHandSeekStep,
+            oneHandScrollSensitivity = oneHandScrollSens,
+            fastScrollEnabled = fastScrollEnabled,
+            fastScrollMultiplier = fastScrollMultiplier,
+            language = appLanguage,
+            modeKeyboardVisible = modeKeyboardVisible,
+            modeMouseVisible = modeMouseVisible,
+            modeGamepadVisible = modeGamepadVisible,
+            modePresenterVisible = modePresenterVisible,
+            modeOneHandVisible = modeOneHandVisible,
+            modeDrawVisible = modeDrawVisible,
+            voiceLanguage = voiceLanguage,
+            voiceAppendTrailingSpace = voiceAppendTrailingSpace,
+            voiceInlinePunctuation = voiceInlinePunctuation,
+            voiceSilenceTimeoutMs = voiceSilenceTimeoutMs.coerceIn(
+                SettingsRepository.MIN_VOICE_SILENCE_TIMEOUT_MS,
+                SettingsRepository.MAX_VOICE_SILENCE_TIMEOUT_MS
+            ),
+            voiceContinuousDictation = voiceContinuousDictation,
+            showOnLockScreen = showOnLockScreen,
+            desktopBridgeEnabled = desktopBridgeEnabled,
+            desktopBridgeHost = desktopBridgeHost.trim(),
+            desktopBridgePort = resolvedBridgePort,
+            desktopBridgeToken = desktopBridgeToken.trim(),
+            autoCheckUpdates = autoCheckUpdates
+        )
+        SettingsRepository.updateSettings(updated)
+        Toast.makeText(context, PocketStrings.settingsSavedToast(appLanguage), Toast.LENGTH_SHORT).show()
+    }
+
+    val resetAllSettings: () -> Unit = {
+        SettingsRepository.resetToDefaults()
+        pollingRate = 125f
+        deadZone = 1
+        accelFactor = 1.5f
+        hapticTrackpad = true
+        hapticIntensity = "Medium"
+        naturalScroll = false
+        dragLock = true
+        pasteDelay = 15L
+        keyboardHaptics = true
+        hapticsEnabled = true
+        soundEffectsEnabled = true
+        keepAwake = "10 Minutes"
+        appLanguage = AppLanguage.ENGLISH
+        gpLeftDeadzone = 0.10f
+        gpLeftSens = 1.0f
+        gpLeftCurve = "Linear"
+        gpRightDeadzone = 0.10f
+        gpRightSens = 1.0f
+        gpRightCurve = "Linear"
+        gpTriggerSens = 1.0f
+        gpInvertY = false
+        pinchZoomEnabled = true
+        pinchThreshold = 35.0f
+        zoomMode = "Wheel"
+        keepScreenAwake = false
+        screenSleepTimeoutMinutes = 10
+        oneHandHandedness = "Right"
+        oneHandSeekStep = 10
+        oneHandScrollSens = 1.0f
+        fastScrollEnabled = true
+        fastScrollMultiplier = 2.5f
+        modeKeyboardVisible = true
+        modeMouseVisible = true
+        modeGamepadVisible = false
+        modePresenterVisible = true
+        modeOneHandVisible = true
+        modeDrawVisible = false
+        voiceLanguage = AppLanguage.ENGLISH
+        voiceAppendTrailingSpace = true
+        voiceInlinePunctuation = true
+        voiceSilenceTimeoutMs = SettingsRepository.DEFAULT_VOICE_SILENCE_TIMEOUT_MS
+        voiceContinuousDictation = true
+        showOnLockScreen = false
+        desktopBridgeEnabled = false
+        desktopBridgeHost = ""
+        desktopBridgePortText = DesktopLanBridgeClient.DEFAULT_PORT.toString()
+        desktopBridgeToken = ""
+        autoCheckUpdates = true
+        Toast.makeText(context, PocketStrings.settingsResetToast(AppLanguage.ENGLISH), Toast.LENGTH_SHORT).show()
+    }
+
+    val scrollState = rememberScrollState()
+    LaunchedEffect(selectedTab) {
+        scrollState.scrollTo(0)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(DarkBg)
     ) {
-        // Header
-        Row(
+        // Pinned Header Bar with 1-Tap Save Pill
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(SurfaceContainerLowest)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(SurfaceCard)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SurfaceCard)
+                            .pocketClickable(
+                                onClickLabel = PocketStrings.a11yBack(appLanguage),
+                                enforceMinTouchTarget = true,
+                                onClick = onBack
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = PocketStrings.a11yBack(appLanguage),
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = PocketStrings.settingsTitle(appLanguage),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "PocketHID Live Tuner",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = PrimaryBlue
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // High-visibility 1-tap Save pill button accessible from any tab
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(PrimaryContainer)
+                        .border(
+                            width = if (hasUnsavedChanges) 1.5.dp else 1.dp,
+                            color = if (hasUnsavedChanges) CyanAccent else PrimaryBlue,
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                        .pocketClickable(
+                            onClickLabel = PocketStrings.settingsSave(appLanguage),
+                            enforceMinTouchTarget = true,
+                            onClick = saveAllSettings
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Save,
+                        contentDescription = null,
+                        tint = OnPrimaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = PocketStrings.settingsSaveShort(appLanguage),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OnPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            // Compact 3-Tab Segmented Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(DarkSurfaceVariant)
+                    .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SettingsTabButton(
+                    icon = Icons.Default.Bolt,
+                    label = PocketStrings.settingsTabEssentials(appLanguage),
+                    isSelected = selectedTab == SETTINGS_TAB_ESSENTIALS,
+                    language = appLanguage,
+                    modifier = Modifier.weight(1f),
+                    onClick = { selectedTab = SETTINGS_TAB_ESSENTIALS }
+                )
+                SettingsTabButton(
+                    icon = Icons.Default.Tune,
+                    label = PocketStrings.settingsTabControls(appLanguage),
+                    isSelected = selectedTab == SETTINGS_TAB_CONTROLS,
+                    language = appLanguage,
+                    modifier = Modifier.weight(1f),
+                    onClick = { selectedTab = SETTINGS_TAB_CONTROLS }
+                )
+                SettingsTabButton(
+                    icon = Icons.Default.Settings,
+                    label = PocketStrings.settingsTabSystem(appLanguage),
+                    isSelected = selectedTab == SETTINGS_TAB_SYSTEM,
+                    language = appLanguage,
+                    modifier = Modifier.weight(1f),
+                    onClick = { selectedTab = SETTINGS_TAB_SYSTEM }
+                )
             }
 
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(SurfaceContainerHigh)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Sync,
-                        contentDescription = null,
-                        tint = StatusConnected,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Live Tuner",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = PrimaryBlue
-                    )
-                }
-            }
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DarkBorder)
+            )
         }
 
-        // Scrollable Body
+        // Single Scrollable Body for Active Tab
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Telemetry Banner
-            SettingsTelemetryBanner(
-                hostName = hostName,
-                pollingRate = pollingRate,
-                language = appLanguage
-            )
-
-            // Language Selection Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SurfaceContainerLowest)
-                    .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-                    .padding(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = PocketStrings.settingsLanguage(appLanguage),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = if (appLanguage == AppLanguage.ENGLISH) "English (Active)" else "Tiếng Việt (Đang bật)",
-                            fontSize = 11.sp,
-                            color = TextSecondary
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (appLanguage == AppLanguage.ENGLISH) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
-                                .border(1.dp, if (appLanguage == AppLanguage.ENGLISH) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                .pocketClickable(
-                                    onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "English"),
-                                    enforceMinTouchTarget = true
-                                ) { appLanguage = AppLanguage.ENGLISH }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "EN",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (appLanguage == AppLanguage.ENGLISH) CyanAccent else TextMuted
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (appLanguage == AppLanguage.VIETNAMESE) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
-                                .border(1.dp, if (appLanguage == AppLanguage.VIETNAMESE) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                .pocketClickable(
-                                    onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "Tiếng Việt"),
-                                    enforceMinTouchTarget = true
-                                ) { appLanguage = AppLanguage.VIETNAMESE }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "VI",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (appLanguage == AppLanguage.VIETNAMESE) CyanAccent else TextMuted
-                            )
-                        }
-                    }
-                }
-            }
-            
-            // Voice Language & Dictation Selection Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SurfaceContainerLowest)
-                    .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-                    .padding(14.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (appLanguage == AppLanguage.VIETNAMESE) "Ngôn ngữ nhận dạng giọng nói" else "Speech Recognition Language",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = if (voiceLanguage == AppLanguage.ENGLISH) "English (Active)" else "Tiếng Việt (Đang bật)",
-                                fontSize = 11.sp,
-                                color = TextSecondary
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
-                                    .border(1.dp, if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                    .pocketClickable(
-                                        onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "English"),
-                                        enforceMinTouchTarget = true
-                                    ) { voiceLanguage = AppLanguage.ENGLISH }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "EN",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (voiceLanguage == AppLanguage.ENGLISH) CyanAccent else TextMuted
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent.copy(alpha = 0.2f) else DarkSurfaceVariant)
-                                    .border(1.dp, if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent else DarkBorder, RoundedCornerShape(6.dp))
-                                    .pocketClickable(
-                                        onClickLabel = PocketStrings.a11ySelectLanguage(appLanguage, "Tiếng Việt"),
-                                        enforceMinTouchTarget = true
-                                    ) { voiceLanguage = AppLanguage.VIETNAMESE }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "VI",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (voiceLanguage == AppLanguage.VIETNAMESE) CyanAccent else TextMuted
-                                )
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(DarkBorder)
+            when (selectedTab) {
+                SETTINGS_TAB_ESSENTIALS -> {
+                    // 1. Compact Language & Voice Language Card
+                    LanguageAndVoiceSettingsCard(
+                        appLanguage = appLanguage,
+                        onAppLanguageChange = { appLanguage = it },
+                        voiceLanguage = voiceLanguage,
+                        onVoiceLanguageChange = { voiceLanguage = it }
                     )
 
-                    VoiceTrailingSpaceSettingRow(
+                    // 2. Voice Dictation Card
+                    VoiceDictationSettingsCard(
+                        voiceSilenceTimeoutMs = voiceSilenceTimeoutMs,
+                        onVoiceSilenceTimeoutMsChange = { voiceSilenceTimeoutMs = it },
+                        voiceContinuousDictation = voiceContinuousDictation,
+                        onVoiceContinuousDictationChange = { voiceContinuousDictation = it },
+                        voiceInlinePunctuation = voiceInlinePunctuation,
+                        onVoiceInlinePunctuationChange = { voiceInlinePunctuation = it },
                         voiceAppendTrailingSpace = voiceAppendTrailingSpace,
                         onVoiceAppendTrailingSpaceChange = { voiceAppendTrailingSpace = it },
                         language = appLanguage
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(DarkBorder)
-                    )
-
-                    VoiceInlinePunctuationSettingRow(
-                        voiceInlinePunctuation = voiceInlinePunctuation,
-                        onVoiceInlinePunctuationChange = { voiceInlinePunctuation = it },
+                    // 3. Lock-Screen & Background Mic Card (compact collapsible permissions)
+                    LockScreenBackgroundSettingsSection(
+                        showOnLockScreen = showOnLockScreen,
+                        onShowOnLockScreenChange = { showOnLockScreen = it },
                         language = appLanguage
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(DarkBorder)
-                    )
-
-                    VoiceSilenceTimeoutSettingRow(
-                        voiceSilenceTimeoutMs = voiceSilenceTimeoutMs,
-                        onVoiceSilenceTimeoutMsChange = { voiceSilenceTimeoutMs = it },
-                        language = appLanguage
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(DarkBorder)
-                    )
-
-                    VoiceContinuousDictationSettingRow(
-                        voiceContinuousDictation = voiceContinuousDictation,
-                        onVoiceContinuousDictationChange = { voiceContinuousDictation = it },
+                    // 4. PC Connection & QR Pairing Card (manual LAN inputs collapsed)
+                    DesktopBridgeSettingsSection(
+                        desktopBridgeEnabled = desktopBridgeEnabled,
+                        onDesktopBridgeEnabledChange = { desktopBridgeEnabled = it },
+                        desktopBridgeHost = desktopBridgeHost,
+                        onDesktopBridgeHostChange = { desktopBridgeHost = it },
+                        desktopBridgePortText = desktopBridgePortText,
+                        onDesktopBridgePortTextChange = { desktopBridgePortText = it },
+                        desktopBridgeToken = desktopBridgeToken,
+                        onDesktopBridgeTokenChange = { desktopBridgeToken = it },
+                        onScanQrClick = onScanQrClick,
                         language = appLanguage
                     )
                 }
-            }
 
-            // Lock-Screen & Background Mic Section (v2.0.0)
-            LockScreenBackgroundSettingsSection(
-                showOnLockScreen = showOnLockScreen,
-                onShowOnLockScreenChange = { showOnLockScreen = it },
-                language = appLanguage
-            )
+                SETTINGS_TAB_CONTROLS -> {
+                    val toggleControlSection: (String) -> Unit = { key ->
+                        expandedControlSection = if (expandedControlSection == key) null else key
+                    }
 
-            // Live RAM, Battery & Productivity ROI Dashboard (v2.0.0)
-            UsageStatsSettingsSection(
-                language = appLanguage
-            )
+                    val mouseSummary = "${pollingRate.toInt()} Hz • ${String.format(Locale.US, "%.1f", accelFactor)}×" +
+                        if (naturalScroll) {
+                            if (appLanguage == AppLanguage.VIETNAMESE) " • Cuộn tự nhiên" else " • Natural scroll"
+                        } else {
+                            ""
+                        }
 
-            // Section 1: Mouse & Trackpad Engine
-            MouseTrackpadSettingsSection(
-                pollingRate = pollingRate,
-                onPollingRateChange = { pollingRate = it },
-                deadZone = deadZone,
-                onDeadZoneChange = { deadZone = it },
-                accelFactor = accelFactor,
-                onAccelFactorChange = { accelFactor = it },
-                hapticTrackpad = hapticTrackpad,
-                onHapticTrackpadChange = { hapticTrackpad = it },
-                hapticIntensity = hapticIntensity,
-                onHapticIntensityChange = { hapticIntensity = it },
-                naturalScroll = naturalScroll,
-                onNaturalScrollChange = { naturalScroll = it },
-                dragLock = dragLock,
-                onDragLockChange = { dragLock = it },
-                pinchZoomEnabled = pinchZoomEnabled,
-                onPinchZoomEnabledChange = { pinchZoomEnabled = it },
-                pinchThreshold = pinchThreshold,
-                onPinchThresholdChange = { pinchThreshold = it },
-                zoomMode = zoomMode,
-                onZoomModeChange = { zoomMode = it },
-                fastScrollEnabled = fastScrollEnabled,
-                onFastScrollEnabledChange = { fastScrollEnabled = it },
-                fastScrollMultiplier = fastScrollMultiplier,
-                onFastScrollMultiplierChange = { fastScrollMultiplier = it },
-                language = appLanguage
-            )
-
-            // Section 2: Keyboard & Scancode Engine
-            KeyboardSettingsSection(
-                pasteDelay = pasteDelay,
-                onPasteDelayChange = { pasteDelay = it },
-                keyboardHaptics = keyboardHaptics,
-                onKeyboardHapticsChange = { keyboardHaptics = it },
-                hapticsEnabled = hapticsEnabled,
-                onHapticsEnabledChange = { hapticsEnabled = it },
-                soundEffectsEnabled = soundEffectsEnabled,
-                onSoundEffectsEnabledChange = { soundEffectsEnabled = it },
-                language = appLanguage
-            )
-
-            // Section 3: Gamepad Calibration
-            GamepadSettingsSection(
-                gpLeftDeadzone = gpLeftDeadzone,
-                onGpLeftDeadzoneChange = { gpLeftDeadzone = it },
-                gpLeftSens = gpLeftSens,
-                onGpLeftSensChange = { gpLeftSens = it },
-                gpLeftCurve = gpLeftCurve,
-                onGpLeftCurveChange = { gpLeftCurve = it },
-                gpRightDeadzone = gpRightDeadzone,
-                onGpRightDeadzoneChange = { gpRightDeadzone = it },
-                gpRightSens = gpRightSens,
-                onGpRightSensChange = { gpRightSens = it },
-                gpRightCurve = gpRightCurve,
-                onGpRightCurveChange = { gpRightCurve = it },
-                gpTriggerSens = gpTriggerSens,
-                onGpTriggerSensChange = { gpTriggerSens = it },
-                gpInvertY = gpInvertY,
-                onGpInvertYChange = { gpInvertY = it },
-                language = appLanguage
-            )
-
-            // Section 4: One-Hand Remote Control
-            OneHandSettingsSection(
-                oneHandHandedness = oneHandHandedness,
-                onOneHandHandednessChange = { oneHandHandedness = it },
-                oneHandSeekStep = oneHandSeekStep,
-                onOneHandSeekStepChange = { oneHandSeekStep = it },
-                oneHandScrollSens = oneHandScrollSens,
-                onOneHandScrollSensChange = { oneHandScrollSens = it },
-                language = appLanguage
-            )
-
-            // Section 4b: Desktop Voice Companion (Opt-in LAN Bridge)
-            DesktopBridgeSettingsSection(
-                desktopBridgeEnabled = desktopBridgeEnabled,
-                onDesktopBridgeEnabledChange = { desktopBridgeEnabled = it },
-                desktopBridgeHost = desktopBridgeHost,
-                onDesktopBridgeHostChange = { desktopBridgeHost = it },
-                desktopBridgePortText = desktopBridgePortText,
-                onDesktopBridgePortTextChange = { desktopBridgePortText = it },
-                desktopBridgeToken = desktopBridgeToken,
-                onDesktopBridgeTokenChange = { desktopBridgeToken = it },
-                onScanQrClick = onScanQrClick,
-                language = appLanguage
-            )
-
-            // Section 5: Screen Behavior & Power
-            ScreenBehaviorSettingsSection(
-                keepScreenAwake = keepScreenAwake,
-                onKeepScreenAwakeChange = { keepScreenAwake = it },
-                screenSleepTimeoutMinutes = screenSleepTimeoutMinutes,
-                onScreenSleepTimeoutMinutesChange = { screenSleepTimeoutMinutes = it },
-                language = appLanguage
-            )
-
-            // Section 6: Visible Modes
-            VisibleModesSection(
-                modeKeyboardVisible = modeKeyboardVisible,
-                onModeKeyboardVisibleChange = { handleModeVisibilityChange(it) { modeKeyboardVisible = it } },
-                modeMouseVisible = modeMouseVisible,
-                onModeMouseVisibleChange = { handleModeVisibilityChange(it) { modeMouseVisible = it } },
-                modeGamepadVisible = modeGamepadVisible,
-                onModeGamepadVisibleChange = { handleModeVisibilityChange(it) { modeGamepadVisible = it } },
-                modePresenterVisible = modePresenterVisible,
-                onModePresenterVisibleChange = { handleModeVisibilityChange(it) { modePresenterVisible = it } },
-                modeOneHandVisible = modeOneHandVisible,
-                onModeOneHandVisibleChange = { handleModeVisibilityChange(it) { modeOneHandVisible = it } },
-                modeDrawVisible = modeDrawVisible,
-                onModeDrawVisibleChange = { handleModeVisibilityChange(it) { modeDrawVisible = it } },
-                language = appLanguage
-            )
-
-            // In-App GitHub Auto-Update Section
-            AppUpdateSettingsSection(
-                autoCheckUpdates = autoCheckUpdates,
-                onAutoCheckUpdatesChange = { autoCheckUpdates = it },
-                language = appLanguage
-            )
-
-            // Quick Diagnostics Summary Box
-            DiagnosticsSummarySection(
-                hostName = hostName,
-                language = appLanguage
-            )
-
-            // Action Buttons (Save / Reset)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        val resolvedBridgePort = desktopBridgePortText.toIntOrNull()
-                            ?.takeIf { it in DesktopLanBridgeClient.MIN_PORT..DesktopLanBridgeClient.MAX_PORT }
-                            ?: DesktopLanBridgeClient.DEFAULT_PORT
-                        desktopBridgePortText = resolvedBridgePort.toString()
-                        val updated = currentSettings.copy(
+                    CollapsibleSettingsCard(
+                        title = PocketStrings.settingsSectionMouseTitle(appLanguage),
+                        subtitle = mouseSummary,
+                        expanded = expandedControlSection == CONTROL_SECTION_MOUSE,
+                        onToggle = { toggleControlSection(CONTROL_SECTION_MOUSE) },
+                        icon = Icons.Default.Mouse,
+                        language = appLanguage
+                    ) {
+                        MouseTrackpadSettingsSection(
                             pollingRate = pollingRate,
-                            deadZonePx = deadZone,
-                            accelerationFactor = accelFactor,
-                            hapticsTrackpad = hapticTrackpad,
+                            onPollingRateChange = { pollingRate = it },
+                            deadZone = deadZone,
+                            onDeadZoneChange = { deadZone = it },
+                            accelFactor = accelFactor,
+                            onAccelFactorChange = { accelFactor = it },
+                            hapticTrackpad = hapticTrackpad,
+                            onHapticTrackpadChange = { hapticTrackpad = it },
                             hapticIntensity = hapticIntensity,
+                            onHapticIntensityChange = { hapticIntensity = it },
                             naturalScroll = naturalScroll,
+                            onNaturalScrollChange = { naturalScroll = it },
                             dragLock = dragLock,
-                            pasteDelayMs = pasteDelay,
-                            keyboardHaptics = keyboardHaptics,
-                            hapticsEnabled = hapticsEnabled,
-                            soundEffectsEnabled = soundEffectsEnabled,
-                            keepAwakeTimeout = keepAwake,
-                            gamepadLeftDeadzone = gpLeftDeadzone,
-                            gamepadLeftSensitivity = gpLeftSens,
-                            gamepadLeftCurve = gpLeftCurve,
-                            gamepadRightDeadzone = gpRightDeadzone,
-                            gamepadRightSensitivity = gpRightSens,
-                            gamepadRightCurve = gpRightCurve,
-                            gamepadTriggerSensitivity = gpTriggerSens,
-                            gamepadInvertY = gpInvertY,
+                            onDragLockChange = { dragLock = it },
                             pinchZoomEnabled = pinchZoomEnabled,
-                            pinchThresholdPx = pinchThreshold,
+                            onPinchZoomEnabledChange = { pinchZoomEnabled = it },
+                            pinchThreshold = pinchThreshold,
+                            onPinchThresholdChange = { pinchThreshold = it },
                             zoomMode = zoomMode,
-                            keepScreenAwake = keepScreenAwake,
-                            screenSleepTimeoutMinutes = screenSleepTimeoutMinutes,
-                            oneHandHandedness = oneHandHandedness,
-                            oneHandSeekStepSeconds = oneHandSeekStep,
-                            oneHandScrollSensitivity = oneHandScrollSens,
+                            onZoomModeChange = { zoomMode = it },
                             fastScrollEnabled = fastScrollEnabled,
+                            onFastScrollEnabledChange = { fastScrollEnabled = it },
                             fastScrollMultiplier = fastScrollMultiplier,
+                            onFastScrollMultiplierChange = { fastScrollMultiplier = it },
                             language = appLanguage,
-                            modeKeyboardVisible = modeKeyboardVisible,
-                            modeMouseVisible = modeMouseVisible,
-                            modeGamepadVisible = modeGamepadVisible,
-                            modePresenterVisible = modePresenterVisible,
-                            modeOneHandVisible = modeOneHandVisible,
-                            modeDrawVisible = modeDrawVisible,
-                            voiceLanguage = voiceLanguage,
-                            voiceAppendTrailingSpace = voiceAppendTrailingSpace,
-                            voiceInlinePunctuation = voiceInlinePunctuation,
-                            voiceSilenceTimeoutMs = voiceSilenceTimeoutMs.coerceIn(
-                                SettingsRepository.MIN_VOICE_SILENCE_TIMEOUT_MS,
-                                SettingsRepository.MAX_VOICE_SILENCE_TIMEOUT_MS
-                            ),
-                            voiceContinuousDictation = voiceContinuousDictation,
-                            showOnLockScreen = showOnLockScreen,
-                            desktopBridgeEnabled = desktopBridgeEnabled,
-                            desktopBridgeHost = desktopBridgeHost.trim(),
-                            desktopBridgePort = resolvedBridgePort,
-                            desktopBridgeToken = desktopBridgeToken.trim(),
-                            autoCheckUpdates = autoCheckUpdates
+                            embedded = true
                         )
-                        SettingsRepository.updateSettings(updated)
-                        val msg = if (appLanguage == AppLanguage.VIETNAMESE) "Đã lưu cài đặt!" else "Settings saved successfully!"
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PrimaryContainer,
-                        contentColor = OnPrimaryContainer
-                    )
-                ) {
-                    Icon(imageVector = Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(PocketStrings.settingsSave(appLanguage), fontWeight = FontWeight.Bold)
+                    }
+
+                    val keyboardSummary = if (appLanguage == AppLanguage.VIETNAMESE) {
+                        "${pasteDelay}ms • Rung: ${if (hapticsEnabled) "Bật" else "Tắt"} • Âm: ${if (soundEffectsEnabled) "Bật" else "Tắt"}"
+                    } else {
+                        "${pasteDelay}ms • Haptics: ${if (hapticsEnabled) "On" else "Off"} • Sound: ${if (soundEffectsEnabled) "On" else "Off"}"
+                    }
+
+                    CollapsibleSettingsCard(
+                        title = PocketStrings.settingsSectionKeyboardTitle(appLanguage),
+                        subtitle = keyboardSummary,
+                        expanded = expandedControlSection == CONTROL_SECTION_KEYBOARD,
+                        onToggle = { toggleControlSection(CONTROL_SECTION_KEYBOARD) },
+                        icon = Icons.Default.Keyboard,
+                        language = appLanguage
+                    ) {
+                        KeyboardSettingsSection(
+                            pasteDelay = pasteDelay,
+                            onPasteDelayChange = { pasteDelay = it },
+                            keyboardHaptics = keyboardHaptics,
+                            onKeyboardHapticsChange = { keyboardHaptics = it },
+                            hapticsEnabled = hapticsEnabled,
+                            onHapticsEnabledChange = { hapticsEnabled = it },
+                            soundEffectsEnabled = soundEffectsEnabled,
+                            onSoundEffectsEnabledChange = { soundEffectsEnabled = it },
+                            language = appLanguage,
+                            embedded = true
+                        )
+                    }
+
+                    val handednessLabel = if (oneHandHandedness == "Right") {
+                        PocketStrings.oneHandRightHand(appLanguage)
+                    } else {
+                        PocketStrings.oneHandLeftHand(appLanguage)
+                    }
+                    val oneHandSummary = "$handednessLabel • ${oneHandSeekStep}s • ${String.format(Locale.US, "%.1f", oneHandScrollSens)}×"
+
+                    CollapsibleSettingsCard(
+                        title = PocketStrings.settingsSectionOneHandTitle(appLanguage),
+                        subtitle = oneHandSummary,
+                        expanded = expandedControlSection == CONTROL_SECTION_ONE_HAND,
+                        onToggle = { toggleControlSection(CONTROL_SECTION_ONE_HAND) },
+                        icon = Icons.Default.PanTool,
+                        language = appLanguage
+                    ) {
+                        OneHandSettingsSection(
+                            oneHandHandedness = oneHandHandedness,
+                            onOneHandHandednessChange = { oneHandHandedness = it },
+                            oneHandSeekStep = oneHandSeekStep,
+                            onOneHandSeekStepChange = { oneHandSeekStep = it },
+                            oneHandScrollSens = oneHandScrollSens,
+                            onOneHandScrollSensChange = { oneHandScrollSens = it },
+                            language = appLanguage,
+                            embedded = true
+                        )
+                    }
+
+                    val gamepadSummary = "L ${(gpLeftDeadzone * 100).toInt()}% • R ${(gpRightDeadzone * 100).toInt()}%" +
+                        if (gpInvertY) {
+                            if (appLanguage == AppLanguage.VIETNAMESE) " • Đảo Y" else " • Invert Y"
+                        } else {
+                            ""
+                        }
+
+                    CollapsibleSettingsCard(
+                        title = PocketStrings.settingsSectionGamepadTitle(appLanguage),
+                        subtitle = gamepadSummary,
+                        expanded = expandedControlSection == CONTROL_SECTION_GAMEPAD,
+                        onToggle = { toggleControlSection(CONTROL_SECTION_GAMEPAD) },
+                        icon = Icons.Default.SportsEsports,
+                        language = appLanguage
+                    ) {
+                        GamepadSettingsSection(
+                            gpLeftDeadzone = gpLeftDeadzone,
+                            onGpLeftDeadzoneChange = { gpLeftDeadzone = it },
+                            gpLeftSens = gpLeftSens,
+                            onGpLeftSensChange = { gpLeftSens = it },
+                            gpLeftCurve = gpLeftCurve,
+                            onGpLeftCurveChange = { gpLeftCurve = it },
+                            gpRightDeadzone = gpRightDeadzone,
+                            onGpRightDeadzoneChange = { gpRightDeadzone = it },
+                            gpRightSens = gpRightSens,
+                            onGpRightSensChange = { gpRightSens = it },
+                            gpRightCurve = gpRightCurve,
+                            onGpRightCurveChange = { gpRightCurve = it },
+                            gpTriggerSens = gpTriggerSens,
+                            onGpTriggerSensChange = { gpTriggerSens = it },
+                            gpInvertY = gpInvertY,
+                            onGpInvertYChange = { gpInvertY = it },
+                            language = appLanguage,
+                            embedded = true
+                        )
+                    }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        SettingsRepository.resetToDefaults()
-                        pollingRate = 125f
-                        deadZone = 1
-                        accelFactor = 1.5f
-                        hapticTrackpad = true
-                        hapticIntensity = "Medium"
-                        naturalScroll = false
-                        dragLock = true
-                        pasteDelay = 15L
-                        keyboardHaptics = true
-                        hapticsEnabled = true
-                        soundEffectsEnabled = true
-                        keepAwake = "10 Minutes"
-                        appLanguage = AppLanguage.ENGLISH
-                        gpLeftDeadzone = 0.10f
-                        gpLeftSens = 1.0f
-                        gpLeftCurve = "Linear"
-                        gpRightDeadzone = 0.10f
-                        gpRightSens = 1.0f
-                        gpRightCurve = "Linear"
-                        gpTriggerSens = 1.0f
-                        gpInvertY = false
-                        pinchZoomEnabled = true
-                        pinchThreshold = 35.0f
-                        zoomMode = "Wheel"
-                        keepScreenAwake = false
-                        screenSleepTimeoutMinutes = 10
-                        oneHandHandedness = "Right"
-                        oneHandSeekStep = 10
-                        oneHandScrollSens = 1.0f
-                        fastScrollEnabled = true
-                        fastScrollMultiplier = 2.5f
-                        modeKeyboardVisible = true
-                        modeMouseVisible = true
-                        modeGamepadVisible = false
-                        modePresenterVisible = true
-                        modeOneHandVisible = true
-                        modeDrawVisible = false
-                        voiceLanguage = AppLanguage.ENGLISH
-                        voiceAppendTrailingSpace = true
-                        voiceInlinePunctuation = true
-                        voiceSilenceTimeoutMs = SettingsRepository.DEFAULT_VOICE_SILENCE_TIMEOUT_MS
-                        voiceContinuousDictation = true
-                        showOnLockScreen = false
-                        desktopBridgeEnabled = false
-                        desktopBridgeHost = ""
-                        desktopBridgePortText = DesktopLanBridgeClient.DEFAULT_PORT.toString()
-                        desktopBridgeToken = ""
-                        autoCheckUpdates = true
-                        val resetMsg = if (appLanguage == AppLanguage.VIETNAMESE) "Đã khôi phục cài đặt mặc định." else "Reset to default settings."
-                        Toast.makeText(context, resetMsg, Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = TextSecondary
+                SETTINGS_TAB_SYSTEM -> {
+                    SettingsTelemetryBanner(
+                        hostName = hostName,
+                        pollingRate = pollingRate,
+                        language = appLanguage
                     )
-                ) {
-                    Icon(imageVector = Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(PocketStrings.settingsReset(appLanguage))
+
+                    UsageStatsSettingsSection(
+                        language = appLanguage
+                    )
+
+                    VisibleModesSection(
+                        modeKeyboardVisible = modeKeyboardVisible,
+                        onModeKeyboardVisibleChange = { handleModeVisibilityChange(it) { modeKeyboardVisible = it } },
+                        modeMouseVisible = modeMouseVisible,
+                        onModeMouseVisibleChange = { handleModeVisibilityChange(it) { modeMouseVisible = it } },
+                        modeGamepadVisible = modeGamepadVisible,
+                        onModeGamepadVisibleChange = { handleModeVisibilityChange(it) { modeGamepadVisible = it } },
+                        modePresenterVisible = modePresenterVisible,
+                        onModePresenterVisibleChange = { handleModeVisibilityChange(it) { modePresenterVisible = it } },
+                        modeOneHandVisible = modeOneHandVisible,
+                        onModeOneHandVisibleChange = { handleModeVisibilityChange(it) { modeOneHandVisible = it } },
+                        modeDrawVisible = modeDrawVisible,
+                        onModeDrawVisibleChange = { handleModeVisibilityChange(it) { modeDrawVisible = it } },
+                        language = appLanguage
+                    )
+
+                    ScreenBehaviorSettingsSection(
+                        keepScreenAwake = keepScreenAwake,
+                        onKeepScreenAwakeChange = { keepScreenAwake = it },
+                        screenSleepTimeoutMinutes = screenSleepTimeoutMinutes,
+                        onScreenSleepTimeoutMinutesChange = { screenSleepTimeoutMinutes = it },
+                        language = appLanguage
+                    )
+
+                    AppUpdateSettingsSection(
+                        autoCheckUpdates = autoCheckUpdates,
+                        onAutoCheckUpdatesChange = { autoCheckUpdates = it },
+                        language = appLanguage
+                    )
+
+                    DiagnosticsSummarySection(
+                        hostName = hostName,
+                        language = appLanguage
+                    )
+
+                    OutlinedButton(
+                        onClick = resetAllSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = TextSecondary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RestartAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = PocketStrings.settingsReset(appLanguage),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun SettingsTabButton(
+    icon: ImageVector,
+    label: String,
+    isSelected: Boolean,
+    language: AppLanguage,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSelected) PrimaryContainer else Color.Transparent)
+            .pocketClickable(
+                onClickLabel = PocketStrings.a11ySelectSettingsTab(language, label),
+                role = Role.Tab,
+                enforceMinTouchTarget = true,
+                onClick = onClick
+            )
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isSelected) OnPrimaryContainer else TextSecondary,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = if (isSelected) OnPrimaryContainer else TextSecondary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

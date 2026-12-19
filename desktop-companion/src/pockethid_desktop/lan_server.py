@@ -29,6 +29,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from pockethid_desktop import __version__
 from pockethid_desktop.config import DEFAULT_DISCOVERY_PORT
+from pockethid_desktop.iphone_pwa import (
+    render_iphone_pwa_html,
+    render_pwa_icon_png,
+    render_pwa_manifest,
+    render_pwa_service_worker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +207,31 @@ class DesktopLanServer:
             def log_message(self, format: str, *args: Any) -> None:
                 logger.debug("LAN HTTP %s - " + format, self.address_string(), *args)
 
+            def _send_bytes(
+                self,
+                status: HTTPStatus,
+                raw: bytes,
+                *,
+                content_type: str,
+                cache_control: str = "no-store",
+                extra_headers: dict[str, str] | None = None,
+            ) -> None:
+                try:
+                    self.send_response(int(status))
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", cache_control)
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    if extra_headers:
+                        for k, v in extra_headers.items():
+                            self.send_header(k, v)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    logger.debug("Client disconnected before receiving LAN asset response.")
+
             def _send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
                 raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 try:
@@ -322,11 +353,81 @@ class DesktopLanServer:
                 return stripped or "/"
 
             def do_GET(self) -> None:  # noqa: N802
-                if not self._authenticate():
-                    return
-
                 parsed_url = urlsplit(self.path)
                 route = parsed_url.path.rstrip("/") or "/"
+
+                # Unauthenticated static read-only iPhone Safari PWA shell assets
+                # (zero secrets, zero user data — all API calls strictly require token).
+                if route == "/":
+                    self.send_response(int(HTTPStatus.FOUND))
+                    self.send_header("Location", "/iphone")
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    return
+
+                if route == "/iphone":
+                    pc_label = socket.gethostname() or "PocketHID PC"
+                    html_bytes = render_iphone_pwa_html(
+                        pc_name=pc_label, version=__version__
+                    )
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        html_bytes,
+                        content_type="text/html; charset=utf-8",
+                        cache_control="no-store",
+                        extra_headers={
+                            "X-Frame-Options": "DENY",
+                            "Content-Security-Policy": (
+                                "default-src 'self'; "
+                                "script-src 'self' 'unsafe-inline'; "
+                                "style-src 'self' 'unsafe-inline'; "
+                                "img-src 'self' data:; "
+                                "connect-src 'self'"
+                            ),
+                        },
+                    )
+                    return
+
+                if route == "/iphone/manifest.webmanifest":
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        render_pwa_manifest(),
+                        content_type="application/manifest+json; charset=utf-8",
+                        cache_control="no-cache",
+                    )
+                    return
+
+                if route == "/iphone/sw.js":
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        render_pwa_service_worker(),
+                        content_type="application/javascript; charset=utf-8",
+                        cache_control="no-cache",
+                    )
+                    return
+
+                if route == "/iphone/icon-192.png":
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        render_pwa_icon_png(192),
+                        content_type="image/png",
+                        cache_control="public, max-age=86400",
+                    )
+                    return
+
+                if route == "/iphone/icon-512.png":
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        render_pwa_icon_png(512),
+                        content_type="image/png",
+                        cache_control="public, max-age=86400",
+                    )
+                    return
+
+                if not self._authenticate():
+                    return
 
                 if route == "/health":
                     status_info = target.get_status()
@@ -576,6 +677,63 @@ class DesktopLanServer:
                     dismiss_fn = getattr(target, "dismiss_pending_agent_action", None)
                     dismissed = bool(dismiss_fn()) if callable(dismiss_fn) else False
                     self._send_json(HTTPStatus.OK, {"ok": True, "dismissed": dismissed})
+                    return
+
+                if route == "/mouse":
+                    ok, body = self._read_json_body(required=True)
+                    if not ok or body is None:
+                        return
+                    raw_dx = body.get("dx", 0)
+                    raw_dy = body.get("dy", 0)
+                    raw_wheel = body.get("wheel", 0)
+                    raw_action = body.get("action", "")
+                    if (
+                        isinstance(raw_dx, bool)
+                        or not isinstance(raw_dx, int)
+                        or isinstance(raw_dy, bool)
+                        or not isinstance(raw_dy, int)
+                        or isinstance(raw_wheel, bool)
+                        or not isinstance(raw_wheel, int)
+                    ):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "mouse_coords_must_be_integers"},
+                        )
+                        return
+                    if not isinstance(raw_action, str):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_action_must_be_string"},
+                        )
+                        return
+                    mouse_fn = getattr(target, "inject_remote_mouse", None)
+                    if not callable(mouse_fn):
+                        self._send_json(
+                            HTTPStatus.NOT_IMPLEMENTED,
+                            {"ok": False, "error": "mouse_unsupported"},
+                        )
+                        return
+                    try:
+                        result = mouse_fn(
+                            dx=raw_dx,
+                            dy=raw_dy,
+                            wheel=raw_wheel,
+                            action=raw_action.strip().lower(),
+                        )
+                    except ValueError as exc:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "invalid_mouse_action", "detail": str(exc)},
+                        )
+                        return
+                    except Exception as exc:
+                        logger.exception("Failed to inject remote mouse event")
+                        self._send_json(
+                            HTTPStatus.INTERNAL_SERVER_ERROR,
+                            {"ok": False, "error": "mouse_failed", "detail": str(exc)},
+                        )
+                        return
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
                     return
 
                 if route == "/inject/command":

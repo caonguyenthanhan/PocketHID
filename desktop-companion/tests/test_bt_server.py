@@ -43,13 +43,12 @@ def _read_json_line(sock: socket.socket, timeout: float = 3.0) -> dict[str, obje
     sock.settimeout(timeout)
     buf = bytearray()
     while True:
-        chunk = sock.recv(4096)
+        chunk = sock.recv(1)
         if not chunk:
             raise EOFError("Socket closed before newline")
+        if chunk == b"\n":
+            return json.loads(buf.decode("utf-8"))
         buf.extend(chunk)
-        nl = buf.find(b"\n")
-        if nl != -1:
-            return json.loads(buf[:nl].decode("utf-8"))
 
 
 def test_parse_and_encode_bt_frame_valid_and_invalid() -> None:

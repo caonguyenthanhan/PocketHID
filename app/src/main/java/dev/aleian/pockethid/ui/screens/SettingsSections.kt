@@ -11,12 +11,18 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +40,11 @@ import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -42,6 +52,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -78,6 +89,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -182,6 +194,344 @@ fun SegmentButton(
                 text = subLabel,
                 fontSize = 8.sp,
                 color = if (isSelected) OnPrimaryContainer.copy(alpha = 0.8f) else TextMuted
+            )
+        }
+    }
+}
+
+@Composable
+fun CollapsibleSettingsCard(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    language: AppLanguage = AppLanguage.ENGLISH,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceContainer)
+            .border(
+                width = 1.dp,
+                color = if (expanded) PrimaryBlue.copy(alpha = 0.5f) else DarkBorder,
+                shape = RoundedCornerShape(12.dp)
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pocketClickable(
+                    onClickLabel = PocketStrings.a11yToggleSection(language, title, expanded),
+                    enforceMinTouchTarget = true,
+                    onClick = onToggle
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (icon != null) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            if (expanded) PrimaryContainer.copy(alpha = 0.18f)
+                            else SurfaceContainerLowest
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (expanded) PrimaryBlue else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (expanded) PrimaryBlue else TextMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(DarkBorder)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = content
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionSurfaceContainer(
+    embedded: Boolean,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    if (embedded) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content
+        )
+    } else {
+        SectionHeader(icon = icon, title = title, subtitle = subtitle)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceContainer)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                .padding(14.dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+fun LanguageAndVoiceSettingsCard(
+    appLanguage: AppLanguage,
+    onAppLanguageChange: (AppLanguage) -> Unit,
+    voiceLanguage: AppLanguage,
+    onVoiceLanguageChange: (AppLanguage) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader(
+            icon = Icons.Default.Language,
+            title = PocketStrings.settingsLanguageCardTitle(appLanguage),
+            subtitle = "EN / VI"
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceContainer)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CompactLanguageToggleRow(
+                label = PocketStrings.settingsAppLanguageLabel(appLanguage),
+                activeLabel = if (appLanguage == AppLanguage.ENGLISH) "English" else "Tiếng Việt",
+                selected = appLanguage,
+                uiLanguage = appLanguage,
+                onSelect = onAppLanguageChange
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DarkBorder)
+            )
+
+            CompactLanguageToggleRow(
+                label = PocketStrings.settingsVoiceLanguageLabel(appLanguage),
+                activeLabel = if (voiceLanguage == AppLanguage.ENGLISH) "English" else "Tiếng Việt",
+                selected = voiceLanguage,
+                uiLanguage = appLanguage,
+                onSelect = onVoiceLanguageChange
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactLanguageToggleRow(
+    label: String,
+    activeLabel: String,
+    selected: AppLanguage,
+    uiLanguage: AppLanguage,
+    onSelect: (AppLanguage) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = activeLabel,
+                fontSize = 11.sp,
+                color = TextSecondary
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LanguageChoiceChip(
+                code = "EN",
+                isSelected = selected == AppLanguage.ENGLISH,
+                clickLabel = PocketStrings.a11ySelectLanguage(uiLanguage, "English"),
+                onClick = { onSelect(AppLanguage.ENGLISH) }
+            )
+            LanguageChoiceChip(
+                code = "VI",
+                isSelected = selected == AppLanguage.VIETNAMESE,
+                clickLabel = PocketStrings.a11ySelectLanguage(uiLanguage, "Tiếng Việt"),
+                onClick = { onSelect(AppLanguage.VIETNAMESE) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LanguageChoiceChip(
+    code: String,
+    isSelected: Boolean,
+    clickLabel: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSelected) CyanAccent.copy(alpha = 0.2f) else SurfaceContainerLowest)
+            .border(
+                width = 1.dp,
+                color = if (isSelected) CyanAccent else DarkBorder,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .pocketClickable(
+                onClickLabel = clickLabel,
+                enforceMinTouchTarget = true,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = code,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isSelected) CyanAccent else TextMuted
+        )
+    }
+}
+
+@Composable
+fun VoiceDictationSettingsCard(
+    voiceSilenceTimeoutMs: Int,
+    onVoiceSilenceTimeoutMsChange: (Int) -> Unit,
+    voiceContinuousDictation: Boolean,
+    onVoiceContinuousDictationChange: (Boolean) -> Unit,
+    voiceInlinePunctuation: Boolean,
+    onVoiceInlinePunctuationChange: (Boolean) -> Unit,
+    voiceAppendTrailingSpace: Boolean,
+    onVoiceAppendTrailingSpaceChange: (Boolean) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader(
+            icon = Icons.Default.Mic,
+            title = PocketStrings.settingsVoiceDictationTitle(language),
+            subtitle = "STT • AUTO-COMMIT"
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceContainer)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VoiceSilenceTimeoutSettingRow(
+                voiceSilenceTimeoutMs = voiceSilenceTimeoutMs,
+                onVoiceSilenceTimeoutMsChange = onVoiceSilenceTimeoutMsChange,
+                language = language
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DarkBorder)
+            )
+
+            VoiceContinuousDictationSettingRow(
+                voiceContinuousDictation = voiceContinuousDictation,
+                onVoiceContinuousDictationChange = onVoiceContinuousDictationChange,
+                language = language
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DarkBorder)
+            )
+
+            VoiceInlinePunctuationSettingRow(
+                voiceInlinePunctuation = voiceInlinePunctuation,
+                onVoiceInlinePunctuationChange = onVoiceInlinePunctuationChange,
+                language = language
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DarkBorder)
+            )
+
+            VoiceTrailingSpaceSettingRow(
+                voiceAppendTrailingSpace = voiceAppendTrailingSpace,
+                onVoiceAppendTrailingSpaceChange = onVoiceAppendTrailingSpaceChange,
+                language = language
             )
         }
     }
@@ -300,23 +650,15 @@ fun MouseTrackpadSettingsSection(
     onFastScrollEnabledChange: (Boolean) -> Unit,
     fastScrollMultiplier: Float,
     onFastScrollMultiplierChange: (Float) -> Unit,
-    language: AppLanguage = AppLanguage.ENGLISH
+    language: AppLanguage = AppLanguage.ENGLISH,
+    embedded: Boolean = false
 ) {
-    SectionHeader(
+    SectionSurfaceContainer(
+        embedded = embedded,
         icon = Icons.Default.Mouse,
         title = if (language == AppLanguage.VIETNAMESE) "Cấu hình Chuột & Bàn rê" else "Mouse & Trackpad Engine",
         subtitle = "Subsystem 0x01"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceContainer)
-            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-            .padding(14.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             // Polling Rate
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -585,7 +927,6 @@ fun MouseTrackpadSettingsSection(
                     )
                 }
             }
-        }
     }
 }
 
@@ -599,23 +940,15 @@ fun KeyboardSettingsSection(
     onHapticsEnabledChange: (Boolean) -> Unit,
     soundEffectsEnabled: Boolean,
     onSoundEffectsEnabledChange: (Boolean) -> Unit,
-    language: AppLanguage = AppLanguage.ENGLISH
+    language: AppLanguage = AppLanguage.ENGLISH,
+    embedded: Boolean = false
 ) {
-    SectionHeader(
+    SectionSurfaceContainer(
+        embedded = embedded,
         icon = Icons.Default.Keyboard,
         title = if (language == AppLanguage.VIETNAMESE) "Cấu hình Bàn phím & Scancode" else "Keyboard & Scancode Engine",
         subtitle = "Subsystem 0x02"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceContainer)
-            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-            .padding(14.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -733,7 +1066,6 @@ fun KeyboardSettingsSection(
                     )
                 )
             }
-        }
     }
 }
 
@@ -755,23 +1087,15 @@ fun GamepadSettingsSection(
     onGpTriggerSensChange: (Float) -> Unit,
     gpInvertY: Boolean,
     onGpInvertYChange: (Boolean) -> Unit,
-    language: AppLanguage = AppLanguage.ENGLISH
+    language: AppLanguage = AppLanguage.ENGLISH,
+    embedded: Boolean = false
 ) {
-    SectionHeader(
+    SectionSurfaceContainer(
+        embedded = embedded,
         icon = Icons.Default.SportsEsports,
         title = if (language == AppLanguage.VIETNAMESE) "Hiệu chỉnh Tay cầm Gamepad" else "Gamepad & Controller Calibration",
         subtitle = "Report ID 4 • Direct HID Joystick"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceContainer)
-            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-            .padding(14.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
                 text = if (language == AppLanguage.VIETNAMESE) "CẦN TRÁI (LEFT ANALOG STICK)" else "LEFT ANALOG STICK",
                 fontSize = 12.sp,
@@ -852,7 +1176,6 @@ fun GamepadSettingsSection(
                     colors = SwitchDefaults.colors(checkedThumbColor = TextPrimary, checkedTrackColor = PrimaryContainer)
                 )
             }
-        }
     }
 }
 
@@ -864,23 +1187,15 @@ fun OneHandSettingsSection(
     onOneHandSeekStepChange: (Int) -> Unit,
     oneHandScrollSens: Float,
     onOneHandScrollSensChange: (Float) -> Unit,
-    language: AppLanguage = AppLanguage.ENGLISH
+    language: AppLanguage = AppLanguage.ENGLISH,
+    embedded: Boolean = false
 ) {
-    SectionHeader(
+    SectionSurfaceContainer(
+        embedded = embedded,
         icon = Icons.Default.PanTool,
         title = if (language == AppLanguage.VIETNAMESE) "Điều khiển 1-Tay & Công thái học" else "One-Hand Remote Control",
         subtitle = "Thumb Ergonomics"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceContainer)
-            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-            .padding(14.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             // Handedness Selector
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -993,7 +1308,6 @@ fun OneHandSettingsSection(
                     )
                 )
             }
-        }
     }
 }
 
@@ -1420,6 +1734,7 @@ fun DesktopBridgeSettingsSection(
     var discoverStatusOk by remember { mutableStateOf<Boolean?>(null) }
     var discoverStatusText by remember { mutableStateOf("") }
     var discoveredDesktops by remember { mutableStateOf<List<DiscoveredDesktop>>(emptyList()) }
+    var manualConfigExpanded by remember { mutableStateOf(false) }
 
     val textFieldColors = TextFieldDefaults.colors(
         focusedContainerColor = DarkSurface,
@@ -1432,21 +1747,22 @@ fun DesktopBridgeSettingsSection(
         unfocusedLabelColor = TextSecondary
     )
 
-    SectionHeader(
-        icon = Icons.Default.Wifi,
-        title = PocketStrings.settingsDesktopBridgeTitle(language),
-        subtitle = "Optional Wi-Fi Fallback"
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionHeader(
+            icon = Icons.Default.Wifi,
+            title = PocketStrings.settingsDesktopBridgeTitle(language),
+            subtitle = "QR • BT • LAN"
+        )
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceContainer)
-            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
-            .padding(14.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceContainer)
+                .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             // Prominent One-Tap Offline QR Pairing Button (Always visible even when LAN bridge is off)
             Row(
                 modifier = Modifier
@@ -1480,87 +1796,70 @@ fun DesktopBridgeSettingsSection(
                         text = PocketStrings.qrScanButtonSubtitle(language),
                         fontSize = 11.sp,
                         color = OnPrimaryContainer.copy(alpha = 0.85f),
-                        lineHeight = 15.sp
+                        lineHeight = 14.sp
                     )
                 }
             }
 
-            // Zero-Setup Bluetooth Voice Bridge Callout
-            Box(
+            // Compact Zero-Setup Bluetooth Voice Bridge Callout
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(StatusConnected.copy(alpha = 0.12f))
-                    .border(1.dp, StatusConnected.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                    .padding(10.dp)
+                    .background(StatusConnected.copy(alpha = 0.10f))
+                    .border(1.dp, StatusConnected.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.Top
             ) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        imageVector = Icons.Default.BluetoothConnected,
-                        contentDescription = null,
-                        tint = StatusConnected,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .padding(top = 2.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = PocketStrings.settingsDesktopBridgeBtHint(language),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary,
-                        lineHeight = 16.sp
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.BluetoothConnected,
+                    contentDescription = null,
+                    tint = StatusConnected,
+                    modifier = Modifier
+                        .size(15.dp)
+                        .padding(top = 2.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = PocketStrings.settingsDesktopBridgeBtHint(language),
+                    fontSize = 11.sp,
+                    color = TextPrimary,
+                    lineHeight = 15.sp
+                )
             }
 
-            Text(
-                text = PocketStrings.settingsDesktopBridgeSubtitle(language),
-                fontSize = 11.sp,
-                color = TextSecondary,
-                lineHeight = 16.sp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DarkBorder)
             )
 
-            // Offline BT HID Hotkey Hint
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(SurfaceContainerLowest)
-                    .padding(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = PrimaryBlue,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .padding(top = 2.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = PocketStrings.settingsDesktopBridgeHotkeyHint(language),
-                        fontSize = 11.sp,
-                        color = TextMuted,
-                        lineHeight = 16.sp
-                    )
-                }
-            }
-
-            // Master Opt-In Toggle
+            // Master Opt-In LAN Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = PocketStrings.settingsDesktopBridgeEnable(language),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = PocketStrings.settingsDesktopBridgeEnable(language),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = if (desktopBridgeEnabled) {
+                            PocketStrings.settingsDesktopBridgeSubtitle(language)
+                        } else {
+                            PocketStrings.settingsDesktopBridgeHotkeyHint(language)
+                        },
+                        fontSize = 11.sp,
+                        color = TextSecondary,
+                        lineHeight = 15.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
                 Switch(
                     checked = desktopBridgeEnabled,
                     onCheckedChange = { enabled ->
@@ -1571,6 +1870,7 @@ fun DesktopBridgeSettingsSection(
                             discoverStatusText = ""
                             discoverStatusOk = null
                             discoveredDesktops = emptyList()
+                            manualConfigExpanded = false
                         }
                     },
                     colors = SwitchDefaults.colors(
@@ -1706,105 +2006,179 @@ fun DesktopBridgeSettingsSection(
                     }
                 }
 
-                OutlinedTextField(
-                    value = desktopBridgeHost,
-                    onValueChange = {
-                        onDesktopBridgeHostChange(it)
-                        testStatusText = ""
-                        testStatusOk = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(PocketStrings.settingsDesktopBridgeHost(language), fontSize = 12.sp) },
-                    placeholder = { Text("192.168.1.50 / my-pc.local", fontSize = 12.sp, color = TextMuted) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = textFieldColors
-                )
-
-                OutlinedTextField(
-                    value = desktopBridgePortText,
-                    onValueChange = { raw ->
-                        onDesktopBridgePortTextChange(raw.filter { it.isDigit() }.take(5))
-                        testStatusText = ""
-                        testStatusOk = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(PocketStrings.settingsDesktopBridgePort(language), fontSize = 12.sp) },
-                    placeholder = { Text(DesktopLanBridgeClient.DEFAULT_PORT.toString(), fontSize = 12.sp, color = TextMuted) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = textFieldColors
-                )
-
-                OutlinedTextField(
-                    value = desktopBridgeToken,
-                    onValueChange = {
-                        onDesktopBridgeTokenChange(it)
-                        testStatusText = ""
-                        testStatusOk = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(PocketStrings.settingsDesktopBridgeToken(language), fontSize = 12.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = textFieldColors
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        val parsedPort = desktopBridgePortText.toIntOrNull() ?: -1
-                        val configErr = DesktopLanBridgeClient.validateConfig(
-                            desktopBridgeHost,
-                            parsedPort,
-                            desktopBridgeToken
-                        )
-                        if (configErr != null) {
-                            testStatusOk = false
-                            testStatusText = PocketStrings.settingsDesktopBridgeTestFail(language, configErr)
-                        } else {
-                            isTesting = true
-                            testStatusText = ""
-                            testStatusOk = null
-                            scope.launch {
-                                when (val res = DesktopLanBridgeClient.checkHealth(
-                                    host = desktopBridgeHost,
-                                    port = parsedPort,
-                                    token = desktopBridgeToken
-                                )) {
-                                    is BridgeResult.Success -> {
-                                        testStatusOk = true
-                                        testStatusText = PocketStrings.settingsDesktopBridgeTestOk(language)
-                                    }
-                                    is BridgeResult.Failure -> {
-                                        testStatusOk = false
-                                        testStatusText = PocketStrings.settingsDesktopBridgeTestFail(language, res.reason)
-                                    }
-                                }
-                                isTesting = false
-                            }
-                        }
-                    },
-                    enabled = !isTesting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(
-                        text = if (isTesting) "..." else PocketStrings.settingsDesktopBridgeTest(language),
-                        fontWeight = FontWeight.SemiBold,
-                        color = PrimaryBlue
-                    )
+                // Collapsible Manual Configuration (hides raw IP / Port / Token fields by default)
+                val manualTitle = PocketStrings.settingsManualConfigTitle(language)
+                val manualSubtitle = if (desktopBridgeHost.isNotBlank()) {
+                    "${desktopBridgeHost.trim()}:${desktopBridgePortText.ifBlank { DesktopLanBridgeClient.DEFAULT_PORT.toString() }}"
+                } else {
+                    PocketStrings.settingsManualConfigEmpty(language)
                 }
 
-                if (testStatusText.isNotEmpty()) {
-                    Text(
-                        text = testStatusText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (testStatusOk == true) StatusConnected else Color(0xFFEF4444)
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SurfaceContainerLowest)
+                        .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pocketClickable(
+                                onClickLabel = PocketStrings.a11yToggleSection(
+                                    language,
+                                    manualTitle,
+                                    manualConfigExpanded
+                                ),
+                                enforceMinTouchTarget = true
+                            ) { manualConfigExpanded = !manualConfigExpanded }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = if (manualConfigExpanded) PrimaryBlue else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = manualTitle,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = manualSubtitle,
+                                fontSize = 11.sp,
+                                fontFamily = if (desktopBridgeHost.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                                color = if (desktopBridgeHost.isNotBlank()) PrimaryBlue else TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = if (manualConfigExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (manualConfigExpanded) PrimaryBlue else TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = manualConfigExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = desktopBridgeHost,
+                                onValueChange = {
+                                    onDesktopBridgeHostChange(it)
+                                    testStatusText = ""
+                                    testStatusOk = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text(PocketStrings.settingsDesktopBridgeHost(language), fontSize = 12.sp) },
+                                placeholder = { Text("192.168.1.50 / my-pc.local", fontSize = 12.sp, color = TextMuted) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = textFieldColors
+                            )
+
+                            OutlinedTextField(
+                                value = desktopBridgePortText,
+                                onValueChange = { raw ->
+                                    onDesktopBridgePortTextChange(raw.filter { it.isDigit() }.take(5))
+                                    testStatusText = ""
+                                    testStatusOk = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text(PocketStrings.settingsDesktopBridgePort(language), fontSize = 12.sp) },
+                                placeholder = { Text(DesktopLanBridgeClient.DEFAULT_PORT.toString(), fontSize = 12.sp, color = TextMuted) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = textFieldColors
+                            )
+
+                            OutlinedTextField(
+                                value = desktopBridgeToken,
+                                onValueChange = {
+                                    onDesktopBridgeTokenChange(it)
+                                    testStatusText = ""
+                                    testStatusOk = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text(PocketStrings.settingsDesktopBridgeToken(language), fontSize = 12.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = textFieldColors
+                            )
+
+                            OutlinedButton(
+                                onClick = {
+                                    val parsedPort = desktopBridgePortText.toIntOrNull() ?: -1
+                                    val configErr = DesktopLanBridgeClient.validateConfig(
+                                        desktopBridgeHost,
+                                        parsedPort,
+                                        desktopBridgeToken
+                                    )
+                                    if (configErr != null) {
+                                        testStatusOk = false
+                                        testStatusText = PocketStrings.settingsDesktopBridgeTestFail(language, configErr)
+                                    } else {
+                                        isTesting = true
+                                        testStatusText = ""
+                                        testStatusOk = null
+                                        scope.launch {
+                                            when (val res = DesktopLanBridgeClient.checkHealth(
+                                                host = desktopBridgeHost,
+                                                port = parsedPort,
+                                                token = desktopBridgeToken
+                                            )) {
+                                                is BridgeResult.Success -> {
+                                                    testStatusOk = true
+                                                    testStatusText = PocketStrings.settingsDesktopBridgeTestOk(language)
+                                                }
+                                                is BridgeResult.Failure -> {
+                                                    testStatusOk = false
+                                                    testStatusText = PocketStrings.settingsDesktopBridgeTestFail(language, res.reason)
+                                                }
+                                            }
+                                            isTesting = false
+                                        }
+                                    }
+                                },
+                                enabled = !isTesting,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = if (isTesting) "..." else PocketStrings.settingsDesktopBridgeTest(language),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PrimaryBlue
+                                )
+                            }
+
+                            if (testStatusText.isNotEmpty()) {
+                                Text(
+                                    text = testStatusText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (testStatusOk == true) StatusConnected else Color(0xFFEF4444)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2223,7 +2597,13 @@ fun LockScreenBackgroundSettingsSection(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val grantedCount = listOf(hasMicPerm, isIgnoringBatteryOpt, hasNotifPerm).count { it }
+    val allPermissionsGranted = grantedCount == 3
+    var permissionsExpanded by remember(allPermissionsGranted) {
+        mutableStateOf(!allPermissionsGranted)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(
             icon = Icons.Default.LockOpen,
             title = PocketStrings.settingsLockScreenSectionTitle(language),
@@ -2239,52 +2619,6 @@ fun LockScreenBackgroundSettingsSection(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            PermissionChecklistRow(
-                label = PocketStrings.settingsPermMicLabel(language),
-                granted = hasMicPerm,
-                language = language,
-                onRequest = {
-                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            )
-
-            PermissionChecklistRow(
-                label = PocketStrings.settingsPermBatteryLabel(language),
-                granted = isIgnoringBatteryOpt,
-                language = language,
-                onRequest = {
-                    runCatching {
-                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:${context.packageName}")
-                        }
-                        context.startActivity(intent)
-                    }.onFailure {
-                        runCatching {
-                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                        }
-                    }
-                    permRefreshTick++
-                }
-            )
-
-            PermissionChecklistRow(
-                label = PocketStrings.settingsPermNotifLabel(language),
-                granted = hasNotifPerm,
-                language = language,
-                onRequest = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(DarkBorder)
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2300,7 +2634,8 @@ fun LockScreenBackgroundSettingsSection(
                     Text(
                         text = PocketStrings.settingsLockScreenShowToggleDesc(language),
                         fontSize = 11.sp,
-                        color = TextSecondary
+                        color = TextSecondary,
+                        lineHeight = 15.sp
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -2317,16 +2652,122 @@ fun LockScreenBackgroundSettingsSection(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DarkBorder)
+            )
+
+            // Compact collapsible 3-permission checklist (auto-collapsed when 3/3 granted, toggleable on tap)
+            val permTitle = PocketStrings.settingsPermSummaryTitle(language)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(SurfaceContainerLowest)
-                    .border(1.dp, AccentAmber.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                    .padding(10.dp)
+                    .pocketClickable(
+                        onClickLabel = PocketStrings.a11yToggleSection(
+                            language,
+                            permTitle,
+                            permissionsExpanded
+                        ),
+                        enforceMinTouchTarget = true
+                    ) { permissionsExpanded = !permissionsExpanded }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = PocketStrings.settingsHyperOsTip(language),
-                    fontSize = 11.sp,
-                    color = TextSecondary
+                Icon(
+                    imageVector = if (allPermissionsGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = if (allPermissionsGranted) StatusConnected else AccentAmber,
+                    modifier = Modifier.size(18.dp)
                 )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = permTitle,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = if (allPermissionsGranted) {
+                            PocketStrings.settingsPermSummaryReady(language, grantedCount, 3)
+                        } else {
+                            PocketStrings.settingsPermSummaryAction(language, grantedCount, 3)
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (allPermissionsGranted) StatusConnected else AccentAmber
+                    )
+                }
+                Icon(
+                    imageVector = if (permissionsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = if (permissionsExpanded) PrimaryBlue else TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = permissionsExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PermissionChecklistRow(
+                        label = PocketStrings.settingsPermMicLabel(language),
+                        granted = hasMicPerm,
+                        language = language,
+                        onRequest = {
+                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    )
+
+                    PermissionChecklistRow(
+                        label = PocketStrings.settingsPermBatteryLabel(language),
+                        granted = isIgnoringBatteryOpt,
+                        language = language,
+                        onRequest = {
+                            runCatching {
+                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                context.startActivity(intent)
+                            }.onFailure {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                }
+                            }
+                            permRefreshTick++
+                        }
+                    )
+
+                    PermissionChecklistRow(
+                        label = PocketStrings.settingsPermNotifLabel(language),
+                        granted = hasNotifPerm,
+                        language = language,
+                        onRequest = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SurfaceContainerLowest)
+                            .border(1.dp, AccentAmber.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = PocketStrings.settingsHyperOsTip(language),
+                            fontSize = 11.sp,
+                            color = TextSecondary,
+                            lineHeight = 15.sp
+                        )
+                    }
+                }
             }
         }
     }

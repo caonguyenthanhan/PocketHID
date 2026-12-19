@@ -549,6 +549,36 @@ def run_self_test() -> int:
             raise RuntimeError(f"Unexpected symbol plan: {sym_plan}")
         logger.info("Self-test v2.2.0 Glossary + DomainContext + Keyboard-Only Agent OK")
 
+        # 12. v2.3.0 checks: True In-Place Live-Type diff, Win32 Mouse builder, iPhone Safari PWA assets
+        from pockethid_desktop.iphone_pwa import (
+            build_iphone_pwa_url,
+            render_iphone_pwa_html,
+            render_pwa_icon_png,
+            render_pwa_manifest,
+        )
+        from pockethid_desktop.live_typer import InPlaceLiveTyper
+        from pockethid_desktop.win32_injector import build_mouse_inputs, build_replace_inputs
+
+        typer = InPlaceLiveTyper(get_hwnd=lambda: 1001)
+        bs1, ins1 = typer.plan_partial("xin chào")
+        bs2, ins2 = typer.plan_commit("Xin chào ")
+        if (bs1, ins1) != (0, "xin chào") or bs2 != 8 or ins2 != "Xin chào ":
+            raise RuntimeError(f"Unexpected LiveTyper diff: {(bs1, ins1)} / {(bs2, ins2)}")
+        if len(build_replace_inputs(2, "ab")) != 8:
+            raise RuntimeError("Unexpected build_replace_inputs event count.")
+        if len(build_mouse_inputs(dx=10, dy=-5, action="left_click")) != 3:
+            raise RuntimeError("Unexpected build_mouse_inputs event count.")
+        pwa_url = build_iphone_pwa_url(lan_ip="192.168.1.2", lan_port=8765, lan_token="0" * 32)
+        if not pwa_url.startswith("http://192.168.1.2:8765/iphone#token="):
+            raise RuntimeError(f"Unexpected iPhone PWA URL: {pwa_url!r}")
+        if b"PocketHID" not in render_iphone_pwa_html(pc_name="Test", version=__version__):
+            raise RuntimeError("iPhone PWA HTML renderer missing brand marker.")
+        if not render_pwa_icon_png(192).startswith(b"\x89PNG"):
+            raise RuntimeError("iPhone PWA PNG icon renderer failed.")
+        if b"standalone" not in render_pwa_manifest():
+            raise RuntimeError("iPhone PWA manifest missing standalone mode.")
+        logger.info("Self-test v2.3.0 Live-Type + Win32 Mouse + iPhone Safari PWA OK")
+
         logger.info("SELF_TEST_OK")
         _safe_print("SELF_TEST_OK")
         return 0

@@ -44,6 +44,9 @@ DEFAULT_USER_KEYWORDS: tuple[str, ...] = (
     "GPU",
     "model",
     "prompt",
+    "PWA",
+    "Safari",
+    "iPhone",
 )
 
 # High-confidence built-in STT homophone fixes observed in real VI+EN dictation
@@ -65,6 +68,9 @@ DEFAULT_USER_ALIASES: dict[str, str] = {
     "asian": "Agent",
     "ây dần": "Agent",
     "áp": "app",
+    "bị up a": "PWA",
+    "pê đúp a": "PWA",
+    "pô két": "PocketHID",
 }
 
 # Negative Vietnamese compound-word guards so short aliases never corrupt normal prose

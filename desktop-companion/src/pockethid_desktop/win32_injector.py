@@ -24,6 +24,29 @@ KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 
+# Win32 mouse event constants
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_WHEEL = 0x0800
+WHEEL_DELTA = 120
+
+VALID_MOUSE_ACTIONS: frozenset[str] = frozenset(
+    {
+        "",
+        "left_click",
+        "double_click",
+        "right_click",
+        "middle_click",
+        "left_down",
+        "left_up",
+    }
+)
+
 # Virtual-key codes
 VK_BACK = 0x08
 VK_TAB = 0x09
@@ -397,6 +420,96 @@ def build_command_inputs(cmd: VoiceCommand) -> list[INPUT]:
     return events
 
 
+def build_replace_inputs(backspaces: int, text: str) -> list[INPUT]:
+    """Build an atomic sequence of ``VK_BACK`` deletes followed by Unicode text events.
+
+    Emitting backspaces and replacement characters in one contiguous ``INPUT`` list
+    lets Windows process live-typing revisions atomically with zero visible flicker.
+    """
+    if not isinstance(text, str):
+        raise TypeError(f"text must be str, got {type(text).__name__}.")
+    count = max(0, int(backspaces))
+    events: list[INPUT] = []
+    for _ in range(count):
+        events.append(_make_vk_input(VK_BACK, key_up=False))
+        events.append(_make_vk_input(VK_BACK, key_up=True))
+    if text:
+        events.extend(build_text_inputs(text))
+    return events
+
+
+def _make_mouse_input(
+    flags: int,
+    *,
+    dx: int = 0,
+    dy: int = 0,
+    mouse_data: int = 0,
+) -> INPUT:
+    return INPUT(
+        type=INPUT_MOUSE,
+        mi=MOUSEINPUT(
+            dx=dx,
+            dy=dy,
+            mouseData=mouse_data & 0xFFFFFFFF,
+            dwFlags=flags,
+            time=0,
+            dwExtraInfo=0,
+        ),
+    )
+
+
+_MOUSE_ACTION_FLAGS: dict[str, tuple[int, ...]] = {
+    "": (),
+    "left_click": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+    "double_click": (
+        MOUSEEVENTF_LEFTDOWN,
+        MOUSEEVENTF_LEFTUP,
+        MOUSEEVENTF_LEFTDOWN,
+        MOUSEEVENTF_LEFTUP,
+    ),
+    "right_click": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    "middle_click": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+    "left_down": (MOUSEEVENTF_LEFTDOWN,),
+    "left_up": (MOUSEEVENTF_LEFTUP,),
+}
+
+
+def build_mouse_inputs(
+    *,
+    dx: int = 0,
+    dy: int = 0,
+    wheel: int = 0,
+    action: str = "",
+) -> list[INPUT]:
+    """Build Win32 ``INPUT`` mouse events for relative move, wheel scroll, and clicks.
+
+    ``dx`` and ``dy`` are clamped to ``-500..500`` and ``wheel`` to ``-1200..1200``.
+    Raises ``ValueError`` if ``action`` is not in ``VALID_MOUSE_ACTIONS``.
+    """
+    if not isinstance(action, str):
+        raise ValueError(f"Unsupported mouse action: {action!r}")
+    norm_action = action.strip().lower()
+    if norm_action not in VALID_MOUSE_ACTIONS:
+        raise ValueError(f"Unsupported mouse action: {action!r}")
+
+    clamped_dx = max(-500, min(500, int(dx)))
+    clamped_dy = max(-500, min(500, int(dy)))
+    clamped_wheel = max(-1200, min(1200, int(wheel)))
+
+    events: list[INPUT] = []
+    if clamped_dx != 0 or clamped_dy != 0:
+        events.append(
+            _make_mouse_input(MOUSEEVENTF_MOVE, dx=clamped_dx, dy=clamped_dy)
+        )
+    if clamped_wheel != 0:
+        events.append(
+            _make_mouse_input(MOUSEEVENTF_WHEEL, mouse_data=clamped_wheel)
+        )
+    for flag in _MOUSE_ACTION_FLAGS[norm_action]:
+        events.append(_make_mouse_input(flag))
+    return events
+
+
 class Win32TextInjector:
     """Windows ``SendInput`` injector for Vietnamese Unicode text and key commands."""
 
@@ -473,3 +586,22 @@ class Win32TextInjector:
     def inject_hotkey(self, keys: Sequence[str]) -> None:
         """Send an arbitrary validated virtual-key chord (e.g. ``('win', 'v')``)."""
         self._send_events(build_hotkey_inputs(keys))
+
+    def replace_text(self, backspaces: int, text: str) -> None:
+        """Atomically delete ``backspaces`` characters and type ``text`` via ``SendInput``."""
+        if not isinstance(text, str):
+            raise TypeError(f"text must be str, got {type(text).__name__}.")
+        self._send_events(build_replace_inputs(backspaces, text))
+
+    def inject_mouse(
+        self,
+        *,
+        dx: int = 0,
+        dy: int = 0,
+        wheel: int = 0,
+        action: str = "",
+    ) -> None:
+        """Inject relative mouse movement, wheel scroll, and/or button actions."""
+        self._send_events(
+            build_mouse_inputs(dx=dx, dy=dy, wheel=wheel, action=action)
+        )

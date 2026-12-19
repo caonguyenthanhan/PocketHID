@@ -969,4 +969,120 @@ object PocketStrings {
         AppLanguage.ENGLISH -> "Auto-commits each clause as you pause and keeps listening seamlessly until you stop"
         AppLanguage.VIETNAMESE -> "Tự chốt từng vế câu khi ngắt nhịp và tiếp tục nghe liền mạch cho tới khi bạn dừng"
     }
+
+    // --- v2.3.0 Streamlined 3-Tab Settings UI ---
+    fun settingsSaveShort(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Save"
+        AppLanguage.VIETNAMESE -> "Lưu"
+    }
+
+    fun settingsSavedToast(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Settings saved!"
+        AppLanguage.VIETNAMESE -> "Đã lưu cài đặt!"
+    }
+
+    fun settingsResetToast(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Reset to default settings."
+        AppLanguage.VIETNAMESE -> "Đã khôi phục cài đặt mặc định."
+    }
+
+    fun settingsMinModesToast(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "At least 3 modes must be visible!"
+        AppLanguage.VIETNAMESE -> "Cần ít nhất 3 chế độ!"
+    }
+
+    fun settingsTabEssentials(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Essentials"
+        AppLanguage.VIETNAMESE -> "Cơ bản"
+    }
+
+    fun settingsTabControls(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Controls"
+        AppLanguage.VIETNAMESE -> "Điều khiển"
+    }
+
+    fun settingsTabSystem(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "System"
+        AppLanguage.VIETNAMESE -> "Hệ thống"
+    }
+
+    fun settingsLanguageCardTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Language & Speech"
+        AppLanguage.VIETNAMESE -> "Ngôn ngữ & Giọng nói"
+    }
+
+    fun settingsAppLanguageLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "App Language"
+        AppLanguage.VIETNAMESE -> "Ngôn ngữ ứng dụng"
+    }
+
+    fun settingsVoiceLanguageLabel(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Voice Recognition"
+        AppLanguage.VIETNAMESE -> "Ngôn ngữ giọng nói"
+    }
+
+    fun settingsVoiceDictationTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Voice Dictation"
+        AppLanguage.VIETNAMESE -> "Nhập liệu Giọng nói"
+    }
+
+    fun settingsPermSummaryTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Background Permissions"
+        AppLanguage.VIETNAMESE -> "Quyền chạy ngầm"
+    }
+
+    fun settingsPermSummaryReady(lang: AppLanguage, granted: Int, total: Int) = when (lang) {
+        AppLanguage.ENGLISH -> "$granted/$total Ready"
+        AppLanguage.VIETNAMESE -> "$granted/$total Đã bật"
+    }
+
+    fun settingsPermSummaryAction(lang: AppLanguage, granted: Int, total: Int) = when (lang) {
+        AppLanguage.ENGLISH -> "$granted/$total • Tap to grant"
+        AppLanguage.VIETNAMESE -> "$granted/$total • Cần cấp quyền"
+    }
+
+    fun settingsManualConfigTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Manual Configuration"
+        AppLanguage.VIETNAMESE -> "Cấu hình thủ công"
+    }
+
+    fun settingsManualConfigEmpty(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Host IP, port & pairing token"
+        AppLanguage.VIETNAMESE -> "Nhập IP máy tính, cổng & mã ghép nối"
+    }
+
+    fun settingsSectionMouseTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Mouse & Trackpad"
+        AppLanguage.VIETNAMESE -> "Chuột & Trackpad"
+    }
+
+    fun settingsSectionKeyboardTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Keyboard & Audio"
+        AppLanguage.VIETNAMESE -> "Bàn phím & Âm thanh"
+    }
+
+    fun settingsSectionOneHandTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "One-Hand Control"
+        AppLanguage.VIETNAMESE -> "Điều khiển 1-Tay"
+    }
+
+    fun settingsSectionGamepadTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Gamepad Controller"
+        AppLanguage.VIETNAMESE -> "Tay cầm Gamepad"
+    }
+
+    fun a11yBack(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Back"
+        AppLanguage.VIETNAMESE -> "Quay lại"
+    }
+
+    fun a11ySelectSettingsTab(lang: AppLanguage, tabLabel: String) = when (lang) {
+        AppLanguage.ENGLISH -> "Open $tabLabel settings tab"
+        AppLanguage.VIETNAMESE -> "Mở mục cài đặt $tabLabel"
+    }
+
+    fun a11yToggleSection(lang: AppLanguage, sectionTitle: String, expanded: Boolean) = when (lang) {
+        AppLanguage.ENGLISH -> if (expanded) "Collapse $sectionTitle" else "Expand $sectionTitle"
+        AppLanguage.VIETNAMESE -> if (expanded) "Thu gọn $sectionTitle" else "Mở rộng $sectionTitle"
+    }
 }

@@ -47,6 +47,7 @@ from pockethid_desktop.context_glossary import (
     DEFAULT_USER_ALIASES,
     DEFAULT_USER_KEYWORDS,
 )
+from pockethid_desktop.iphone_pwa import build_iphone_pwa_url
 from pockethid_desktop.pairing_qr import (
     build_pairing_uri,
     render_pairing_qr_image,
@@ -360,181 +361,6 @@ def _apply_window_icon(window: Any) -> bool:
     except Exception:
         logger.debug("Could not apply window iconbitmap", exc_info=True)
     return False
-
-
-class LiveCaptionOverlay:
-    """Non-activating topmost 2-line Live Caption ribbon anchored above the mic pill.
-
-    Uses ``WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`` so live Vietnamese partial text
-    and auto-committed previous clauses appear right above the floating pill
-    without ever stealing keyboard focus from the active typing cursor.
-    """
-
-    def __init__(self, parent_root: Any) -> None:
-        import tkinter as tk
-
-        self._tk = tk
-        self._parent = parent_root
-        self._visible = False
-        self._destroyed = False
-        self._hide_after_id: str | None = None
-        self._last_committed: str = ""
-
-        win = tk.Toplevel(parent_root)
-        self.window = win
-        win.title("PocketHID Live Caption")
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        try:
-            win.attributes("-alpha", 0.94)
-        except tk.TclError:
-            pass
-        win.configure(bg="#06B6D4")
-
-        self._frame = tk.Frame(win, bg="#18181B", padx=10, pady=6)
-        self._frame.pack(padx=1, pady=1)
-
-        self._meta_var = tk.StringVar(value="🎙 Live Caption")
-        self._meta_label = tk.Label(
-            self._frame,
-            textvariable=self._meta_var,
-            bg="#18181B",
-            fg="#94A3B8",
-            font=("Segoe UI", 8),
-            anchor="w",
-            justify=tk.LEFT,
-            wraplength=420,
-        )
-        self._meta_label.pack(fill=tk.X)
-
-        self._caption_var = tk.StringVar(value="")
-        self._caption_label = tk.Label(
-            self._frame,
-            textvariable=self._caption_var,
-            bg="#18181B",
-            fg="#F8FAFC",
-            font=("Segoe UI", 10, "bold"),
-            anchor="w",
-            justify=tk.LEFT,
-            wraplength=420,
-        )
-        self._caption_label.pack(fill=tk.X, pady=(2, 0))
-
-        win.update_idletasks()
-        apply_win32_noactivate(win.winfo_id())
-        win.withdraw()
-
-    @property
-    def is_visible(self) -> bool:
-        return self._visible
-
-    def _cancel_hide_timer(self) -> None:
-        if self._hide_after_id is not None:
-            try:
-                self._parent.after_cancel(self._hide_after_id)
-            except Exception:
-                pass
-            self._hide_after_id = None
-
-    def reposition(self) -> None:
-        """Anchor the caption ribbon directly above the floating mic pill."""
-        if self._destroyed or not self._visible:
-            return
-        try:
-            self.window.update_idletasks()
-            cap_w = max(240, self.window.winfo_reqwidth())
-            cap_h = max(36, self.window.winfo_reqheight())
-            pill_x = self._parent.winfo_x()
-            pill_y = self._parent.winfo_y()
-            pill_w = max(240, self._parent.winfo_width())
-            screen_w = self._parent.winfo_screenwidth()
-            x = pill_x + pill_w - cap_w
-            x = max(16, min(x, screen_w - cap_w - 16))
-            y = max(16, pill_y - cap_h - 8)
-            self.window.geometry(f"+{x}+{y}")
-        except Exception:
-            logger.debug("LiveCaptionOverlay reposition failed", exc_info=True)
-
-    def show_live(
-        self,
-        partial_text: str,
-        *,
-        capture_mode: str = "dictation",
-        last_committed: str = "",
-    ) -> None:
-        """Display live partial speech text (up to 120 chars / 2 lines)."""
-        if self._destroyed:
-            return
-        clean = " ".join(partial_text.replace("\n", " ").split())
-        if not clean:
-            return
-        self._cancel_hide_timer()
-        if last_committed.strip():
-            self._last_committed = last_committed.strip()
-
-        is_agent = capture_mode == "agent"
-        border_col = "#F59E0B" if is_agent else "#06B6D4"
-        fg_col = "#FEF3C7" if is_agent else "#F8FAFC"
-        badge = "⚡ Lệnh Agent" if is_agent else "🎙 Live Caption"
-
-        if self._last_committed and not is_agent:
-            prev_short = _truncate_preview(self._last_committed, max_chars=64, keep_tail=True)
-            self._meta_var.set(f"{badge}  •  ✓ {prev_short}")
-        else:
-            self._meta_var.set(badge)
-
-        display_caption = _truncate_preview(clean, max_chars=120, keep_tail=True)
-        self._caption_var.set(display_caption)
-        self.window.configure(bg=border_col)
-        self._caption_label.configure(fg=fg_col)
-
-        if not self._visible:
-            self._visible = True
-            self.window.deiconify()
-            apply_win32_noactivate(self.window.winfo_id())
-        self.reposition()
-
-    def show_committed_briefly(self, committed_text: str, *, delay_ms: int = 1800) -> None:
-        """Flash the committed clause briefly on the ribbon, then auto-hide."""
-        if self._destroyed:
-            return
-        clean = " ".join(committed_text.replace("\n", " ").split())
-        if clean:
-            self._last_committed = clean
-        if not self._visible:
-            return
-        self._cancel_hide_timer()
-        if clean:
-            self._meta_var.set("✓ Đã gõ lên PC")
-            self._caption_var.set(_truncate_preview(clean, max_chars=120, keep_tail=True))
-            self.window.configure(bg="#22C55E")
-            self._caption_label.configure(fg="#DCFCE7")
-            self.reposition()
-        self._hide_after_id = self._parent.after(delay_ms, self.hide)
-
-    def hide(self, *, clear_history: bool = False) -> None:
-        """Hide the caption ribbon cleanly without affecting window focus."""
-        if self._destroyed:
-            return
-        self._cancel_hide_timer()
-        if clear_history:
-            self._last_committed = ""
-        if self._visible:
-            self._visible = False
-            try:
-                self.window.withdraw()
-            except Exception:
-                pass
-
-    def destroy(self) -> None:
-        if self._destroyed:
-            return
-        self._destroyed = True
-        self._cancel_hide_timer()
-        try:
-            self.window.destroy()
-        except Exception:
-            pass
 
 
 class FloatingMicPill:
@@ -916,7 +742,6 @@ class FloatingMicPill:
         self.root.update_idletasks()
         self._position_bottom_right()
         apply_win32_noactivate(self.root.winfo_id())
-        self.live_caption = LiveCaptionOverlay(self.root)
 
         if not self._visible:
             self.root.withdraw()
@@ -1030,8 +855,6 @@ class FloatingMicPill:
         new_y = self.root.winfo_y() + dy
         self.root.geometry(f"+{new_x}+{new_y}")
         self._drag_origin = (event.x_root, event.y_root)
-        if self.live_caption.is_visible:
-            self.live_caption.reposition()
         return "break"
 
     def _on_grip_up(self, _event: Any) -> str:
@@ -1258,16 +1081,10 @@ class FloatingMicPill:
             is_partial_preview = bool(live_cap)
             self._has_live_partial = is_partial_preview
             if is_partial_preview:
-                # Show compact tail in pill AND full 2-line ribbon in LiveCaptionOverlay
+                # Compact status tail in pill (text is live-typed directly at the blinking cursor!)
                 self._label_var.set(
                     _truncate_preview(f"ĐT: {live_cap}", max_chars=40, keep_tail=True)
                 )
-                if self._visible:
-                    self.live_caption.show_live(
-                        live_cap,
-                        capture_mode=self._capture_mode,
-                        last_committed=event.last_transcript,
-                    )
             else:
                 elapsed = max(0.0, time.monotonic() - self._recording_started_at)
                 timer_str = format_recording_timer(event.active_source, elapsed)
@@ -1290,7 +1107,6 @@ class FloatingMicPill:
         elif event.state == AppState.ERROR:
             self._recording_started_at = None
             self._has_live_partial = False
-            self.live_caption.hide(clear_history=True)
             self._cancel_toast_timer()
             self._dot_canvas.itemconfig(
                 self._dot_id, fill=_STATE_COLORS[AppState.ERROR]
@@ -1309,19 +1125,13 @@ class FloatingMicPill:
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
             if event.message and event.message.startswith("Mic: "):
                 # Quick source switch updates badge + ready button instantaneously
-                self.live_caption.hide()
                 self._cancel_toast_timer()
                 self._label_var.set(ready_label)
             elif event.message:
-                if event.message == "Đã hủy ghi âm":
-                    self.live_caption.hide(clear_history=True)
-                elif self.live_caption.is_visible and event.last_transcript:
-                    self.live_caption.show_committed_briefly(event.last_transcript)
                 self._cancel_toast_timer()
                 self._label_var.set(_truncate_preview(event.message, max_chars=40))
                 self._schedule_ready_reset(3000)
             else:
-                self.live_caption.hide()
                 # Avoid abruptly wiping a fresh injected-text toast on redundant idle ping
                 if prev_state == AppState.IDLE and self._toast_reset_after_id is not None:
                     return
@@ -1362,7 +1172,6 @@ class FloatingMicPill:
                         self.root.deiconify()
                         apply_win32_noactivate(self.root.winfo_id())
                     else:
-                        self.live_caption.hide()
                         self.root.withdraw()
                 elif kind == "call":
                     payload()
@@ -1403,10 +1212,6 @@ class FloatingMicPill:
         if self._destroyed:
             return
         self._destroyed = True
-        try:
-            self.live_caption.destroy()
-        except Exception:
-            pass
         try:
             self.root.quit()
             self.root.destroy()
@@ -1453,6 +1258,7 @@ class PairingSettingsDialog:
         self._refresh_after_id: str | None = None
         self._qr_photo: Any = None
         self._last_qr_uri: str = ""
+        self._qr_mode: str = "android"  # "android" | "iphone"
 
         token = controller.config.ensure_lan_token()
         save_config(controller.config, config_path=config_path)
@@ -1527,20 +1333,66 @@ class PairingSettingsDialog:
 
         tk.Label(
             qr_card,
-            text="📷 Quét QR đồng bộ từ điện thoại",
+            text="📷 Quét QR ghép đôi (Android App hoặc iPhone Safari 0đ)",
             bg=card,
             fg="#38BDF8",
-            font=("Segoe UI", 10, "bold"),
+            font=("Segoe UI", 9, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 8))
+        ).pack(fill=tk.X, pady=(0, 6))
 
-        # Crisp white padded tile holding 184x184px QR image
+        # 2-Tab QR Switcher: Android App vs iPhone Safari PWA
+        qr_tabs = tk.Frame(qr_card, bg=bg, padx=2, pady=2)
+        qr_tabs.pack(fill=tk.X, pady=(0, 6))
+        self._qr_tab_android = tk.Button(
+            qr_tabs,
+            text="📱 Android App",
+            command=lambda: self._set_qr_mode("android"),
+            bg="#0E7490",
+            fg="#FFFFFF",
+            activebackground="#0891B2",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            pady=3,
+            cursor="hand2",
+        )
+        self._qr_tab_android.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 2))
+        self._qr_tab_iphone = tk.Button(
+            qr_tabs,
+            text="🍎 iPhone (Safari PWA)",
+            command=lambda: self._set_qr_mode("iphone"),
+            bg=card,
+            fg=muted,
+            activebackground="#3F3F46",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            pady=3,
+            cursor="hand2",
+        )
+        self._qr_tab_iphone.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(2, 0))
+
+        # Crisp white padded tile holding 164x164px QR image (fits <= 660px cleanly)
         qr_tile_wrap = tk.Frame(qr_card, bg=card)
-        qr_tile_wrap.pack(fill=tk.X, pady=(0, 8))
-        qr_tile = tk.Frame(qr_tile_wrap, bg="#FFFFFF", padx=8, pady=8)
+        qr_tile_wrap.pack(fill=tk.X, pady=(0, 5))
+        qr_tile = tk.Frame(qr_tile_wrap, bg="#FFFFFF", padx=6, pady=6)
         qr_tile.pack(anchor="center")
         self._qr_label = tk.Label(qr_tile, bg="#FFFFFF", bd=0)
         self._qr_label.pack()
+
+        self._qr_hint_var = tk.StringVar(
+            value="Mở PocketHID Android → Quét mã QR ghép đôi"
+        )
+        tk.Label(
+            qr_card,
+            textvariable=self._qr_hint_var,
+            bg=card,
+            fg="#93C5FD",
+            font=("Segoe UI", 8),
+            anchor="w",
+            wraplength=325,
+            justify=tk.LEFT,
+        ).pack(fill=tk.X, pady=(0, 4))
 
         # Bluetooth Direct status & Live Phone Connected status
         self._bt_bridge_var = tk.StringVar()
@@ -1977,6 +1829,24 @@ class PairingSettingsDialog:
         )
         toggles_card.pack(fill=tk.X, pady=(0, 4))
 
+        self._live_type_var = tk.BooleanVar(
+            value=controller.config.live_type_enabled
+        )
+        tk.Checkbutton(
+            toggles_card,
+            text="⚡ Gõ trực tiếp ngay tại con trỏ chuột (Live-Type — nói tới đâu hiện chữ tới đó)",
+            variable=self._live_type_var,
+            command=self._handle_live_type_toggle,
+            bg=card,
+            fg="#38BDF8",
+            activebackground=card,
+            activeforeground="#FFFFFF",
+            selectcolor=bg,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
+
         self._inline_punct_var = tk.BooleanVar(
             value=controller.config.inline_voice_punctuation
         )
@@ -2016,7 +1886,7 @@ class PairingSettingsDialog:
         self._lan_var = tk.BooleanVar(value=is_lan_running())
         tk.Checkbutton(
             toggles_card,
-            text="Bật LAN Bridge (Wi-Fi dự phòng & đồng bộ QR qua Wi-Fi)",
+            text="Bật LAN Bridge (Wi-Fi cho iPhone Safari PWA & Android dự phòng)",
             variable=self._lan_var,
             command=self._handle_toggle_lan,
             bg=card,
@@ -2029,28 +1899,24 @@ class PairingSettingsDialog:
             cursor="hand2",
         ).pack(fill=tk.X)
 
-        # Concise 2-line quick guide so dialog stays compact (<= 660px) on 1366x768
+        # Concise 1-line quick guide so dialog stays compact (<= 660px) on 1366x768
         guide_card = tk.Frame(
             right_col,
             bg="#1E293B",
             padx=10,
-            pady=6,
+            pady=4,
             highlightbackground="#334155",
             highlightthickness=1,
         )
         guide_card.pack(fill=tk.X)
-        guide_lines = (
-            "💡 Nói xong bấm lại nút ⏹ (hoặc Ctrl+Alt+Space) để Chốt & Xuất ngay; bấm ✕ để Hủy.\n"
-            "💡 Hỗ trợ đọc liền: 'phẩy', 'chấm', 'hỏi chấm', 'hai chấm', 'xuống hàng', 'đoạn mới', 'gạch đầu dòng'."
-        )
         tk.Label(
             guide_card,
-            text=guide_lines,
+            text="💡 Bấm ⏹ chốt ngay, ✕ hủy xóa nháp • Bấm ⚡ hoặc Ctrl+Alt+A để ra lệnh phím tắt Windows.",
             bg="#1E293B",
             fg="#E2E8F0",
             font=("Segoe UI", 8),
             justify=tk.LEFT,
-            wraplength=395,
+            wraplength=410,
             anchor="w",
         ).pack(fill=tk.X)
 
@@ -2170,6 +2036,28 @@ class PairingSettingsDialog:
         pos_y = max(16, (screen_h - req_h) // 2 - 16)
         win.geometry(f"+{pos_x}+{pos_y}")
 
+    def _set_qr_mode(self, mode: str) -> None:
+        target_mode = "iphone" if mode == "iphone" else "android"
+        self._qr_mode = target_mode
+        if target_mode == "iphone":
+            self._qr_tab_android.configure(bg="#27272A", fg="#A1A1AA")
+            self._qr_tab_iphone.configure(bg="#0284C7", fg="#FFFFFF")
+            self._copy_ip_btn.configure(text="Chép Link iPhone")
+            self._qr_hint_var.set(
+                "Mở Camera iPhone quét QR → Safari → Chia sẻ → Thêm vào MH chính (0đ)"
+            )
+            if not self._is_lan_running():
+                self._lan_var.set(True)
+                self._handle_toggle_lan()
+        else:
+            self._qr_tab_android.configure(bg="#0E7490", fg="#FFFFFF")
+            self._qr_tab_iphone.configure(bg="#27272A", fg="#A1A1AA")
+            self._copy_ip_btn.configure(text="Sao chép IP")
+            self._qr_hint_var.set(
+                "Mở PocketHID Android → Quét mã QR ghép đôi"
+            )
+        self._refresh_qr_code(force=True)
+
     def _build_current_pairing_uri(self) -> str:
         lan_ip = get_local_lan_ip()
         self._ip_var.set(lan_ip)
@@ -2179,6 +2067,15 @@ class PairingSettingsDialog:
             self._ip_port_var.set(f"Wi-Fi LAN: {lan_ip}:{port}")
         else:
             self._ip_port_var.set(f"Wi-Fi LAN: đang tắt (cổng {port})")
+
+        if self._qr_mode == "iphone":
+            if not lan_active:
+                return ""
+            return build_iphone_pwa_url(
+                lan_ip=lan_ip,
+                lan_port=port,
+                lan_token=self._token_var.get(),
+            )
 
         return build_pairing_uri(
             pc_name=self._pc_name,
@@ -2192,12 +2089,22 @@ class PairingSettingsDialog:
         if self._closed:
             return
         uri = self._build_current_pairing_uri()
+        if not uri:
+            self._last_qr_uri = ""
+            self._qr_photo = None
+            self._qr_label.configure(
+                image="",
+                text="Bật LAN Bridge & kết nối Wi-Fi\nđể tạo QR cho iPhone Safari",
+                fg="#B45309",
+                font=("Segoe UI", 8, "bold"),
+            )
+            return
         if not force and uri == self._last_qr_uri:
             return
         try:
             from PIL import ImageTk
 
-            qr_img = render_pairing_qr_image(uri, target_px=184)
+            qr_img = render_pairing_qr_image(uri, target_px=164)
             photo = ImageTk.PhotoImage(qr_img, master=self.window)
             self._qr_photo = photo  # Keep strong reference to prevent GC!
             self._qr_label.configure(image=self._qr_photo, text="")
@@ -2240,13 +2147,39 @@ class PairingSettingsDialog:
         self.window.update()
 
     def _copy_ip(self) -> None:
+        if self._qr_mode == "iphone":
+            url = build_iphone_pwa_url(
+                lan_ip=self._ip_var.get(),
+                lan_port=self._controller.config.lan_port,
+                lan_token=self._token_var.get(),
+            )
+            if url:
+                self._copy_to_clipboard(url)
+                self._copy_ip_btn.configure(text="Đã chép Link!")
+                self._on_toast("Đã sao chép Link Safari cho iPhone!")
+            else:
+                self._on_toast("Chưa có IP Wi-Fi LAN hợp lệ!")
+            self.window.after(
+                1800,
+                lambda: (
+                    self._copy_ip_btn.configure(
+                        text="Chép Link iPhone" if self._qr_mode == "iphone" else "Sao chép IP"
+                    )
+                    if not self._closed
+                    else None
+                ),
+            )
+            return
+
         self._copy_to_clipboard(self._ip_var.get())
         self._copy_ip_btn.configure(text="Đã chép IP!")
         self._on_toast(f"Đã sao chép IP: {self._ip_var.get()}")
         self.window.after(
             1800,
             lambda: (
-                self._copy_ip_btn.configure(text="Sao chép IP")
+                self._copy_ip_btn.configure(
+                    text="Chép Link iPhone" if self._qr_mode == "iphone" else "Sao chép IP"
+                )
                 if not self._closed
                 else None
             ),
@@ -2308,6 +2241,11 @@ class PairingSettingsDialog:
     def _handle_open_glossary(self) -> None:
         if self._on_open_glossary is not None:
             self._on_open_glossary()
+
+    def _handle_live_type_toggle(self) -> None:
+        self._controller.set_live_type_enabled(
+            bool(self._live_type_var.get()), persist=True
+        )
 
     def _handle_inline_punct_toggle(self) -> None:
         self._controller.set_inline_voice_punctuation(
@@ -2401,6 +2339,9 @@ class PairingSettingsDialog:
                 self._phone_status_var.set("⚪ Chờ kết nối từ điện thoại")
                 self._phone_status_label.configure(fg="#A1A1AA")
 
+            self._live_type_var.set(
+                bool(self._controller.config.live_type_enabled)
+            )
             self._inline_punct_var.set(
                 bool(self._controller.config.inline_voice_punctuation)
             )

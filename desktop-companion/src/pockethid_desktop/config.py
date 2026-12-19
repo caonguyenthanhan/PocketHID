@@ -198,6 +198,7 @@ class DesktopConfig:
     auto_voice_commands: bool = True
     inline_voice_punctuation: bool = True
     append_trailing_space: bool = True
+    live_type_enabled: bool = True
     tiny_ai_mode: str = DEFAULT_TINY_AI_MODE
     tiny_ai_model: str = TINY_AI_SMALL_MODEL
     show_floating_pill: bool = True
@@ -343,6 +344,7 @@ class DesktopConfig:
             "auto_voice_commands",
             "inline_voice_punctuation",
             "append_trailing_space",
+            "live_type_enabled",
             "agent_ai_fallback",
             "glossary_enabled",
             "domain_context_enabled",
@@ -531,6 +533,15 @@ def load_config(
         filtered["domain_context_enabled"] = _parse_bool(
             environ["POCKETHID_DOMAIN_CONTEXT_ENABLED"],
             "POCKETHID_DOMAIN_CONTEXT_ENABLED",
+        )
+
+    if (
+        "POCKETHID_LIVE_TYPE_ENABLED" in environ
+        and environ["POCKETHID_LIVE_TYPE_ENABLED"].strip() != ""
+    ):
+        filtered["live_type_enabled"] = _parse_bool(
+            environ["POCKETHID_LIVE_TYPE_ENABLED"],
+            "POCKETHID_LIVE_TYPE_ENABLED",
         )
 
     explicit_bind_host = (

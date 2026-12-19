@@ -220,7 +220,32 @@ class PocketStringsTest {
             "settingsVoiceSilenceStandard" to { PocketStrings.settingsVoiceSilenceStandard(it) },
             "settingsVoiceSilenceLong" to { PocketStrings.settingsVoiceSilenceLong(it) },
             "settingsVoiceContinuousTitle" to { PocketStrings.settingsVoiceContinuousTitle(it) },
-            "settingsVoiceContinuousDesc" to { PocketStrings.settingsVoiceContinuousDesc(it) }
+            "settingsVoiceContinuousDesc" to { PocketStrings.settingsVoiceContinuousDesc(it) },
+            // v2.3.0 Streamlined 3-Tab Settings UI
+            "settingsSaveShort" to { PocketStrings.settingsSaveShort(it) },
+            "settingsSavedToast" to { PocketStrings.settingsSavedToast(it) },
+            "settingsResetToast" to { PocketStrings.settingsResetToast(it) },
+            "settingsMinModesToast" to { PocketStrings.settingsMinModesToast(it) },
+            "settingsTabEssentials" to { PocketStrings.settingsTabEssentials(it) },
+            "settingsTabControls" to { PocketStrings.settingsTabControls(it) },
+            "settingsTabSystem" to { PocketStrings.settingsTabSystem(it) },
+            "settingsLanguageCardTitle" to { PocketStrings.settingsLanguageCardTitle(it) },
+            "settingsAppLanguageLabel" to { PocketStrings.settingsAppLanguageLabel(it) },
+            "settingsVoiceLanguageLabel" to { PocketStrings.settingsVoiceLanguageLabel(it) },
+            "settingsVoiceDictationTitle" to { PocketStrings.settingsVoiceDictationTitle(it) },
+            "settingsPermSummaryTitle" to { PocketStrings.settingsPermSummaryTitle(it) },
+            "settingsPermSummaryReady" to { PocketStrings.settingsPermSummaryReady(it, 3, 3) },
+            "settingsPermSummaryAction" to { PocketStrings.settingsPermSummaryAction(it, 2, 3) },
+            "settingsManualConfigTitle" to { PocketStrings.settingsManualConfigTitle(it) },
+            "settingsManualConfigEmpty" to { PocketStrings.settingsManualConfigEmpty(it) },
+            "settingsSectionMouseTitle" to { PocketStrings.settingsSectionMouseTitle(it) },
+            "settingsSectionKeyboardTitle" to { PocketStrings.settingsSectionKeyboardTitle(it) },
+            "settingsSectionOneHandTitle" to { PocketStrings.settingsSectionOneHandTitle(it) },
+            "settingsSectionGamepadTitle" to { PocketStrings.settingsSectionGamepadTitle(it) },
+            "a11yBack" to { PocketStrings.a11yBack(it) },
+            "a11ySelectSettingsTab" to { PocketStrings.a11ySelectSettingsTab(it, "Essentials") },
+            "a11yToggleSectionExpanded" to { PocketStrings.a11yToggleSection(it, "Mouse", true) },
+            "a11yToggleSectionCollapsed" to { PocketStrings.a11yToggleSection(it, "Mouse", false) }
         )
 
         for ((name, evaluator) in stringEvaluators) {
@@ -265,6 +290,15 @@ class PocketStringsTest {
             assertTrue(PocketStrings.qrBtNotPairedYet(lang, "StudioPC").contains("StudioPC"))
             assertTrue(PocketStrings.qrLanVerifyWarning(lang, "StudioPC", "Refused").contains("StudioPC"))
             assertTrue(PocketStrings.qrLanVerifyWarning(lang, "StudioPC", "Refused").contains("Refused"))
+            assertTrue(PocketStrings.settingsPermSummaryReady(lang, 3, 3).contains("3/3"))
+            assertTrue(PocketStrings.settingsPermSummaryAction(lang, 1, 3).contains("1/3"))
+            assertTrue(PocketStrings.a11ySelectSettingsTab(lang, "Controls").contains("Controls"))
+            assertTrue(PocketStrings.a11yToggleSection(lang, "Gamepad", true).contains("Gamepad"))
+            assertTrue(PocketStrings.a11yToggleSection(lang, "Gamepad", false).contains("Gamepad"))
+            assertNotEquals(
+                PocketStrings.a11yToggleSection(lang, "Gamepad", true),
+                PocketStrings.a11yToggleSection(lang, "Gamepad", false)
+            )
         }
     }
 }

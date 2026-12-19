@@ -43,6 +43,7 @@ from pockethid_desktop.context_glossary import (
     DomainContextWindow,
     PersonalGlossary,
 )
+from pockethid_desktop.live_typer import InPlaceLiveTyper
 from pockethid_desktop.stt_engine import (
     AGENT_INITIAL_PROMPT,
     FasterWhisperEngine,
@@ -55,10 +56,11 @@ from pockethid_desktop.usage_stats import UsageStatsTracker
 from pockethid_desktop.voice_commands import (
     CommandAction,
     DictationText,
+    VoiceCommand,
     VoiceCommandParser,
     parse_command_name,
 )
-from pockethid_desktop.win32_injector import TextInjector
+from pockethid_desktop.win32_injector import TextInjector, VALID_MOUSE_ACTIONS
 from pockethid_desktop.win32_system import get_foreground_window_title
 
 logger = logging.getLogger(__name__)
@@ -484,6 +486,7 @@ class DesktopCompanionController:
             enabled=config.domain_context_enabled,
             clock=clock,
         )
+        self.live_typer: InPlaceLiveTyper = InPlaceLiveTyper()
         self.usage_stats: UsageStatsTracker = usage_stats or UsageStatsTracker(
             stats_path=None,
             clock=clock,
@@ -689,6 +692,7 @@ class DesktopCompanionController:
                 "stt_loaded": bool(getattr(self.stt_engine, "is_loaded", False)),
                 "glossary_enabled": self.config.glossary_enabled,
                 "domain_context_enabled": self.config.domain_context_enabled,
+                "live_type_enabled": self.config.live_type_enabled,
             }
 
     def set_language(self, language: str, *, persist: bool = False) -> None:
@@ -840,6 +844,62 @@ class DesktopCompanionController:
             current_state,
             message="Dấu câu giọng nói: BẬT" if value else "Dấu câu giọng nói: TẮT",
         )
+
+    def set_live_type_enabled(
+        self, enabled: bool, *, persist: bool = True
+    ) -> None:
+        """Toggle true In-Place Live-Type streaming directly at the active cursor."""
+        value = bool(enabled)
+        with self._lock:
+            self.config.live_type_enabled = value
+            current_state = self._state
+        if not value:
+            self.live_typer.reset()
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(
+            current_state,
+            message="Gõ trực tiếp tại con trỏ: BẬT" if value else "Gõ trực tiếp tại con trỏ: TẮT",
+        )
+
+    def _apply_live_replace_locked(self, backspaces: int, text: str) -> None:
+        """Atomically apply ``backspaces`` + ``text`` to the active cursor (caller holds ``_inject_lock``)."""
+        if backspaces <= 0 and not text:
+            return
+        replace_fn = getattr(self.injector, "replace_text", None)
+        if callable(replace_fn):
+            replace_fn(backspaces, text)
+            return
+        for _ in range(max(0, int(backspaces))):
+            self.injector.execute_command(VoiceCommand.BACKSPACE)
+        if text:
+            self.injector.inject_text(text)
+
+    def inject_remote_mouse(
+        self,
+        *,
+        dx: int = 0,
+        dy: int = 0,
+        wheel: int = 0,
+        action: str = "",
+    ) -> dict[str, Any]:
+        """Inject a relative mouse move, scroll wheel, or click from iPhone/LAN remote."""
+        clean_action = action.strip().lower() if isinstance(action, str) else ""
+        if clean_action not in VALID_MOUSE_ACTIONS:
+            raise ValueError(
+                f"action must be one of {sorted(VALID_MOUSE_ACTIONS)}, got {action!r}."
+            )
+        mouse_fn = getattr(self.injector, "inject_mouse", None)
+        if callable(mouse_fn):
+            with self._inject_lock:
+                mouse_fn(dx=int(dx), dy=int(dy), wheel=int(wheel), action=clean_action)
+        return {
+            "action": "mouse",
+            "dx": int(dx),
+            "dy": int(dy),
+            "wheel": int(wheel),
+            "mouse_action": clean_action,
+        }
 
     def set_tiny_ai_mode(self, mode: str, *, persist: bool = True) -> None:
         """Update offline Tiny AI editing mode (``"off"``, ``"format"``, or ``"polish"``)."""
@@ -1034,6 +1094,7 @@ class DesktopCompanionController:
             raise TypeError(f"text must be str, got {type(text).__name__}.")
 
         plan = self.agent_engine.plan(text)
+        self.live_typer.reset()
         with self._lock:
             self._cancel_phone_finish_timer_locked()
             self._clear_pending_yellow_locked()
@@ -1525,7 +1586,21 @@ class DesktopCompanionController:
                         self._phone_recording_started_at = self._clock()
                     self._last_error = ""
                     self._idle_event.clear()
+                live_allowed = (
+                    self.config.live_type_enabled
+                    and self._capture_mode == "dictation"
+                    and self._active_capture_source != "pc"
+                )
             clean_partial = partial_text.strip()
+            if clean_partial and live_allowed:
+                glossed_partial = self._apply_personal_glossary(clean_partial)
+                backspaces, insert_text = self.live_typer.plan_partial(glossed_partial)
+                if backspaces > 0 or insert_text:
+                    try:
+                        with self._inject_lock:
+                            self._apply_live_replace_locked(backspaces, insert_text)
+                    except Exception:
+                        logger.debug("Live-type partial injection ignored error", exc_info=True)
             msg = f"ĐT: {clean_partial}" if clean_partial else "⏹ ĐT đang nghe..."
             self._emit(
                 AppState.RECORDING,
@@ -1540,6 +1615,7 @@ class DesktopCompanionController:
             self._emit(AppState.TRANSCRIBING, message="⏳ ĐT đang xử lý...")
         elif phone_state == "error":
             err_msg = error.strip() or "Lỗi Mic ĐT"
+            self.live_typer.reset()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
@@ -1551,6 +1627,7 @@ class DesktopCompanionController:
             self._emit(AppState.ERROR, message="Lỗi Mic ĐT", error=err_msg)
         else:
             # "idle"
+            self.live_typer.reset()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
@@ -1916,6 +1993,15 @@ class DesktopCompanionController:
             except Exception:
                 logger.exception("Error cancelling audio recorder")
 
+        # Erase any unfinished in-place live-typed partial so cancel leaves editor clean
+        erase_n = self.live_typer.plan_erase()
+        if erase_n > 0:
+            try:
+                with self._inject_lock:
+                    self._apply_live_replace_locked(erase_n, "")
+            except Exception:
+                logger.debug("Cancel erase live partial ignored error", exc_info=True)
+
         self._emit(AppState.IDLE, message="Đã hủy ghi âm")
         return AppState.IDLE.value
 
@@ -2073,6 +2159,7 @@ class DesktopCompanionController:
         )
         parsed = parser.parse(glossed_remote)
         if parsed is None:
+            self.live_typer.reset()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source == "phone":
@@ -2082,7 +2169,10 @@ class DesktopCompanionController:
             return {"action": "noop", "text": ""}
 
         if isinstance(parsed, CommandAction):
+            erase_n = self.live_typer.plan_erase()
             with self._inject_lock:
+                if erase_n > 0:
+                    self._apply_live_replace_locked(erase_n, "")
                 self.injector.execute_command(parsed.command)
             self.usage_stats.record_command(
                 source="phone", recording_seconds=phone_duration_s
@@ -2119,8 +2209,14 @@ class DesktopCompanionController:
             language=self.config.language,
             window_title=window_title,
         )
-        with self._inject_lock:
-            self.injector.inject_text(final_text)
+        if self.config.live_type_enabled and self.live_typer.has_active_text:
+            backspaces, insert_text = self.live_typer.plan_commit(final_text)
+            with self._inject_lock:
+                self._apply_live_replace_locked(backspaces, insert_text)
+        else:
+            self.live_typer.reset()
+            with self._inject_lock:
+                self.injector.inject_text(final_text)
         if self.config.domain_context_enabled:
             self.context_window.record(final_text, window_title=window_title)
         self.usage_stats.record_utterance(
