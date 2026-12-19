@@ -290,7 +290,24 @@ mod win32 {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    pub fn keep_pill_topmost(hwnd_raw: *mut c_void) {
+        if hwnd_raw.is_null() {
+            return;
+        }
+        unsafe {
+            SetWindowPos(
+                hwnd_raw,
+                HWND_TOPMOST as *mut c_void,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
     }
@@ -743,11 +760,15 @@ fn position_pill(app: &AppHandle, dock: PillDock) {
     });
     let margin = (PILL_MARGIN_LOGICAL * scale).round() as i32;
 
-    let (x, y) = match dock {
-        PillDock::BottomRight => (
-            work.position.x + work.size.width as i32 - pill_size.width as i32 - margin,
-            work.position.y + work.size.height as i32 - pill_size.height as i32 - margin,
-        ),
+    let (x, y, target_h) = match dock {
+        PillDock::BottomRight => {
+            let h = (PILL_DEFAULT_HEIGHT * scale).round() as i32;
+            (
+                work.position.x + work.size.width as i32 - pill_size.width as i32 - margin,
+                work.position.y + work.size.height as i32 - h - margin,
+                h,
+            )
+        }
         PillDock::TaskbarLeft => {
             #[cfg(windows)]
             {
@@ -756,39 +777,82 @@ fn position_pill(app: &AppHandle, dock: PillDock) {
                     let tb_h = tb_bottom - tb_top;
                     if tb_w > tb_h && tb_h >= 24 {
                         let edge_pad = (6.0 * scale).round() as i32;
+                        let inset = (4.0 * scale).round() as i32;
+                        let h = (tb_h - inset).max(32).min((PILL_DEFAULT_HEIGHT * scale).round() as i32);
                         let px = tb_left + edge_pad;
-                        let py = if tb_h >= pill_size.height as i32 {
-                            tb_top + (tb_h - pill_size.height as i32) / 2
-                        } else {
-                            // Taskbar is slightly shorter than the pill height: align bottom edges
-                            tb_bottom - pill_size.height as i32
-                        };
-                        (px, py)
+                        let py = tb_top + ((tb_h - h) / 2).max(0);
+                        (px, py, h)
                     } else {
+                        let h = (PILL_DEFAULT_HEIGHT * scale).round() as i32;
                         (
                             work.position.x + margin,
-                            work.position.y + work.size.height as i32 - pill_size.height as i32 - margin,
+                            work.position.y + work.size.height as i32 - h - margin,
+                            h,
                         )
                     }
                 } else {
+                    let h = (PILL_DEFAULT_HEIGHT * scale).round() as i32;
                     (
                         work.position.x + margin,
-                        work.position.y + work.size.height as i32 - pill_size.height as i32 - margin,
+                        work.position.y + work.size.height as i32 - h - margin,
+                        h,
                     )
                 }
             }
             #[cfg(not(windows))]
             {
+                let h = (PILL_DEFAULT_HEIGHT * scale).round() as i32;
                 (
                     work.position.x + margin,
-                    work.position.y + work.size.height as i32 - pill_size.height as i32 - margin,
+                    work.position.y + work.size.height as i32 - h - margin,
+                    h,
                 )
             }
         }
     };
 
+    if pill_size.height as i32 != target_h {
+        let _ = pill.set_size(Size::Physical(PhysicalSize::new(
+            pill_size.width,
+            target_h as u32,
+        )));
+    }
     let _ = pill.set_position(Position::Physical(PhysicalPosition::new(x, y)));
     configure_pill_non_activating(app);
+}
+
+fn start_pill_taskbar_watchdog(app: AppHandle) {
+    #[cfg(windows)]
+    {
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_millis(400));
+            let state = app.state::<AppState>();
+            if state.quitting.load(Ordering::SeqCst) {
+                break;
+            }
+            let dock = state
+                .pill_dock
+                .lock()
+                .map(|g| *g)
+                .unwrap_or(PillDock::BottomRight);
+            if dock != PillDock::TaskbarLeft {
+                continue;
+            }
+            let Some(pill) = app.get_webview_window(PILL_WINDOW_LABEL) else {
+                continue;
+            };
+            if !pill.is_visible().unwrap_or(false) {
+                continue;
+            }
+            if let Ok(hwnd) = pill.hwnd() {
+                win32::keep_pill_topmost(hwnd.0 as *mut std::ffi::c_void);
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+    }
 }
 
 fn apply_pill_dock(app: &AppHandle, dock: PillDock) {
@@ -1234,6 +1298,7 @@ pub fn run() {
             let handle = app.handle().clone();
             position_pill(&handle, initial_dock);
             configure_pill_non_activating(&handle);
+            start_pill_taskbar_watchdog(handle.clone());
             if let Err(err) = setup_tray(&handle) {
                 if let Ok(guard) = service_for_setup.lock() {
                     append_log_line(Path::new(&guard.log_path), &format!("Tray init failed: {err}"));
