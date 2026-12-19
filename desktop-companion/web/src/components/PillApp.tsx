@@ -71,6 +71,7 @@ export function PillApp() {
   const [audioLevel, setAudioLevel] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [micBusyFallback, setMicBusyFallback] = useState(false);
+  const [liveCaption, setLiveCaption] = useState('');
 
   const micBusyTimerRef = useRef<number | null>(null);
 
@@ -130,6 +131,11 @@ export function PillApp() {
               setMicBusyFallback(false);
               micBusyTimerRef.current = null;
             }, 6000);
+          }
+          if (ev.state && ev.state !== 'recording') {
+            setLiveCaption('');
+          } else if (typeof ev.live_caption === 'string' && ev.live_caption.trim()) {
+            setLiveCaption(ev.live_caption.trim());
           }
           setStatus((prev) => ({
             ...prev,
@@ -319,6 +325,13 @@ export function PillApp() {
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
                   <span>Xử lý…</span>
+                </>
+              ) : isAgentRecording ? (
+                <>
+                  <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                  <span className="truncate text-amber-200 font-medium">
+                    {liveCaption || 'Đang nghe lệnh…'}
+                  </span>
                 </>
               ) : isRecording && !isAgentRecording ? (
                 <>
