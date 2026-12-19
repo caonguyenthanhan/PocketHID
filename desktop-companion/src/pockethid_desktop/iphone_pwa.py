@@ -730,7 +730,9 @@ nav button.active {{
   let dragLocked = false;
   let connState = "waiting";
   let isSending = false;
-  let failedDraft = null; // {{ raw: string, text: string, mode: "dictation" | "agent" }} | null
+  let draftId = 0;
+  let inFlightDraft = null; // {{ id: number, raw: string, text: string, mode: "dictation" | "agent", replaced: boolean }} | null
+  let failedDraft = null; // {{ id: number, raw: string, text: string, mode: "dictation" | "agent" }} | null
   let pendingAutoSendAfterInFlight = false;
 
   const $ = (id) => document.getElementById(id);
@@ -1011,7 +1013,10 @@ nav button.active {{
       pendingAutoSendAfterInFlight = true;
       return;
     }}
-    const retryDraft = failedDraft;
+    const retryDraft = (failedDraft && failedDraft.id === draftId) ? failedDraft : null;
+    if (failedDraft && !retryDraft) {{
+      failedDraft = null;
+    }}
     const targetMode = retryDraft ? retryDraft.mode : mode;
     const sentRaw = retryDraft ? retryDraft.raw : (voiceInput.value || "");
     const sentText = retryDraft ? retryDraft.text : sentRaw.trim();
@@ -1019,13 +1024,21 @@ nav button.active {{
 
     if (connState === "disconnected") {{
       if (!failedDraft) {{
-        failedDraft = {{ raw: sentRaw, text: sentText, mode: targetMode }};
+        failedDraft = {{ id: draftId, raw: sentRaw, text: sentText, mode: targetMode }};
       }}
       syncSendButton();
       showToast("Mất kết nối — đã giữ bản nháp");
       return;
     }}
 
+    const activeDraft = {{
+      id: retryDraft ? retryDraft.id : draftId,
+      raw: sentRaw,
+      text: sentText,
+      mode: targetMode,
+      replaced: false,
+    }};
+    inFlightDraft = activeDraft;
     isSending = true;
     pendingAutoSendAfterInFlight = false;
     syncSendButton();
@@ -1060,37 +1073,46 @@ nav button.active {{
         }}
       }}
       failedDraft = null;
-      const curVal = voiceInput.value || "";
-      if (curVal.trim() === sentText) {{
-        voiceInput.value = "";
+      if (activeDraft.replaced) {{
+        // Draft was cleared or replaced while request was in flight: keep new draft completely intact
         pendingAutoSendAfterInFlight = false;
-      }} else if (curVal.startsWith(sentRaw)) {{
-        const remaining = curVal.slice(sentRaw.length).replace(/^\\s+/, "");
-        voiceInput.value = remaining;
-        if (!remaining.trim()) {{
-          pendingAutoSendAfterInFlight = false;
-        }} else if (targetMode !== mode) {{
-          // P1-01 guard: never auto-send remaining text under a different mode than original
-          pendingAutoSendAfterInFlight = false;
+        if (targetMode !== mode && (voiceInput.value || "").trim()) {{
           showToast("Còn văn bản chờ — kiểm tra chế độ trước khi gửi");
+        }}
+      }} else {{
+        const curVal = voiceInput.value || "";
+        if (curVal.trim() === sentText) {{
+          voiceInput.value = "";
+          draftId += 1;
+          pendingAutoSendAfterInFlight = false;
+        }} else if (curVal.startsWith(sentRaw)) {{
+          const remaining = curVal.slice(sentRaw.length).replace(/^\\s+/, "");
+          voiceInput.value = remaining;
+          draftId += 1;
+          if (!remaining.trim()) {{
+            pendingAutoSendAfterInFlight = false;
+          }} else if (targetMode !== mode) {{
+            // P1-01 guard: never auto-send remaining text under a different mode than original
+            pendingAutoSendAfterInFlight = false;
+            showToast("Còn văn bản chờ — kiểm tra chế độ trước khi gửi");
+          }}
         }}
       }}
       lastPartialSent = "";
     }} catch (err) {{
       pendingAutoSendAfterInFlight = false;
-      const curRawOnErr = voiceInput.value || "";
-      const curOnErr = curRawOnErr.trim();
-      const stillContainsSent = Boolean(curOnErr) && (curOnErr === sentText || curRawOnErr.startsWith(sentRaw));
-      if (!stillContainsSent) {{
-        // P1-02 guard: user cleared or replaced textarea while request was in flight -> never resurrect stale draft
+      const curOnErr = (voiceInput.value || "").trim();
+      const canRetryDraft = Boolean(curOnErr) && !activeDraft.replaced;
+      if (!canRetryDraft) {{
+        // P1-02 guard: draft was cleared or replaced while request was in flight -> never resurrect stale draft
         failedDraft = null;
       }} else {{
-        failedDraft = {{ raw: sentRaw, text: sentText, mode: targetMode }};
+        failedDraft = {{ id: activeDraft.id, raw: sentRaw, text: sentText, mode: targetMode }};
       }}
       const msg = err && err.message ? String(err.message) : "";
       if (!curOnErr) {{
         showToast("Gửi lỗi — ô nhập đang trống nên không giữ bản nháp");
-      }} else if (!stillContainsSent) {{
+      }} else if (activeDraft.replaced) {{
         showToast("Gửi lỗi — nội dung cũ đã thay thế nên không thử lại lệnh cũ");
       }} else if (msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
         showToast("Gửi lỗi — bản nháp được giữ lại");
@@ -1099,6 +1121,7 @@ nav button.active {{
         showToast("Mất kết nối — đã giữ bản nháp");
       }}
     }} finally {{
+      inFlightDraft = null;
       isSending = false;
       syncSendButton();
       // Only re-arm auto-send if remaining text belongs to the active mode (P1-01 guard)
@@ -1111,27 +1134,46 @@ nav button.active {{
     }}
   }}
 
+  voiceInput.addEventListener("beforeinput", (ev) => {{
+    if (!inFlightDraft || inFlightDraft.replaced) return;
+    const start = (typeof voiceInput.selectionStart === "number") ? voiceInput.selectionStart : null;
+    const inputType = (ev && typeof ev.inputType === "string") ? ev.inputType : "";
+    if (
+      (start !== null && start < inFlightDraft.raw.length) ||
+      inputType.startsWith("delete") ||
+      inputType === "insertReplacementText" ||
+      inputType === "historyUndo" ||
+      inputType === "historyRedo"
+    ) {{
+      inFlightDraft.replaced = true;
+      draftId += 1;
+    }}
+  }});
+
   voiceInput.addEventListener("input", () => {{
     const val = voiceInput.value || "";
     clearPauseTimer();
-    if (failedDraft && !isSending) {{
-      // User edited text after failure: clear stale retry binding so edited content uses current mode
-      if (val !== failedDraft.raw) {{
-        failedDraft = null;
-        syncSendButton();
+    if (isSending && inFlightDraft) {{
+      if (!inFlightDraft.replaced && (val.length < inFlightDraft.raw.length || !val.startsWith(inFlightDraft.raw))) {{
+        inFlightDraft.replaced = true;
+        draftId += 1;
       }}
+      if (!val.trim()) {{
+        lastPartialSent = "";
+        pendingAutoSendAfterInFlight = false;
+        return;
+      }}
+      pendingAutoSendAfterInFlight = pauseMs > 0;
+      return;
+    }}
+    draftId += 1;
+    if (failedDraft) {{
+      failedDraft = null;
+      syncSendButton();
     }}
     if (!val.trim()) {{
       lastPartialSent = "";
       pendingAutoSendAfterInFlight = false;
-      if (failedDraft && !isSending) {{
-        failedDraft = null;
-        syncSendButton();
-      }}
-      return;
-    }}
-    if (isSending) {{
-      pendingAutoSendAfterInFlight = pauseMs > 0;
       return;
     }}
     if (connState !== "disconnected") {{
@@ -1147,6 +1189,7 @@ nav button.active {{
     pendingAutoSendAfterInFlight = false;
     voiceInput.value = "";
     lastPartialSent = "";
+    draftId += 1;
     failedDraft = null;
     syncSendButton();
     api("/phone/status", "POST", {{ state: "idle", partial_text: "" }}).catch(() => {{}});

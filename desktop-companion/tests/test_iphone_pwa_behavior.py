@@ -360,6 +360,64 @@ function createHarness(initialPause = '0', hash = '#token=testtok1234567890') {
     results.b15858eP102RetryBtnLabel = h.getEl('sendNowLabel').textContent;
   }
 
+  // 10. Review 3b95c64 P1 (HTTP 200): Send "xuống hàng" -> clear -> type "xuống hàng không gửi"
+  //     Because draft was cleared & replaced, HTTP 200 MUST NOT truncate the new draft!
+  {
+    const h = createHarness('0');
+    await h.flushMicrotasks(12);
+    await h.getEl('modeAgentBtn').dispatch('click');
+    let resolveA;
+    h.setFetchImpl(() => new Promise((resolve) => {
+      resolveA = () => resolve({
+        status: 200, ok: true, json: async () => ({ ok: true, action: 'agent_executed', summary: 'Enter' }),
+      });
+    }));
+    h.getEl('voiceInput').value = 'xuống hàng';
+    const pA = h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    h.getEl('voiceInput').value = '';
+    await h.getEl('voiceInput').dispatch('input');
+    h.getEl('voiceInput').value = 'xuống hàng không gửi';
+    await h.getEl('voiceInput').dispatch('input');
+    resolveA();
+    await pA;
+    await h.flushMicrotasks(4);
+    results.draftIdentity200Text = h.getEl('voiceInput').value;
+  }
+
+  // 11. Review 3b95c64 P1 (HTTP 500): Send "xuống hàng" -> clear -> type "xuống hàng không gửi" -> 500 -> Retry
+  //     Retry/Send MUST send "xuống hàng không gửi", NEVER stale "xuống hàng"!
+  {
+    const h = createHarness('0');
+    await h.flushMicrotasks(12);
+    await h.getEl('modeAgentBtn').dispatch('click');
+    let failA;
+    h.setFetchImpl(() => new Promise((resolve) => {
+      failA = () => resolve({
+        status: 500, ok: false, json: async () => ({ ok: false, error: 'boom' }),
+      });
+    }));
+    h.getEl('voiceInput').value = 'xuống hàng';
+    const pA = h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(2);
+    h.getEl('voiceInput').value = '';
+    await h.getEl('voiceInput').dispatch('input');
+    h.getEl('voiceInput').value = 'xuống hàng không gửi';
+    await h.getEl('voiceInput').dispatch('input');
+    failA();
+    await pA;
+    await h.flushMicrotasks(4);
+    const retryIdx = h.fetchCalls.length;
+    h.setFetchImpl(async () => ({
+      status: 200, ok: true, json: async () => ({ ok: true, action: 'agent_executed', summary: 'Shift+Enter' }),
+    }));
+    await h.getEl('sendNowBtn').dispatch('click');
+    await h.flushMicrotasks(4);
+    results.draftIdentity500SentText = h.fetchCalls[retryIdx] && h.fetchCalls[retryIdx].body
+      ? h.fetchCalls[retryIdx].body.text
+      : null;
+  }
+
   console.log(JSON.stringify(results));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -429,3 +487,9 @@ def test_iphone_pwa_state_transitions(tmp_path: Path) -> None:
     # 9. Review b15858e P1-02: deleting text while in flight prevents stale Retry from executing command A
     assert data["b15858eP102ExtraFetchOnEmptyRetry"] == 0
     assert data["b15858eP102RetryBtnLabel"] == "Chạy lệnh"
+
+    # 10. Review 3b95c64 P1 (HTTP 200): clearing & retyping same prefix keeps new draft intact
+    assert data["draftIdentity200Text"] == "xuống hàng không gửi"
+
+    # 11. Review 3b95c64 P1 (HTTP 500): clearing & retyping same prefix sends new draft, NOT stale command
+    assert data["draftIdentity500SentText"] == "xuống hàng không gửi"
