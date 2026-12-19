@@ -219,3 +219,21 @@ def test_controller_in_place_live_type_partial_commit_command_and_cancel(
     controller.cancel_recording()
     assert injector.replace_calls[-1] == (10, "")
     assert controller.live_typer.has_active_text is False
+
+    # 6. Regression (v2.3.1): Lock-screen UI status banners MUST NEVER be live-typed!
+    calls_before = len(injector.replace_calls)
+    for status_banner in (
+        "🔒 Đang thu âm (khóa màn hình)...",
+        "🔒⚡ Đang thu lệnh Agent (khóa)...",
+        "🔒 Streaming mic (lock screen)...",
+        "⏳ ĐT đang xử lý...",
+    ):
+        controller.update_phone_status("listening", partial_text=status_banner)
+    assert len(injector.replace_calls) == calls_before
+    assert controller.live_typer.has_active_text is False
+
+    # 7. While raw lock-screen audio stream is active, partials MUST NOT be live-typed
+    controller.begin_phone_audio_stream(sample_rate=16000, language="vi", mode="dictation")
+    controller.update_phone_status("listening", partial_text="không được gõ khi đang stream raw")
+    assert len(injector.replace_calls) == calls_before
+    controller.finish_phone_audio_stream(commit=False)

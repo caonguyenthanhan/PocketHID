@@ -43,7 +43,7 @@ from pockethid_desktop.context_glossary import (
     DomainContextWindow,
     PersonalGlossary,
 )
-from pockethid_desktop.live_typer import InPlaceLiveTyper
+from pockethid_desktop.live_typer import InPlaceLiveTyper, is_status_placeholder
 from pockethid_desktop.stt_engine import (
     AGENT_INITIAL_PROMPT,
     FasterWhisperEngine,
@@ -1374,6 +1374,7 @@ class DesktopCompanionController:
             self._capture_mode = resolved_mode
             self._last_error = ""
             self._idle_event.clear()
+        self.live_typer.reset()
 
         logger.info(
             "Started lock-screen phone audio stream: sr=%dHz lang=%s mode=%s",
@@ -1590,9 +1591,14 @@ class DesktopCompanionController:
                     self.config.live_type_enabled
                     and self._capture_mode == "dictation"
                     and self._active_capture_source != "pc"
+                    and not self._phone_audio_active
                 )
             clean_partial = partial_text.strip()
-            if clean_partial and live_allowed:
+            if (
+                clean_partial
+                and live_allowed
+                and not is_status_placeholder(clean_partial)
+            ):
                 glossed_partial = self._apply_personal_glossary(clean_partial)
                 backspaces, insert_text = self.live_typer.plan_partial(glossed_partial)
                 if backspaces > 0 or insert_text:

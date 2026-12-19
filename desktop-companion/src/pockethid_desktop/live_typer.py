@@ -20,6 +20,45 @@ MAX_LIVE_PARTIAL_CHARS: int = 500
 
 _NEWLINES_RE = re.compile(r"[\r\n]+")
 
+_STATUS_PLACEHOLDER_PREFIXES: tuple[str, ...] = (
+    "🔒",
+    "⏳",
+    "⏹",
+    "🎙",
+    "⚡",
+    "📱",
+    "⚠",
+    "🛑",
+    "✓",
+    "❌",
+    "ĐT:",
+)
+
+_STATUS_PLACEHOLDER_SUBSTRINGS: tuple[str, ...] = (
+    "đang thu âm (khóa",
+    "đang thu lệnh agent (khóa",
+    "streaming mic (lock",
+    "streaming agent (locked",
+)
+
+
+def is_status_placeholder(text: str) -> bool:
+    """Return True if ``text`` is a UI status indicator rather than spoken dictation.
+
+    Prevents lock-screen or processing banner strings (such as
+    ``"🔒 Đang thu âm (khóa màn hình)..."`` sent by Android v2.0–v2.3.0) from
+    ever being live-typed into the user's active document.
+    """
+    if not isinstance(text, str):
+        return True
+    clean = unicodedata.normalize("NFC", text).strip()
+    if not clean:
+        return True
+    if clean.startswith(_STATUS_PLACEHOLDER_PREFIXES):
+        return True
+    lower = clean.lower()
+    return any(marker in lower for marker in _STATUS_PLACEHOLDER_SUBSTRINGS)
+
 
 def compute_lcp_diff(old: str, new: str) -> tuple[int, str]:
     """Return ``(backspaces, insert_text)`` to transform ``old`` into ``new``.

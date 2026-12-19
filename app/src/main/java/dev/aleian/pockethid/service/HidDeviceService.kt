@@ -669,20 +669,10 @@ class HidDeviceService : Service() {
         if (started) {
             isTier2StreamActive = true
             voiceSessionStartMs = SystemMonotonicClock.elapsedRealtimeMs()
-            val statusMsg = if (mode == "agent") {
-                if (appLang == AppLanguage.VIETNAMESE) {
-                    "🔒⚡ Đang thu lệnh Agent (khóa)..."
-                } else {
-                    "🔒⚡ Streaming Agent (locked)..."
-                }
-            } else {
-                if (appLang == AppLanguage.VIETNAMESE) {
-                    "🔒 Đang thu âm (khóa màn hình)..."
-                } else {
-                    "🔒 Streaming mic (lock screen)..."
-                }
-            }
-            BluetoothVoiceBridge.sendStatus("listening", partialText = statusMsg)
+            // Keep partialText empty during Tier-2 lock-screen raw audio stream so PC
+            // In-Place Live-Type never injects a status banner into the user's cursor
+            // (PC already shows "⏹ ĐT đang nghe (khóa)..." upon receiving audio_start).
+            BluetoothVoiceBridge.sendStatus("listening", partialText = "")
             val notifMsg = if (mode == "agent") {
                 PocketStrings.notifAgentListening(appLang, lockScreenStream = true)
             } else {
