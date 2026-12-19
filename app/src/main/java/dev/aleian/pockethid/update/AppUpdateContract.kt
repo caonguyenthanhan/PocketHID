@@ -9,15 +9,48 @@ import java.util.Locale
 data class SemVer(
     val major: Int,
     val minor: Int,
-    val patch: Int
+    val patch: Int,
+    val preRelease: String? = null
 ) : Comparable<SemVer> {
     override fun compareTo(other: SemVer): Int {
         if (major != other.major) return major.compareTo(other.major)
         if (minor != other.minor) return minor.compareTo(other.minor)
-        return patch.compareTo(other.patch)
+        if (patch != other.patch) return patch.compareTo(other.patch)
+
+        val a = preRelease?.takeIf { it.isNotEmpty() }
+        val b = other.preRelease?.takeIf { it.isNotEmpty() }
+        if (a == b) return 0
+        if (a == null) return 1   // Stable release > pre-release (2.4.3 > 2.4.3-rc1)
+        if (b == null) return -1  // Pre-release < stable release (2.4.3-rc1 < 2.4.3)
+        return comparePreRelease(a, b)
     }
 
-    override fun toString(): String = "$major.$minor.$patch"
+    override fun toString(): String =
+        if (preRelease.isNullOrEmpty()) "$major.$minor.$patch" else "$major.$minor.$patch-$preRelease"
+
+    companion object {
+        private val TOKEN_REGEX = Regex("[A-Za-z]+|\\d+")
+
+        private fun comparePreRelease(a: String, b: String): Int {
+            val partsA = a.split('.').flatMap { TOKEN_REGEX.findAll(it).map { m -> m.value }.toList() }
+            val partsB = b.split('.').flatMap { TOKEN_REGEX.findAll(it).map { m -> m.value }.toList() }
+            val limit = minOf(partsA.size, partsB.size)
+            for (i in 0 until limit) {
+                val pa = partsA[i]
+                val pb = partsB[i]
+                if (pa == pb) continue
+                val na = pa.toIntOrNull()
+                val nb = pb.toIntOrNull()
+                return when {
+                    na != null && nb != null -> na.compareTo(nb)
+                    na != null -> -1 // Numeric identifiers have lower precedence than alpha
+                    nb != null -> 1
+                    else -> pa.lowercase(Locale.ROOT).compareTo(pb.lowercase(Locale.ROOT))
+                }
+            }
+            return partsA.size.compareTo(partsB.size)
+        }
+    }
 }
 
 data class ReleaseInfo(
@@ -68,6 +101,9 @@ object AppUpdateContract {
 
     private const val MAX_JSON_DEPTH = 64
     private val SEMVER_REGEX = Regex("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$")
+    private val INSTALLED_SEMVER_REGEX = Regex(
+        "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$"
+    )
 
     private object JsonParseError
 
@@ -88,6 +124,26 @@ object AppUpdateContract {
         val minor = match.groupValues[2].toIntOrNull() ?: return null
         val patch = match.groupValues[3].toIntOrNull() ?: return null
         return SemVer(major = major, minor = minor, patch = patch)
+    }
+
+    /**
+     * Parses an installed app version string, supporting optional pre-release suffixes such as
+     * `"2.4.3-rc1"` or `"v2.4.3-rc.2"` while keeping remote release parsing strict.
+     */
+    fun parseInstalledSemVer(raw: String): SemVer? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val normalized = if (trimmed[0] == 'v' || trimmed[0] == 'V') {
+            trimmed.substring(1)
+        } else {
+            trimmed
+        }
+        val match = INSTALLED_SEMVER_REGEX.matchEntire(normalized) ?: return null
+        val major = match.groupValues[1].toIntOrNull() ?: return null
+        val minor = match.groupValues[2].toIntOrNull() ?: return null
+        val patch = match.groupValues[3].toIntOrNull() ?: return null
+        val preRelease = match.groupValues[4].takeIf { it.isNotEmpty() }
+        return SemVer(major = major, minor = minor, patch = patch, preRelease = preRelease)
     }
 
     /**

@@ -114,7 +114,7 @@ object GitHubAppUpdater {
 
         return try {
             val (currentVersionName, _) = getInstalledVersionInfo(appContext)
-            val currentSemVer = AppUpdateContract.parseSemVer(currentVersionName)
+            val currentSemVer = AppUpdateContract.parseInstalledSemVer(currentVersionName)
             if (currentSemVer == null) {
                 val invalidState = if (force) {
                     UpdateUiState.Error("Unsupported installed version format: $currentVersionName")

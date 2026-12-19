@@ -327,6 +327,29 @@ class AppUpdateContractTest {
         assertEquals(SemVer(2, 4, 2), mixedRelease!!.version)
     }
 
+    @Test
+    fun `parseInstalledSemVer supports rc suffixes with proper SemVer precedence while remote stays strict`() {
+        val v242 = AppUpdateContract.parseInstalledSemVer("2.4.2")!!
+        val rc1 = AppUpdateContract.parseInstalledSemVer("2.4.3-rc1")!!
+        val rc2 = AppUpdateContract.parseInstalledSemVer("2.4.3-rc2")!!
+        val rc10 = AppUpdateContract.parseInstalledSemVer("2.4.3-rc10")!!
+        val v243 = AppUpdateContract.parseInstalledSemVer("2.4.3")!!
+
+        assertTrue(v242 < rc1)
+        assertTrue(rc1 < rc2)
+        assertTrue(rc2 < rc10)
+        assertTrue(rc10 < v243)
+        assertEquals("2.4.3-rc1", rc1.toString())
+
+        // Remote release parser MUST continue rejecting pre-release tags
+        assertNull(AppUpdateContract.parseSemVer("2.4.3-rc1"))
+        assertNull(
+            AppUpdateContract.parseLatestReleaseJson(
+                """{"tag_name":"v2.4.3-rc2","draft":false,"prerelease":false,"assets":[]}"""
+            )
+        )
+    }
+
     // --- Layer 2: SHA-256 Digest Parser & Verifier ---
 
     @Test
