@@ -189,6 +189,32 @@ export async function hideHubWindow(): Promise<void> {
   }
 }
 
+export type PillDockMode = 'bottom_right' | 'taskbar_left';
+
+export async function getPillDock(): Promise<PillDockMode> {
+  if (!isTauriRuntime()) {
+    return 'bottom_right';
+  }
+  try {
+    const mode = await invokeTauri<string>('get_pill_dock');
+    return mode === 'taskbar_left' ? 'taskbar_left' : 'bottom_right';
+  } catch {
+    return 'bottom_right';
+  }
+}
+
+export async function setPillDock(mode: PillDockMode): Promise<PillDockMode> {
+  if (!isTauriRuntime()) {
+    return mode;
+  }
+  try {
+    const next = await invokeTauri<string>('set_pill_dock', { mode });
+    return next === 'taskbar_left' ? 'taskbar_left' : 'bottom_right';
+  } catch {
+    return mode;
+  }
+}
+
 export async function hidePillWindow(): Promise<void> {
   if (!isTauriRuntime()) {
     return;

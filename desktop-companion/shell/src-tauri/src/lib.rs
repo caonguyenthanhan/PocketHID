@@ -61,7 +61,65 @@ impl ServiceState {
 
 struct AppState {
     service: Arc<Mutex<ServiceState>>,
+    pill_dock: Mutex<PillDock>,
     quitting: AtomicBool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PillDock {
+    BottomRight,
+    TaskbarLeft,
+}
+
+impl PillDock {
+    fn as_str(self) -> &'static str {
+        match self {
+            PillDock::BottomRight => "bottom_right",
+            PillDock::TaskbarLeft => "taskbar_left",
+        }
+    }
+
+    fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "taskbar_left" | "bottom_left" => PillDock::TaskbarLeft,
+            _ => PillDock::BottomRight,
+        }
+    }
+
+    fn toggled(self) -> Self {
+        match self {
+            PillDock::BottomRight => PillDock::TaskbarLeft,
+            PillDock::TaskbarLeft => PillDock::BottomRight,
+        }
+    }
+
+    fn tray_label(self) -> &'static str {
+        match self {
+            PillDock::BottomRight => "Ghim góc trái Taskbar",
+            PillDock::TaskbarLeft => "Về góc phải nổi",
+        }
+    }
+}
+
+fn pill_dock_config_path() -> PathBuf {
+    let (log_dir, _) = resolve_log_paths();
+    log_dir.join("pill_dock.txt")
+}
+
+fn load_pill_dock() -> PillDock {
+    let path = pill_dock_config_path();
+    match std::fs::read_to_string(path) {
+        Ok(content) => PillDock::from_str_lossy(&content),
+        Err(_) => PillDock::BottomRight,
+    }
+}
+
+fn save_pill_dock(dock: PillDock) {
+    let path = pill_dock_config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, dock.as_str());
 }
 
 #[cfg(windows)]
@@ -111,9 +169,19 @@ mod win32 {
         fn CloseHandle(h_object: *mut c_void) -> i32;
     }
 
+    #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    pub struct RECT {
+        pub left: i32,
+        pub top: i32,
+        pub right: i32,
+        pub bottom: i32,
+    }
+
     #[link(name = "user32")]
     extern "system" {
         fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> *mut c_void;
+        fn GetWindowRect(hwnd: *mut c_void, lp_rect: *mut RECT) -> i32;
         fn ShowWindow(hwnd: *mut c_void, n_cmd_show: i32) -> i32;
         fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
         fn GetWindowLongPtrW(hwnd: *mut c_void, n_index: i32) -> isize;
@@ -246,6 +314,21 @@ mod win32 {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+        }
+    }
+
+    pub fn get_taskbar_rect() -> Option<(i32, i32, i32, i32)> {
+        let class_name = to_wide_null("Shell_TrayWnd");
+        let hwnd = unsafe { FindWindowW(class_name.as_ptr(), ptr::null()) };
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut rect = RECT::default();
+        let ok = unsafe { GetWindowRect(hwnd, &mut rect) };
+        if ok != 0 && rect.right > rect.left && rect.bottom > rect.top {
+            Some((rect.left, rect.top, rect.right, rect.bottom))
+        } else {
+            None
         }
     }
 
@@ -642,7 +725,7 @@ fn hide_hub_window(app: &AppHandle) {
     }
 }
 
-fn position_pill_bottom_right(app: &AppHandle) {
+fn position_pill(app: &AppHandle, dock: PillDock) {
     let Some(pill) = app.get_webview_window(PILL_WINDOW_LABEL) else {
         return;
     };
@@ -658,9 +741,63 @@ fn position_pill_bottom_right(app: &AppHandle) {
         )
     });
     let margin = (PILL_MARGIN_LOGICAL * scale).round() as i32;
-    let x = work.position.x + work.size.width as i32 - pill_size.width as i32 - margin;
-    let y = work.position.y + work.size.height as i32 - pill_size.height as i32 - margin;
+
+    let (x, y) = match dock {
+        PillDock::BottomRight => (
+            work.position.x + work.size.width as i32 - pill_size.width as i32 - margin,
+            work.position.y + work.size.height as i32 - pill_size.height as i32 - margin,
+        ),
+        PillDock::TaskbarLeft => {
+            #[cfg(windows)]
+            {
+                if let Some((tb_left, tb_top, tb_right, tb_bottom)) = win32::get_taskbar_rect() {
+                    let tb_w = tb_right - tb_left;
+                    let tb_h = tb_bottom - tb_top;
+                    if tb_w > tb_h && tb_h >= 24 {
+                        let edge_pad = (6.0 * scale).round() as i32;
+                        let px = tb_left + edge_pad;
+                        let py = if tb_h >= pill_size.height as i32 {
+                            tb_top + (tb_h - pill_size.height as i32) / 2
+                        } else {
+                            // Taskbar is slightly shorter than the pill height: align bottom edges
+                            tb_bottom - pill_size.height as i32
+                        };
+                        (px, py)
+                    } else {
+                        (
+                            work.position.x + margin,
+                            work.position.y + work.size.height as i32 - pill_size.height as i32 - margin,
+                        )
+                    }
+                } else {
+                    (
+                        work.position.x + margin,
+                        work.position.y + work.size.height as i32 - pill_size.height as i32 - margin,
+                    )
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                (
+                    work.position.x + margin,
+                    work.position.y + work.size.height as i32 - pill_size.height as i32 - margin,
+                )
+            }
+        }
+    };
+
     let _ = pill.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+    configure_pill_non_activating(app);
+}
+
+fn apply_pill_dock(app: &AppHandle, dock: PillDock) {
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.pill_dock.lock() {
+        *guard = dock;
+    }
+    save_pill_dock(dock);
+    position_pill(app, dock);
+    show_pill_window(app);
 }
 
 fn configure_pill_non_activating(app: &AppHandle) {
@@ -771,8 +908,22 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let toggle_agent = MenuItem::with_id(app, "toggle_agent", "Ra lệnh Agent (⚡)", true, None::<&str>)?;
     let switch_source = MenuItem::with_id(app, "switch_source", "Đổi nhanh Mic (ĐT ↔ PC)", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
+    let initial_dock = app
+        .state::<AppState>()
+        .pill_dock
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(PillDock::BottomRight);
     let open_hub = MenuItem::with_id(app, "show_hub", "Mở Trung tâm Cài đặt", true, None::<&str>)?;
     let toggle_pill = MenuItem::with_id(app, "toggle_pill", "Hiện/Ẩn thanh Mic nổi", true, None::<&str>)?;
+    let toggle_pill_dock = MenuItem::with_id(
+        app,
+        "toggle_pill_dock",
+        initial_dock.tray_label(),
+        true,
+        None::<&str>,
+    )?;
+    let toggle_pill_dock_for_menu = toggle_pill_dock.clone();
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Thoát PocketHID", true, None::<&str>)?;
 
@@ -785,6 +936,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             &sep1,
             &open_hub,
             &toggle_pill,
+            &toggle_pill_dock,
             &sep2,
             &quit,
         ],
@@ -794,7 +946,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .tooltip(MAIN_WINDOW_TITLE)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
+        .on_menu_event(move |app, event| {
             let state = app.state::<AppState>();
             match event.id.as_ref() {
                 "toggle_record" => send_local_action(&state.service, "/api/action/toggle-record"),
@@ -802,6 +954,16 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 "switch_source" => send_local_action(&state.service, "/api/action/switch-source"),
                 "show_hub" => show_hub_window(app),
                 "toggle_pill" => toggle_pill_window(app),
+                "toggle_pill_dock" => {
+                    let current = state
+                        .pill_dock
+                        .lock()
+                        .map(|g| *g)
+                        .unwrap_or(PillDock::BottomRight);
+                    let next = current.toggled();
+                    apply_pill_dock(app, next);
+                    let _ = toggle_pill_dock_for_menu.set_text(next.tray_label());
+                }
                 "quit" => {
                     state.quitting.store(true, Ordering::SeqCst);
                     shutdown_service(&state.service);
@@ -868,6 +1030,22 @@ fn hide_pill(app: AppHandle) {
 }
 
 #[tauri::command]
+fn get_pill_dock(state: State<'_, AppState>) -> String {
+    state
+        .pill_dock
+        .lock()
+        .map(|g| g.as_str().to_string())
+        .unwrap_or_else(|_| PillDock::BottomRight.as_str().to_string())
+}
+
+#[tauri::command]
+fn set_pill_dock(app: AppHandle, mode: String) -> String {
+    let dock = PillDock::from_str_lossy(&mode);
+    apply_pill_dock(&app, dock);
+    dock.as_str().to_string()
+}
+
+#[tauri::command]
 fn resize_pill(app: AppHandle, width: f64, height: f64) {
     if !width.is_finite() || !height.is_finite() {
         return;
@@ -875,6 +1053,12 @@ fn resize_pill(app: AppHandle, width: f64, height: f64) {
     let Some(pill) = app.get_webview_window(PILL_WINDOW_LABEL) else {
         return;
     };
+    let dock = app
+        .state::<AppState>()
+        .pill_dock
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(PillDock::BottomRight);
     let clamped_w = width.clamp(120.0, 900.0);
     let clamped_h = height.clamp(36.0, 600.0);
     let scale = pill.scale_factor().unwrap_or(1.0);
@@ -882,26 +1066,32 @@ fn resize_pill(app: AppHandle, width: f64, height: f64) {
     let new_phys_h = (clamped_h * scale).round() as u32;
 
     let anchor = match (pill.outer_position(), pill.outer_size()) {
-        (Ok(pos), Ok(size)) => Some((pos.x + size.width as i32, pos.y + size.height as i32)),
+        (Ok(pos), Ok(size)) => Some((pos.x, pos.x + size.width as i32, pos.y + size.height as i32)),
         _ => None,
     };
 
     let _ = pill.set_size(Size::Physical(PhysicalSize::new(new_phys_w, new_phys_h)));
 
-    if let Some((right, bottom)) = anchor {
-        let mut x = right - new_phys_w as i32;
+    if let Some((left, right, bottom)) = anchor {
+        let mut x = if dock == PillDock::TaskbarLeft {
+            left
+        } else {
+            right - new_phys_w as i32
+        };
         let mut y = bottom - new_phys_h as i32;
-        if let Ok(Some(monitor)) = pill.current_monitor().or_else(|_| app.primary_monitor()) {
-            let work = monitor.work_area();
-            let min_x = work.position.x;
-            let min_y = work.position.y;
-            let max_x = work.position.x + work.size.width as i32 - new_phys_w as i32;
-            let max_y = work.position.y + work.size.height as i32 - new_phys_h as i32;
-            if max_x >= min_x {
-                x = x.clamp(min_x, max_x);
-            }
-            if max_y >= min_y {
-                y = y.clamp(min_y, max_y);
+        if dock == PillDock::BottomRight {
+            if let Ok(Some(monitor)) = pill.current_monitor().or_else(|_| app.primary_monitor()) {
+                let work = monitor.work_area();
+                let min_x = work.position.x;
+                let min_y = work.position.y;
+                let max_x = work.position.x + work.size.width as i32 - new_phys_w as i32;
+                let max_y = work.position.y + work.size.height as i32 - new_phys_h as i32;
+                if max_x >= min_x {
+                    x = x.clamp(min_x, max_x);
+                }
+                if max_y >= min_y {
+                    y = y.clamp(min_y, max_y);
+                }
             }
         }
         let _ = pill.set_position(Position::Physical(PhysicalPosition::new(x, y)));
@@ -1008,8 +1198,10 @@ pub fn run() {
         child: None,
     }));
 
+    let initial_dock = load_pill_dock();
     let app_state = AppState {
         service: Arc::clone(&service_state),
+        pill_dock: Mutex::new(initial_dock),
         quitting: AtomicBool::new(false),
     };
 
@@ -1031,7 +1223,7 @@ pub fn run() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
-            position_pill_bottom_right(&handle);
+            position_pill(&handle, initial_dock);
             configure_pill_non_activating(&handle);
             if let Err(err) = setup_tray(&handle) {
                 if let Ok(guard) = service_for_setup.lock() {
@@ -1047,6 +1239,8 @@ pub fn run() {
             hide_hub,
             show_pill,
             hide_pill,
+            get_pill_dock,
+            set_pill_dock,
             resize_pill,
             open_path,
             quit_app,

@@ -9,6 +9,8 @@ import {
   Minus,
   Monitor,
   PhoneOff,
+  Pin,
+  PinOff,
   Settings,
   Square,
   Wifi,
@@ -18,10 +20,13 @@ import {
 import { PocketHidApiClient } from '../lib/api';
 import { extractAudioLevel, formatTimer } from '../lib/format';
 import {
+  getPillDock,
   hidePillWindow,
+  setPillDock,
   showHubWindow,
   startWindowDrag,
   waitForServiceBootstrap,
+  type PillDockMode,
 } from '../lib/host';
 import { subscribeToServiceEvents } from '../lib/sse';
 import type {
@@ -72,8 +77,25 @@ export function PillApp() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [micBusyFallback, setMicBusyFallback] = useState(false);
   const [liveCaption, setLiveCaption] = useState('');
+  const [dockMode, setDockMode] = useState<PillDockMode>('bottom_right');
 
   const micBusyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getPillDock().then((mode) => {
+      if (active) setDockMode(mode);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleDock = () => {
+    const next: PillDockMode = dockMode === 'taskbar_left' ? 'bottom_right' : 'taskbar_left';
+    setDockMode(next);
+    void setPillDock(next).then((applied) => setDockMode(applied));
+  };
 
   useEffect(() => {
     document.documentElement.classList.add('pill-mode');
@@ -394,6 +416,32 @@ export function PillApp() {
             )}
           </>
         )}
+
+        <button
+          type="button"
+          onClick={handleToggleDock}
+          aria-label={
+            dockMode === 'taskbar_left'
+              ? 'Bỏ ghim thanh nổi khỏi góc trái Taskbar'
+              : 'Ghim thanh nổi vào góc trái Taskbar'
+          }
+          title={
+            dockMode === 'taskbar_left'
+              ? 'Đang ghim góc trái Taskbar — bấm để về góc phải nổi'
+              : 'Ghim góc trái Taskbar (vùng Widgets)'
+          }
+          className={`w-8 h-8 rounded-md border inline-flex items-center justify-center shrink-0 transition focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+            dockMode === 'taskbar_left'
+              ? 'border-cyan-500/70 bg-cyan-950/70 text-cyan-300 hover:bg-cyan-900/70'
+              : 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300'
+          }`}
+        >
+          {dockMode === 'taskbar_left' ? (
+            <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
+          ) : (
+            <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+        </button>
 
         <button
           type="button"

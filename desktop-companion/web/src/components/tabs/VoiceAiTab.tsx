@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Mic, Monitor, RefreshCw, Save, Smartphone, Sparkles } from 'lucide-react';
+import { AlertCircle, Check, Mic, Monitor, RefreshCw, RotateCcw, Save, Smartphone, Sparkles } from 'lucide-react';
 import {
   RECOMMENDED_TINY_AI_MODELS,
   RECOMMENDED_WHISPER_MODELS,
@@ -140,6 +140,20 @@ export function VoiceAiTab({
     tinyAiMode !== config.tiny_ai_mode ||
     tinyAiModel !== config.tiny_ai_model ||
     agentAiFallback !== config.agent_ai_fallback;
+
+  const handleDiscard = () => {
+    setMicSource(config.mic_source);
+    setLanguage(config.language);
+    setLiveType(config.live_type_enabled);
+    setVoicePunctuation(config.inline_voice_punctuation);
+    setTrailingSpace(config.append_trailing_space);
+    setWhisperModel(config.whisper_model);
+    setAudioDevice(config.audio_input_device);
+    setInitialPrompt(config.whisper_initial_prompt);
+    setTinyAiMode(config.tiny_ai_mode);
+    setTinyAiModel(config.tiny_ai_model);
+    setAgentAiFallback(config.agent_ai_fallback);
+  };
 
   const handleSave = async () => {
     await onSave({
@@ -413,18 +427,63 @@ export function VoiceAiTab({
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-3 bg-surface border border-line rounded-lg shadow-sm px-4 py-3">
-        <span className="text-xs text-muted mr-auto">
-          Các thay đổi áp dụng ngay sau khi lưu cấu hình.
-        </span>
+      <div
+        role="region"
+        aria-label="Trạng thái lưu cài đặt"
+        className={`sticky bottom-2 z-10 flex flex-wrap items-center justify-end gap-3 border rounded-lg shadow-sm px-4 py-3 transition-colors ${
+          isDirty
+            ? 'bg-warning-bg border-warning-border'
+            : justSaved
+              ? 'bg-success-bg border-success-border'
+              : 'bg-surface border-line'
+        }`}
+      >
+        <div className="flex items-center gap-2 text-xs mr-auto min-w-0">
+          {isDirty ? (
+            <>
+              <AlertCircle className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
+              <span className="font-semibold text-warning">
+                Có thay đổi chưa lưu — nhấn &ldquo;Lưu thay đổi&rdquo; để áp dụng (không tự lưu).
+              </span>
+            </>
+          ) : justSaved ? (
+            <>
+              <Check className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
+              <span className="font-semibold text-success">
+                Đã lưu và áp dụng cấu hình.
+              </span>
+            </>
+          ) : (
+            <span className="text-muted">
+              Cấu hình đã lưu. Khi chỉnh sửa, cần nhấn nút Lưu để áp dụng.
+            </span>
+          )}
+        </div>
+        {isDirty && (
+          <Button
+            variant="secondary"
+            disabled={saving}
+            onClick={handleDiscard}
+          >
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            <span>Hoàn tác</span>
+          </Button>
+        )}
         <Button
           variant="primary"
           loading={saving}
           disabled={!isDirty && !saving}
           onClick={() => void handleSave()}
         >
-          {!saving && <Save className="w-4 h-4" aria-hidden="true" />}
-          <span>{saving ? 'Đang lưu…' : 'Lưu cài đặt'}</span>
+          {!saving &&
+            (isDirty ? (
+              <Save className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Check className="w-4 h-4" aria-hidden="true" />
+            ))}
+          <span>
+            {saving ? 'Đang lưu…' : isDirty ? 'Lưu thay đổi' : 'Đã lưu'}
+          </span>
         </Button>
       </div>
     </div>
