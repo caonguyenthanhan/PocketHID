@@ -19,6 +19,10 @@ import { Dialog } from '../ui/Dialog';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Toggle } from '../ui/Toggle';
 
+function maskTokenInUri(uri: string): string {
+  return uri.replace(/([?#&]token=)([^&#]+)/gi, '$1••••••••••••');
+}
+
 export interface ConnectTabProps {
   status: DesktopStatus;
   lan: LanInfo;
@@ -152,11 +156,23 @@ export function ConnectTab({
             <div className="w-full flex items-center gap-2">
               <input
                 readOnly
-                value={pairing.uri}
-                title={pairing.uri}
+                value={showToken ? pairing.uri : maskTokenInUri(pairing.uri)}
+                title={showToken ? pairing.uri : maskTokenInUri(pairing.uri)}
                 aria-label="Liên kết ghép nối QR"
                 className="w-full px-3 py-2 text-xs rounded-lg border border-control-border bg-surface2 text-ink-body font-mono truncate focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
               />
+              <button
+                type="button"
+                aria-label={showToken ? 'Ẩn token trong liên kết' : 'Hiện token trong liên kết'}
+                onClick={() => setShowToken((prev) => !prev)}
+                className="w-8 h-8 rounded-md border border-control-border bg-surface hover:bg-surface2 flex items-center justify-center text-ink-body hover:text-ink transition shrink-0 focus:outline-none focus:ring-2 focus:ring-focus"
+              >
+                {showToken ? (
+                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
               <CopyButton value={pairing.uri} label="liên kết ghép nối" />
             </div>
           )}

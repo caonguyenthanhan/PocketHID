@@ -179,7 +179,7 @@ private fun LandscapeGamepadLayout(
         val maxControlByWidth = ((wingWidth - clusterGap) / 2f).coerceAtLeast(52.dp)
         val controlsAvailH = (innerH - shoulderHeight - 12.dp).coerceAtLeast(64.dp)
         val controlSize = minOf(maxControlByWidth, controlsAvailH, 148.dp)
-        val faceButtonSize = (controlSize * 0.31f).coerceIn(26.dp, 46.dp)
+        val faceButtonSize = (controlSize * 0.31f).coerceIn(32.dp, 46.dp)
 
         Column(
             modifier = Modifier

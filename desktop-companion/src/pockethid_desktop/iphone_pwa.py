@@ -404,6 +404,7 @@ main {{
 .btn:active {{ transform: scale(0.98); background: #263449; }}
 .btn-primary {{ background: var(--cyan); border-color: var(--cyan-border); color: var(--cyan-on); font-weight: 700; }}
 .btn-primary:active {{ background: #22D3EE; }}
+.btn:disabled {{ opacity: 0.45; cursor: not-allowed; pointer-events: none; }}
 .btn-danger {{ background: var(--red-bg); border-color: var(--red-border); color: var(--red-fg); }}
 .btn-danger:active {{ background: #3B1820; }}
 .btn-confirm {{ background: var(--emerald-btn); border-color: var(--emerald-btn-border); color: #FFFFFF; font-weight: 700; }}
@@ -727,6 +728,9 @@ nav button.active {{
   let lastPartialSent = "";
   let lastPartialSentAt = 0;
   let dragLocked = false;
+  let connState = "waiting";
+  let isSending = false;
+  let lastSendFailed = false;
 
   const $ = (id) => document.getElementById(id);
   const deviceMeta = $("deviceMeta");
@@ -754,7 +758,25 @@ nav button.active {{
   const glossaryMeta = $("glossaryMeta");
   const saveGlossaryBtn = $("saveGlossaryBtn");
 
+  function syncSendButton() {{
+    const defaultLabel = mode === "agent" ? "Chạy lệnh" : "Gửi đến máy tính";
+    if (isSending) {{
+      sendNowBtn.disabled = true;
+      sendNowLabel.textContent = "Đang gửi...";
+    }} else if (connState === "disconnected") {{
+      sendNowBtn.disabled = true;
+      sendNowLabel.textContent = lastSendFailed ? "Thử lại khi có mạng" : defaultLabel;
+    }} else if (lastSendFailed) {{
+      sendNowBtn.disabled = false;
+      sendNowLabel.textContent = "Thử lại";
+    }} else {{
+      sendNowBtn.disabled = false;
+      sendNowLabel.textContent = defaultLabel;
+    }}
+  }}
+
   function setConnState(state) {{
+    connState = state;
     if (state === "connected") {{
       connBadge.className = "status-badge connected";
       connLabel.textContent = "Đã kết nối";
@@ -765,6 +787,7 @@ nav button.active {{
       connBadge.className = "status-badge waiting";
       connLabel.textContent = "Chờ kết nối";
     }}
+    syncSendButton();
   }}
 
   let toastTimer = null;
@@ -820,6 +843,9 @@ nav button.active {{
       setConnState("disconnected");
       authModal.classList.add("show");
       throw new Error("unauthorized");
+    }}
+    if (!res.ok) {{
+      throw new Error(`http_${{res.status}}`);
     }}
     return await res.json();
   }}
@@ -928,7 +954,6 @@ nav button.active {{
       modeAgentBtn.setAttribute("aria-selected", "true");
       voiceCard.classList.add("agent-mode");
       sendNowBtn.className = "btn btn-primary is-agent";
-      sendNowLabel.textContent = "Chạy lệnh";
     }} else {{
       modeDictBtn.className = "active";
       modeDictBtn.setAttribute("aria-selected", "true");
@@ -936,8 +961,8 @@ nav button.active {{
       modeAgentBtn.setAttribute("aria-selected", "false");
       voiceCard.classList.remove("agent-mode");
       sendNowBtn.className = "btn btn-primary";
-      sendNowLabel.textContent = "Gửi đến máy tính";
     }}
+    syncSendButton();
     updateVoiceCopy();
   }}
 
@@ -953,14 +978,26 @@ nav button.active {{
   async function commitCurrentInput() {{
     clearTimeout(pauseTimer);
     pauseTimer = null;
-    const text = (voiceInput.value || "").trim();
+    if (isSending) return;
+    if (connState === "disconnected") {{
+      lastSendFailed = Boolean((voiceInput.value || "").trim());
+      syncSendButton();
+      showToast("Mất kết nối — đã giữ bản nháp");
+      return;
+    }}
+    const rawVal = voiceInput.value || "";
+    const text = rawVal.trim();
     if (!text) return;
-    voiceInput.value = "";
-    lastPartialSent = "";
 
+    isSending = true;
+    syncSendButton();
     try {{
+      let res = null;
       if (mode === "agent") {{
-        const res = await api("/agent/execute", "POST", {{ text }});
+        res = await api("/agent/execute", "POST", {{ text }});
+        if (!res || res.ok === false) {{
+          throw new Error((res && res.error) || "send_failed");
+        }}
         if (res.action === "agent_confirm") {{
           confirmLabel.textContent = `Xác nhận bấm ${{res.summary}}?`;
           confirmBar.classList.add("show");
@@ -974,32 +1011,55 @@ nav button.active {{
           showToast("Chưa hiểu lệnh");
         }}
       }} else {{
-        const res = await api("/inject/text", "POST", {{ text, auto_commands: true }});
+        res = await api("/inject/text", "POST", {{ text, auto_commands: true }});
+        if (!res || res.ok === false) {{
+          throw new Error((res && res.error) || "send_failed");
+        }}
         if (res.action === "command") {{
           showToast(`Lệnh: ${{res.command}}`);
         }} else if (res.action === "text") {{
           showToast("Đã gửi đến máy tính");
         }}
       }}
-    }} catch (_e) {{
-      setConnState("disconnected");
-      showToast("Mất kết nối tới máy tính");
+      lastSendFailed = false;
+      const curVal = voiceInput.value || "";
+      if (curVal.trim() === text) {{
+        voiceInput.value = "";
+      }} else if (curVal.startsWith(rawVal)) {{
+        voiceInput.value = curVal.slice(rawVal.length).replace(/^\s+/, "");
+      }}
+      lastPartialSent = "";
+    }} catch (err) {{
+      lastSendFailed = true;
+      const msg = err && err.message ? String(err.message) : "";
+      if (msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
+        showToast("Gửi lỗi — bản nháp được giữ lại");
+      }} else {{
+        setConnState("disconnected");
+        showToast("Mất kết nối — đã giữ bản nháp");
+      }}
+    }} finally {{
+      isSending = false;
+      syncSendButton();
     }}
   }}
 
   voiceInput.addEventListener("input", () => {{
     const val = voiceInput.value || "";
     clearTimeout(pauseTimer);
+    if (lastSendFailed) {{
+      lastSendFailed = false;
+      syncSendButton();
+    }}
     if (!val.trim()) {{
       lastPartialSent = "";
       return;
     }}
-    sendPartialThrottled(val);
-    const effDelay = mode === "agent"
-      ? (pauseMs > 0 ? Math.min(pauseMs, 1100) : 0)
-      : pauseMs;
-    if (effDelay > 0) {{
-      pauseTimer = setTimeout(() => {{ commitCurrentInput(); }}, effDelay);
+    if (connState !== "disconnected") {{
+      sendPartialThrottled(val);
+    }}
+    if (pauseMs > 0 && connState !== "disconnected") {{
+      pauseTimer = setTimeout(() => {{ commitCurrentInput(); }}, pauseMs);
     }}
   }});
 
@@ -1008,6 +1068,8 @@ nav button.active {{
     clearTimeout(pauseTimer);
     voiceInput.value = "";
     lastPartialSent = "";
+    lastSendFailed = false;
+    syncSendButton();
     api("/phone/status", "POST", {{ state: "idle", partial_text: "" }}).catch(() => {{}});
     showToast("Đã hủy");
   }});

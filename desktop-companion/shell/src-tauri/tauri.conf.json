@@ -14,10 +14,10 @@
         "label": "main",
         "title": "PocketHID Desktop",
         "url": "index.html",
-        "width": 1080,
-        "height": 700,
+        "width": 1020,
+        "height": 620,
         "minWidth": 860,
-        "minHeight": 580,
+        "minHeight": 540,
         "center": true,
         "visible": true,
         "resizable": true
