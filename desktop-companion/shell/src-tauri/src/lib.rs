@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent, Size, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, RunEvent, Size, State, WindowEvent};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -62,6 +62,7 @@ impl ServiceState {
 struct AppState {
     service: Arc<Mutex<ServiceState>>,
     pill_dock: Mutex<PillDock>,
+    tray_dock_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     quitting: AtomicBool,
 }
 
@@ -795,9 +796,15 @@ fn apply_pill_dock(app: &AppHandle, dock: PillDock) {
     if let Ok(mut guard) = state.pill_dock.lock() {
         *guard = dock;
     }
+    if let Ok(guard) = state.tray_dock_item.lock() {
+        if let Some(item) = guard.as_ref() {
+            let _ = item.set_text(dock.tray_label());
+        }
+    }
     save_pill_dock(dock);
     position_pill(app, dock);
     show_pill_window(app);
+    let _ = app.emit("pill-dock-changed", dock.as_str());
 }
 
 fn configure_pill_non_activating(app: &AppHandle) {
@@ -923,7 +930,9 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    let toggle_pill_dock_for_menu = toggle_pill_dock.clone();
+    if let Ok(mut guard) = app.state::<AppState>().tray_dock_item.lock() {
+        *guard = Some(toggle_pill_dock.clone());
+    }
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Thoát PocketHID", true, None::<&str>)?;
 
@@ -962,7 +971,6 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                         .unwrap_or(PillDock::BottomRight);
                     let next = current.toggled();
                     apply_pill_dock(app, next);
-                    let _ = toggle_pill_dock_for_menu.set_text(next.tray_label());
                 }
                 "quit" => {
                     state.quitting.store(true, Ordering::SeqCst);
@@ -1202,6 +1210,7 @@ pub fn run() {
     let app_state = AppState {
         service: Arc::clone(&service_state),
         pill_dock: Mutex::new(initial_dock),
+        tray_dock_item: Mutex::new(None),
         quitting: AtomicBool::new(false),
     };
 

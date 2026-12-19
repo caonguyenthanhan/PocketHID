@@ -105,6 +105,13 @@ def test_real_world_desktop_log_utterances(
     assert [step.keys for step in plan.steps] == expected_keys
 
 
+@pytest.mark.parametrize("utterance", ["inter", "in to", "in tờ", "in ter"])
+def test_standalone_noisy_enter_aliases_do_not_fire_without_modifier(utterance: str) -> None:
+    eng = AgentCommandEngine()
+    plan = eng.plan(utterance)
+    assert not plan.is_executable, f"Should NOT execute standalone {utterance!r}: {plan}"
+
+
 # ---------------------------------------------------------------------------
 # 3. Repeatable Undo / Redo / editing (accented & toneless)
 # ---------------------------------------------------------------------------

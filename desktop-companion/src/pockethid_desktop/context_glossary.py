@@ -58,7 +58,6 @@ DEFAULT_USER_ALIASES: dict[str, str] = {
     "con tếch win đô": "Context Window",
     "like cắp sừng": "Live Caption",
     "lai cáp sần": "Live Caption",
-    "like option": "Live Caption",
     "google earth to test": "Google Speech-to-Text",
     "google speak to text": "Google Speech-to-Text",
     "rét mây": "README",

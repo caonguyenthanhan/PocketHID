@@ -1078,9 +1078,11 @@ nav button.active {{
       lastPartialSent = "";
     }} catch (err) {{
       pendingAutoSendAfterInFlight = false;
-      const curOnErr = (voiceInput.value || "").trim();
-      if (!curOnErr) {{
-        // P1-02 guard: user cleared textarea while request was in flight -> never resurrect stale draft
+      const curRawOnErr = voiceInput.value || "";
+      const curOnErr = curRawOnErr.trim();
+      const stillContainsSent = Boolean(curOnErr) && (curOnErr === sentText || curRawOnErr.startsWith(sentRaw));
+      if (!stillContainsSent) {{
+        // P1-02 guard: user cleared or replaced textarea while request was in flight -> never resurrect stale draft
         failedDraft = null;
       }} else {{
         failedDraft = {{ raw: sentRaw, text: sentText, mode: targetMode }};
@@ -1088,6 +1090,8 @@ nav button.active {{
       const msg = err && err.message ? String(err.message) : "";
       if (!curOnErr) {{
         showToast("Gửi lỗi — ô nhập đang trống nên không giữ bản nháp");
+      }} else if (!stillContainsSent) {{
+        showToast("Gửi lỗi — nội dung cũ đã thay thế nên không thử lại lệnh cũ");
       }} else if (msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
         showToast("Gửi lỗi — bản nháp được giữ lại");
       }} else {{

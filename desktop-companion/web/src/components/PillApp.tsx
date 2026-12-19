@@ -22,6 +22,7 @@ import { extractAudioLevel, formatTimer } from '../lib/format';
 import {
   getPillDock,
   hidePillWindow,
+  onPillDockChanged,
   setPillDock,
   showHubWindow,
   startWindowDrag,
@@ -86,8 +87,12 @@ export function PillApp() {
     void getPillDock().then((mode) => {
       if (active) setDockMode(mode);
     });
+    const unsubscribe = onPillDockChanged((mode) => {
+      if (active) setDockMode(mode);
+    });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 

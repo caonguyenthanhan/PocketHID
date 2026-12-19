@@ -215,6 +215,37 @@ export async function setPillDock(mode: PillDockMode): Promise<PillDockMode> {
   }
 }
 
+export function onPillDockChanged(
+  callback: (mode: PillDockMode) => void,
+): () => void {
+  if (!isTauriRuntime()) {
+    return () => undefined;
+  }
+  let unlisten: (() => void) | undefined;
+  let disposed = false;
+  void import('@tauri-apps/api/event')
+    .then(({ listen }) =>
+      listen<string>('pill-dock-changed', (event) => {
+        const next: PillDockMode =
+          event.payload === 'taskbar_left' ? 'taskbar_left' : 'bottom_right';
+        callback(next);
+      }),
+    )
+    .then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    })
+    .catch(() => undefined);
+
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}
+
 export async function hidePillWindow(): Promise<void> {
   if (!isTauriRuntime()) {
     return;

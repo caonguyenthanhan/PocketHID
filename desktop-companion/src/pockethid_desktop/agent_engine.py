@@ -173,7 +173,7 @@ _PHONETIC_PHRASE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?<!\w)(?:e\s+rờ|a\s+rờ)(?!\w)", re.IGNORECASE), " r "),
     (re.compile(r"(?<!\w)(?:en\s+lờ)(?!\w)", re.IGNORECASE), " l "),
     (re.compile(r"(?<!\w)(?:i\s+dài)(?!\w)", re.IGNORECASE), " y "),
-    (re.compile(r"(?<!\w)(?:en\s+tơ|in\s+tơ|inter|in\s+têr)(?!\w)", re.IGNORECASE), " enter "),
+    (re.compile(r"(?<!\w)(?:en\s+tơ)(?!\w)", re.IGNORECASE), " enter "),
     (re.compile(r"(?<!\w)(?:page\s+up|lên\s+trang)(?!\w)", re.IGNORECASE), " pageup "),
     (re.compile(r"(?<!\w)(?:page\s+down|xuống\s+trang)(?!\w)", re.IGNORECASE), " pagedown "),
     (re.compile(r"(?<!\w)(?:print\s+screen|chụp\s+màn)(?!\w)", re.IGNORECASE), " printscreen "),
@@ -867,7 +867,7 @@ _TONELESS_PHONETIC_PHRASE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] 
     (re.compile(r"(?<!\w)(?:e\s+ro|a\s+ro)(?!\w)"), " r "),
     (re.compile(r"(?<!\w)(?:en\s+lo)(?!\w)"), " l "),
     (re.compile(r"(?<!\w)(?:i\s+dai)(?!\w)"), " y "),
-    (re.compile(r"(?<!\w)(?:en\s+to|in\s+to|inter|in\s+ter|an\s+to)(?!\w)"), " enter "),
+    (re.compile(r"(?<!\w)(?:en\s+to)(?!\w)"), " enter "),
     (re.compile(r"(?<!\w)(?:page\s+up|len\s+trang)(?!\w)"), " pageup "),
     (re.compile(r"(?<!\w)(?:page\s+down|xuong\s+trang)(?!\w)"), " pagedown "),
     (re.compile(r"(?<!\w)(?:print\s+screen|chup\s+man)(?!\w)"), " printscreen "),
@@ -1051,6 +1051,16 @@ def parse_hotkey_string(hotkey_expr: str) -> tuple[str, ...]:
     return tuple(normalize_key_name(p) for p in parts)
 
 
+# Contextual Enter STT mishearings ONLY valid when paired with a modifier (e.g. "shift inter")
+_CONTEXTUAL_ENTER_RE = re.compile(
+    r"(?<!\w)(shift|ctrl|alt|win)\s+(?:in\s+tơ|inter|in\s+têr|in\s+tờ)(?!\w)",
+    re.IGNORECASE,
+)
+_TONELESS_CONTEXTUAL_ENTER_RE = re.compile(
+    r"(?<!\w)(shift|ctrl|alt|win)\s+(?:in\s+to|inter|in\s+ter|an\s+to)(?!\w)"
+)
+
+
 def _try_parse_spoken_hotkey(clause: str) -> tuple[str, ...] | None:
     """Parse a spoken VI/EN hotkey phrase like ``'windows về'`` or ``'căn trôn xê'``."""
     work = f" {clause} "
@@ -1065,6 +1075,10 @@ def _try_parse_spoken_hotkey(clause: str) -> tuple[str, ...] | None:
     filtered = [t for t in raw_tokens if t not in {"và", "với", "phím", "nút", "tổ", "hợp", "bấm", "nhấn", "mở"}]
     if not filtered or len(filtered) > 4:
         return None
+
+    # Normalize noisy Enter mishearings ONLY when preceded by an explicit modifier key
+    filtered_str = _CONTEXTUAL_ENTER_RE.sub(r"\1 enter", " ".join(filtered))
+    filtered = [t for t in filtered_str.split() if t]
 
     mapped: list[str] = []
     for tok in filtered:
@@ -1115,6 +1129,10 @@ def _try_parse_toneless_hotkey(toneless_clause: str) -> tuple[str, ...] | None:
     filtered = [t for t in raw_tokens if t not in {"va", "voi", "phim", "nut", "hop", "bam", "nhan", "mo"}]
     if not filtered or len(filtered) > 4:
         return None
+
+    # Normalize noisy Enter mishearings ONLY when preceded by an explicit modifier key
+    filtered_str = _TONELESS_CONTEXTUAL_ENTER_RE.sub(r"\1 enter", " ".join(filtered))
+    filtered = [t for t in filtered_str.split() if t]
 
     mapped: list[str] = []
     for tok in filtered:
