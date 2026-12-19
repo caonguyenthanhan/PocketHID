@@ -24,6 +24,8 @@ data class AppSettings(
     val voiceLanguage: AppLanguage = AppLanguage.ENGLISH,
     val voiceAppendTrailingSpace: Boolean = true,
     val voiceInlinePunctuation: Boolean = true,
+    val voiceSilenceTimeoutMs: Int = 1500,
+    val voiceContinuousDictation: Boolean = true,
     val showOnLockScreen: Boolean = false,
     // Screen Behavior & Timeout Settings
     val keepScreenAwake: Boolean = false, // false = Allow screen to sleep (Default), true = Keep screen awake while PocketHID is open
@@ -106,7 +108,13 @@ object SettingsRepository {
     private const val KEY_VOICE_LANGUAGE = "voice_language"
     private const val KEY_VOICE_APPEND_TRAILING_SPACE = "voice_append_trailing_space"
     private const val KEY_VOICE_INLINE_PUNCTUATION = "voice_inline_punctuation"
+    private const val KEY_VOICE_SILENCE_TIMEOUT_MS = "voice_silence_timeout_ms"
+    private const val KEY_VOICE_CONTINUOUS_DICTATION = "voice_continuous_dictation"
     private const val KEY_SHOW_ON_LOCK_SCREEN = "show_on_lock_screen"
+
+    const val MIN_VOICE_SILENCE_TIMEOUT_MS: Int = 800
+    const val MAX_VOICE_SILENCE_TIMEOUT_MS: Int = 5000
+    const val DEFAULT_VOICE_SILENCE_TIMEOUT_MS: Int = 1500
     private const val KEY_MODE_KEYBOARD = "mode_keyboard_visible"
     private const val KEY_MODE_MOUSE = "mode_mouse_visible"
     private const val KEY_MODE_GAMEPAD = "mode_gamepad_visible"
@@ -148,6 +156,9 @@ object SettingsRepository {
             voiceLanguage = AppLanguage.fromString(sp.getString(KEY_VOICE_LANGUAGE, "ENGLISH") ?: "ENGLISH"),
             voiceAppendTrailingSpace = sp.getBoolean(KEY_VOICE_APPEND_TRAILING_SPACE, true),
             voiceInlinePunctuation = sp.getBoolean(KEY_VOICE_INLINE_PUNCTUATION, true),
+            voiceSilenceTimeoutMs = sp.getInt(KEY_VOICE_SILENCE_TIMEOUT_MS, DEFAULT_VOICE_SILENCE_TIMEOUT_MS)
+                .coerceIn(MIN_VOICE_SILENCE_TIMEOUT_MS, MAX_VOICE_SILENCE_TIMEOUT_MS),
+            voiceContinuousDictation = sp.getBoolean(KEY_VOICE_CONTINUOUS_DICTATION, true),
             showOnLockScreen = sp.getBoolean(KEY_SHOW_ON_LOCK_SCREEN, false),
             keepScreenAwake = sp.getBoolean(KEY_KEEP_SCREEN_AWAKE, false),
             screenSleepTimeoutMinutes = sp.getInt(KEY_SCREEN_SLEEP_TIMEOUT, 10),
@@ -194,8 +205,15 @@ object SettingsRepository {
             newSettings.modeDrawVisible
         ).count { it }
 
+        val clampedSettings = newSettings.copy(
+            voiceSilenceTimeoutMs = newSettings.voiceSilenceTimeoutMs.coerceIn(
+                MIN_VOICE_SILENCE_TIMEOUT_MS,
+                MAX_VOICE_SILENCE_TIMEOUT_MS
+            )
+        )
+
         val finalSettings = if (visibleCount < 3) {
-            newSettings.copy(
+            clampedSettings.copy(
                 modeKeyboardVisible = _settings.value.modeKeyboardVisible,
                 modeMouseVisible = _settings.value.modeMouseVisible,
                 modeGamepadVisible = _settings.value.modeGamepadVisible,
@@ -204,7 +222,7 @@ object SettingsRepository {
                 modeDrawVisible = _settings.value.modeDrawVisible
             )
         } else {
-            newSettings
+            clampedSettings
         }
 
         _settings.value = finalSettings
@@ -225,6 +243,8 @@ object SettingsRepository {
             putString(KEY_VOICE_LANGUAGE, finalSettings.voiceLanguage.name)
             putBoolean(KEY_VOICE_APPEND_TRAILING_SPACE, finalSettings.voiceAppendTrailingSpace)
             putBoolean(KEY_VOICE_INLINE_PUNCTUATION, finalSettings.voiceInlinePunctuation)
+            putInt(KEY_VOICE_SILENCE_TIMEOUT_MS, finalSettings.voiceSilenceTimeoutMs)
+            putBoolean(KEY_VOICE_CONTINUOUS_DICTATION, finalSettings.voiceContinuousDictation)
             putBoolean(KEY_SHOW_ON_LOCK_SCREEN, finalSettings.showOnLockScreen)
             putBoolean(KEY_KEEP_SCREEN_AWAKE, finalSettings.keepScreenAwake)
             putInt(KEY_SCREEN_SLEEP_TIMEOUT, finalSettings.screenSleepTimeoutMinutes)

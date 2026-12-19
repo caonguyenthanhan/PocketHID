@@ -12,6 +12,7 @@ class FakeVoicePlatform(
     var cancelled = false
     var destroyed = false
     var languageCode: String? = null
+    var lastSilenceTimeoutMs: Long? = null
 
     override fun isRecognitionAvailable(): Boolean = available
 
@@ -35,8 +36,13 @@ class FakeVoicePlatform(
 
     override fun checkAudioPermission(): Boolean = hasPermission
     
-    override fun startListening(recognizer: ISpeechRecognizer, languageCode: String) {
+    override fun startListening(
+        recognizer: ISpeechRecognizer,
+        languageCode: String,
+        silenceTimeoutMs: Long
+    ) {
         started = true
         this.languageCode = languageCode
+        this.lastSilenceTimeoutMs = silenceTimeoutMs
     }
 }

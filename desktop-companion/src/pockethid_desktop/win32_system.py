@@ -291,6 +291,49 @@ def get_pc_display_name() -> str:
     return name or "PocketHID PC"
 
 
+def get_foreground_window_title(max_chars: int = 64) -> str:
+    """Return the title of the current active foreground window (local-only, 0 MB).
+
+    Used by ``DomainContextWindow`` to give the local Tiny LLM lightweight
+    context about the app being typed into (e.g. ``"VS Code"``, ``"Zalo"``,
+    ``"Chrome"``). Safely returns ``""`` on non-Windows platforms or API errors.
+    """
+    if sys.platform != "win32":
+        return ""
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.argtypes = ()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+
+        user32.GetWindowTextLengthW.argtypes = (wintypes.HWND,)
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        length = int(user32.GetWindowTextLengthW(hwnd))
+        if length <= 0:
+            return ""
+
+        buf_len = min(length + 1, 256)
+        buf = ctypes.create_unicode_buffer(buf_len)
+        user32.GetWindowTextW.argtypes = (
+            wintypes.HWND,
+            wintypes.LPWSTR,
+            ctypes.c_int,
+        )
+        user32.GetWindowTextW.restype = ctypes.c_int
+        copied = int(user32.GetWindowTextW(hwnd, buf, buf_len))
+        if copied <= 0:
+            return ""
+        title = " ".join(buf.value.strip().split())
+        if max_chars > 0 and len(title) > max_chars:
+            return title[: max_chars - 1].rstrip() + "…"
+        return title
+    except Exception:
+        logger.debug("Failed to read foreground window title", exc_info=True)
+        return ""
+
+
 def resolve_asset_path(relative_path: str) -> Path:
     """Resolve an asset path (e.g. ``"assets/pockethid.ico"``) in frozen or source mode."""
     clean_rel = Path(relative_path)

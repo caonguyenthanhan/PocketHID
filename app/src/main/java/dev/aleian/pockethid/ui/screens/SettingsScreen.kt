@@ -113,6 +113,8 @@ fun SettingsScreen(
     var voiceLanguage by remember(currentSettings) { mutableStateOf(currentSettings.voiceLanguage) }
     var voiceAppendTrailingSpace by remember(currentSettings) { mutableStateOf(currentSettings.voiceAppendTrailingSpace) }
     var voiceInlinePunctuation by remember(currentSettings) { mutableStateOf(currentSettings.voiceInlinePunctuation) }
+    var voiceSilenceTimeoutMs by remember(currentSettings) { mutableIntStateOf(currentSettings.voiceSilenceTimeoutMs) }
+    var voiceContinuousDictation by remember(currentSettings) { mutableStateOf(currentSettings.voiceContinuousDictation) }
     var showOnLockScreen by remember(currentSettings) { mutableStateOf(currentSettings.showOnLockScreen) }
 
     var modeKeyboardVisible by remember(currentSettings) { mutableStateOf(currentSettings.modeKeyboardVisible) }
@@ -400,6 +402,32 @@ fun SettingsScreen(
                         onVoiceInlinePunctuationChange = { voiceInlinePunctuation = it },
                         language = appLanguage
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(DarkBorder)
+                    )
+
+                    VoiceSilenceTimeoutSettingRow(
+                        voiceSilenceTimeoutMs = voiceSilenceTimeoutMs,
+                        onVoiceSilenceTimeoutMsChange = { voiceSilenceTimeoutMs = it },
+                        language = appLanguage
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(DarkBorder)
+                    )
+
+                    VoiceContinuousDictationSettingRow(
+                        voiceContinuousDictation = voiceContinuousDictation,
+                        onVoiceContinuousDictationChange = { voiceContinuousDictation = it },
+                        language = appLanguage
+                    )
                 }
             }
 
@@ -591,6 +619,11 @@ fun SettingsScreen(
                             voiceLanguage = voiceLanguage,
                             voiceAppendTrailingSpace = voiceAppendTrailingSpace,
                             voiceInlinePunctuation = voiceInlinePunctuation,
+                            voiceSilenceTimeoutMs = voiceSilenceTimeoutMs.coerceIn(
+                                SettingsRepository.MIN_VOICE_SILENCE_TIMEOUT_MS,
+                                SettingsRepository.MAX_VOICE_SILENCE_TIMEOUT_MS
+                            ),
+                            voiceContinuousDictation = voiceContinuousDictation,
                             showOnLockScreen = showOnLockScreen,
                             desktopBridgeEnabled = desktopBridgeEnabled,
                             desktopBridgeHost = desktopBridgeHost.trim(),
@@ -659,6 +692,8 @@ fun SettingsScreen(
                         voiceLanguage = AppLanguage.ENGLISH
                         voiceAppendTrailingSpace = true
                         voiceInlinePunctuation = true
+                        voiceSilenceTimeoutMs = SettingsRepository.DEFAULT_VOICE_SILENCE_TIMEOUT_MS
+                        voiceContinuousDictation = true
                         showOnLockScreen = false
                         desktopBridgeEnabled = false
                         desktopBridgeHost = ""

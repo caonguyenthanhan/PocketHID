@@ -2070,6 +2070,111 @@ fun VoiceInlinePunctuationSettingRow(
     }
 }
 
+@Composable
+fun VoiceSilenceTimeoutSettingRow(
+    voiceSilenceTimeoutMs: Int,
+    onVoiceSilenceTimeoutMsChange: (Int) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = PocketStrings.settingsVoiceSilenceTimeoutTitle(language),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = PocketStrings.settingsVoiceSilenceTimeoutDesc(language),
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    lineHeight = 15.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = String.format(Locale.US, "%.1fs", voiceSilenceTimeoutMs / 1000f),
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = PrimaryBlue
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(DarkSurfaceVariant)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SegmentButton(
+                label = PocketStrings.settingsVoiceSilenceFast(language),
+                subLabel = "1.2s",
+                isSelected = voiceSilenceTimeoutMs <= 1300,
+                modifier = Modifier.weight(1f)
+            ) { onVoiceSilenceTimeoutMsChange(1200) }
+
+            SegmentButton(
+                label = PocketStrings.settingsVoiceSilenceStandard(language),
+                subLabel = "1.5s",
+                isSelected = voiceSilenceTimeoutMs in 1301..2000,
+                modifier = Modifier.weight(1f)
+            ) { onVoiceSilenceTimeoutMsChange(1500) }
+
+            SegmentButton(
+                label = PocketStrings.settingsVoiceSilenceLong(language),
+                subLabel = "2.6s",
+                isSelected = voiceSilenceTimeoutMs > 2000,
+                modifier = Modifier.weight(1f)
+            ) { onVoiceSilenceTimeoutMsChange(2600) }
+        }
+    }
+}
+
+@Composable
+fun VoiceContinuousDictationSettingRow(
+    voiceContinuousDictation: Boolean,
+    onVoiceContinuousDictationChange: (Boolean) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = PocketStrings.settingsVoiceContinuousTitle(language),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary
+            )
+            Text(
+                text = PocketStrings.settingsVoiceContinuousDesc(language),
+                fontSize = 11.sp,
+                color = TextSecondary,
+                lineHeight = 15.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = voiceContinuousDictation,
+            onCheckedChange = onVoiceContinuousDictationChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = TextPrimary,
+                checkedTrackColor = PrimaryContainer
+            )
+        )
+    }
+}
+
 @SuppressLint("BatteryLife")
 @Composable
 fun LockScreenBackgroundSettingsSection(

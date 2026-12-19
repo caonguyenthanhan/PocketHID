@@ -68,4 +68,22 @@ class VoiceFinishCommitTest {
         assertEquals("", controller.transcript.value)
         assertFalse(controller.commitPendingPartialIfNeeded())
     }
+
+    @Test
+    fun `startListening forwards silenceTimeoutMs and records lastErrorCode on timeout`() {
+        val platform = FakeVoicePlatform()
+        val controller = VoiceInputController(platform)
+
+        controller.startListening("vi-VN", silenceTimeoutMs = 1100L)
+        assertEquals(1100L, platform.lastSilenceTimeoutMs)
+        assertEquals(null, controller.lastErrorCode)
+
+        controller.onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        assertEquals(VoiceState.ERROR, controller.state.value)
+        assertEquals(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, controller.lastErrorCode)
+
+        controller.startListening("vi-VN")
+        assertEquals(1500L, platform.lastSilenceTimeoutMs)
+        assertEquals(null, controller.lastErrorCode)
+    }
 }

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -44,6 +45,9 @@ class LockScreenAudioStreamer(
 
     @Volatile
     private var audioRecord: AudioRecord? = null
+
+    @Volatile
+    private var activeNoiseSuppressor: NoiseSuppressor? = null
 
     @Volatile
     private var startElapsedMs: Long = 0L
@@ -99,10 +103,28 @@ class LockScreenAudioStreamer(
         audioRecord = recorder
         startElapsedMs = SystemMonotonicClock.elapsedRealtimeMs()
 
+        var noiseSuppressor: NoiseSuppressor? = null
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(recorder.audioSessionId)?.apply {
+                    enabled = true
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Optional hardware NoiseSuppressor unavailable: ${e.message}")
+            runCatching { noiseSuppressor?.release() }
+            noiseSuppressor = null
+        }
+        activeNoiseSuppressor = noiseSuppressor
+
         try {
             recorder.startRecording()
         } catch (e: Exception) {
             Log.e(TAG, "AudioRecord.startRecording failed", e)
+            runCatching { noiseSuppressor?.release() }
+            if (activeNoiseSuppressor === noiseSuppressor) {
+                activeNoiseSuppressor = null
+            }
             runCatching { recorder.release() }
             audioRecord = null
             streaming.set(false)
@@ -113,6 +135,7 @@ class LockScreenAudioStreamer(
         captureJob = scope.launch(Dispatchers.IO) {
             val pcmChunk = ShortArray(CHUNK_SAMPLES)
             var seq = 0
+            var adpcmStepIndex = 0
             var reachedMaxDuration = false
             try {
                 while (isActive && streaming.get()) {
@@ -129,7 +152,8 @@ class LockScreenAudioStreamer(
 
                     if (filled > 0) {
                         val slice = if (filled == CHUNK_SAMPLES) pcmChunk else pcmChunk.copyOf(filled)
-                        val encoded = ImaAdpcmCodec.encodeBlock(slice, initialStepIndex = 0)
+                        val encoded = ImaAdpcmCodec.encodeBlock(slice, initialStepIndex = adpcmStepIndex)
+                        adpcmStepIndex = encoded.nextStepIndex
                         val b64 = Base64.encodeToString(encoded.data, Base64.NO_WRAP)
                         val sent = BluetoothVoiceBridge.sendAudioChunk(
                             seq = seq++,
@@ -157,6 +181,10 @@ class LockScreenAudioStreamer(
             } catch (e: Exception) {
                 Log.e(TAG, "Error in lock-screen audio capture loop", e)
             } finally {
+                runCatching { noiseSuppressor?.release() }
+                if (activeNoiseSuppressor === noiseSuppressor) {
+                    activeNoiseSuppressor = null
+                }
                 releaseRecorder(recorder)
                 if (reachedMaxDuration) {
                     val durSec = computeDurationSeconds()
@@ -184,6 +212,13 @@ class LockScreenAudioStreamer(
         job?.cancel()
         withContext(Dispatchers.IO) {
             runCatching { job?.join() }
+            val ns = activeNoiseSuppressor
+            if (ns != null) {
+                runCatching { ns.release() }
+                if (activeNoiseSuppressor === ns) {
+                    activeNoiseSuppressor = null
+                }
+            }
             if (rec != null) {
                 releaseRecorder(rec)
             }

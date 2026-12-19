@@ -933,4 +933,40 @@ object PocketStrings {
         AppLanguage.ENGLISH -> "⚡ Command not recognized"
         AppLanguage.VIETNAMESE -> "⚡ Chưa nhận diện được lệnh"
     }
+
+    // --- v2.2.0 Voice Silence Timeout & Continuous Dictation ---
+    fun settingsVoiceSilenceTimeoutTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Auto-Finish Pause Timeout"
+        AppLanguage.VIETNAMESE -> "Thời gian chờ chốt câu (Im lặng)"
+    }
+
+    fun settingsVoiceSilenceTimeoutDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Commits your spoken clause immediately after this pause without waiting for Google STT"
+        AppLanguage.VIETNAMESE -> "Tự chốt và xuất câu ngay khi bạn ngừng nói đủ thời gian này, không đợi Google STT bị trễ"
+    }
+
+    fun settingsVoiceSilenceFast(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Fast"
+        AppLanguage.VIETNAMESE -> "Nhanh"
+    }
+
+    fun settingsVoiceSilenceStandard(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Standard"
+        AppLanguage.VIETNAMESE -> "Chuẩn"
+    }
+
+    fun settingsVoiceSilenceLong(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Long"
+        AppLanguage.VIETNAMESE -> "Câu dài"
+    }
+
+    fun settingsVoiceContinuousTitle(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Continuous Dictation (Auto-Commit)"
+        AppLanguage.VIETNAMESE -> "Nói liên tục (Tự chốt từng vế câu)"
+    }
+
+    fun settingsVoiceContinuousDesc(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Auto-commits each clause as you pause and keeps listening seamlessly until you stop"
+        AppLanguage.VIETNAMESE -> "Tự chốt từng vế câu khi ngắt nhịp và tiếp tục nghe liền mạch cho tới khi bạn dừng"
+    }
 }

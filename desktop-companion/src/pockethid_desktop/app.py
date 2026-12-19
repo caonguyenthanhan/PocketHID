@@ -17,7 +17,7 @@ import logging
 from pathlib import Path
 import threading
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from pockethid_desktop import __version__
 from pockethid_desktop.agent_engine import (
@@ -39,10 +39,15 @@ from pockethid_desktop.config import (
     VALID_MIC_SOURCES,
     save_config,
 )
+from pockethid_desktop.context_glossary import (
+    DomainContextWindow,
+    PersonalGlossary,
+)
 from pockethid_desktop.stt_engine import (
     AGENT_INITIAL_PROMPT,
     FasterWhisperEngine,
     SpeechToTextEngine,
+    build_dictation_prompt,
     is_phowhisper_model,
 )
 from pockethid_desktop.tiny_ai_editor import TinyAiEditor
@@ -54,6 +59,7 @@ from pockethid_desktop.voice_commands import (
     parse_command_name,
 )
 from pockethid_desktop.win32_injector import TextInjector
+from pockethid_desktop.win32_system import get_foreground_window_title
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +110,7 @@ class ControllerEvent:
     phone_transport: str = ""
     capture_mode: str = "dictation"
     pending_confirm_label: str = ""
+    live_caption: str = ""
 
 
 StateListener = Callable[[ControllerEvent], None]
@@ -469,6 +476,14 @@ class DesktopCompanionController:
             ai_fallback_enabled=config.agent_ai_fallback,
             macros=config.agent_macros,
         )
+        self.glossary: PersonalGlossary = PersonalGlossary(
+            aliases=config.user_aliases,
+            enabled=config.glossary_enabled,
+        )
+        self.context_window: DomainContextWindow = DomainContextWindow(
+            enabled=config.domain_context_enabled,
+            clock=clock,
+        )
         self.usage_stats: UsageStatsTracker = usage_stats or UsageStatsTracker(
             stats_path=None,
             clock=clock,
@@ -590,6 +605,7 @@ class DesktopCompanionController:
         message: str = "",
         last_transcript: str | None = None,
         error: str = "",
+        live_caption: str = "",
     ) -> None:
         phone_connected = self.is_phone_connected()
         phone_device = self.phone_device_name
@@ -619,6 +635,7 @@ class DesktopCompanionController:
             phone_transport=phone_transport,
             capture_mode=capture_mode,
             pending_confirm_label=pending_label,
+            live_caption=live_caption,
         )
         for listener in listeners:
             try:
@@ -670,6 +687,8 @@ class DesktopCompanionController:
                 "tiny_ai_model": self.config.tiny_ai_model,
                 "tiny_ai_loaded": self.tiny_ai_editor.is_loaded,
                 "stt_loaded": bool(getattr(self.stt_engine, "is_loaded", False)),
+                "glossary_enabled": self.config.glossary_enabled,
+                "domain_context_enabled": self.config.domain_context_enabled,
             }
 
     def set_language(self, language: str, *, persist: bool = False) -> None:
@@ -884,6 +903,73 @@ class DesktopCompanionController:
         if persist:
             save_config(self.config, config_path=self.config_path)
 
+    def set_glossary_settings(
+        self,
+        *,
+        glossary_enabled: bool | None = None,
+        domain_context_enabled: bool | None = None,
+        user_keywords: Sequence[str] | None = None,
+        user_aliases: Mapping[str, str] | None = None,
+        persist: bool = True,
+    ) -> None:
+        """Update Personal Glossary Auto-Correct & Domain Context Window live."""
+        with self._lock:
+            if glossary_enabled is not None:
+                self.config.glossary_enabled = bool(glossary_enabled)
+                self.glossary.enabled = bool(glossary_enabled)
+            if domain_context_enabled is not None:
+                self.config.domain_context_enabled = bool(domain_context_enabled)
+                self.context_window.enabled = bool(domain_context_enabled)
+            if user_keywords is not None:
+                seen: set[str] = set()
+                cleaned_kw: list[str] = []
+                for kw in user_keywords:
+                    item = str(kw).strip()
+                    if item and item.lower() not in seen:
+                        seen.add(item.lower())
+                        cleaned_kw.append(item)
+                self.config.user_keywords = cleaned_kw[:80]
+            if user_aliases is not None:
+                cleaned_al = {
+                    str(k).strip().lower(): str(v).strip()
+                    for k, v in user_aliases.items()
+                    if str(k).strip() and str(v).strip()
+                }
+                self.config.user_aliases = cleaned_al
+                self.glossary.set_aliases(cleaned_al)
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(current_state, message="Đã cập nhật Từ điển & Ngữ cảnh")
+
+    def get_glossary_state(self) -> dict[str, Any]:
+        """Return live Personal Glossary & Domain Context Window snapshot for UI."""
+        ctx_snap = self.context_window.snapshot()
+        with self._lock:
+            return {
+                "glossary_enabled": self.config.glossary_enabled,
+                "domain_context_enabled": self.config.domain_context_enabled,
+                "user_keywords": list(self.config.user_keywords),
+                "user_aliases": dict(self.config.user_aliases),
+                "window_title": ctx_snap["window_title"],
+                "recent_sentences": ctx_snap["recent_sentences"],
+            }
+
+    def _apply_personal_glossary(self, text: str) -> str:
+        if not text:
+            return text
+        return self.glossary.apply(text)
+
+    def _effective_dictation_prompt(self) -> str:
+        with self._lock:
+            base = self.config.whisper_initial_prompt
+            keywords = (
+                list(self.config.user_keywords)
+                if self.config.domain_context_enabled
+                else []
+            )
+        return build_dictation_prompt(base, keywords)
+
     def _clear_pending_yellow_locked(self) -> None:
         self._pending_yellow_gen += 1
         self._pending_yellow_plan = None
@@ -919,10 +1005,19 @@ class DesktopCompanionController:
 
     def _run_agent_plan_steps(self, plan: AgentPlan, *, source: str, duration_s: float) -> None:
         inject_hotkey_fn = getattr(self.injector, "inject_hotkey", None)
+        inject_text_fn = getattr(self.injector, "inject_text", None)
         with self._inject_lock:
             for step in plan.steps:
-                if callable(inject_hotkey_fn):
-                    inject_hotkey_fn(step.keys)
+                count = max(1, min(10, int(getattr(step, "repeat", 1))))
+                step_text = str(getattr(step, "text", "") or "")
+                for idx in range(count):
+                    if step_text:
+                        if callable(inject_text_fn):
+                            inject_text_fn(step_text)
+                    elif step.keys and callable(inject_hotkey_fn):
+                        inject_hotkey_fn(step.keys)
+                    if idx < count - 1:
+                        time.sleep(0.025)
                 if step.sleep_after_ms > 0:
                     time.sleep(step.sleep_after_ms / 1000.0)
         self.usage_stats.record_command(source=source, recording_seconds=duration_s)
@@ -1137,19 +1232,42 @@ class DesktopCompanionController:
             return 0.0
         return max(0.0, self._clock() - started)
 
-    def _maybe_apply_tiny_ai(self, text: str, language: str) -> tuple[str, bool]:
+    def _maybe_apply_tiny_ai(
+        self,
+        text: str,
+        language: str,
+        *,
+        window_title: str = "",
+    ) -> tuple[str, bool]:
         with self._lock:
             mode = self.config.tiny_ai_mode
             append_space = self.config.append_trailing_space
+            domain_enabled = self.config.domain_context_enabled
+            keywords = list(self.config.user_keywords)
         if mode == "off" or not text.strip():
             return text, False
 
+        context_hint = ""
+        if domain_enabled:
+            context_hint = self.context_window.build_prompt_hint(
+                window_title=window_title,
+                keywords=keywords,
+            )
+
         had_trailing_nl = text.endswith("\n")
-        edited = self.tiny_ai_editor.edit(
-            text.strip(),
-            mode=mode,
-            language=language,
-        )
+        try:
+            edited = self.tiny_ai_editor.edit(
+                text.strip(),
+                mode=mode,
+                language=language,
+                context_hint=context_hint,
+            )
+        except TypeError:
+            edited = self.tiny_ai_editor.edit(
+                text.strip(),
+                mode=mode,
+                language=language,
+            )
         ai_changed = bool(self.tiny_ai_editor.last_edit_changed)
         if had_trailing_nl and not edited.endswith("\n"):
             edited += "\n"
@@ -1409,7 +1527,11 @@ class DesktopCompanionController:
                     self._idle_event.clear()
             clean_partial = partial_text.strip()
             msg = f"ĐT: {clean_partial}" if clean_partial else "⏹ ĐT đang nghe..."
-            self._emit(AppState.RECORDING, message=msg)
+            self._emit(
+                AppState.RECORDING,
+                message=msg,
+                live_caption=clean_partial,
+            )
         elif phone_state == "processing":
             with self._lock:
                 if self._active_capture_source != "pc":
@@ -1828,8 +1950,17 @@ class DesktopCompanionController:
                 )
                 return
 
-            raw_text = self.stt_engine.transcribe(wav_bytes, language=language)
-            parsed = self._parser.parse(raw_text)
+            dictation_prompt = self._effective_dictation_prompt()
+            try:
+                raw_text = self.stt_engine.transcribe(
+                    wav_bytes,
+                    language=language,
+                    initial_prompt_override=dictation_prompt,
+                )
+            except TypeError:
+                raw_text = self.stt_engine.transcribe(wav_bytes, language=language)
+            glossed_text = self._apply_personal_glossary(raw_text)
+            parsed = self._parser.parse(glossed_text)
 
             if parsed is None:
                 with self._lock:
@@ -1861,11 +1992,20 @@ class DesktopCompanionController:
                     last_transcript=summary,
                 )
             elif isinstance(parsed, DictationText):
+                window_title = (
+                    get_foreground_window_title()
+                    if self.config.domain_context_enabled
+                    else ""
+                )
                 final_text, ai_edited = self._maybe_apply_tiny_ai(
-                    parsed.text, language=language
+                    parsed.text,
+                    language=language,
+                    window_title=window_title,
                 )
                 with self._inject_lock:
                     self.injector.inject_text(final_text)
+                if self.config.domain_context_enabled:
+                    self.context_window.record(final_text, window_title=window_title)
                 self.usage_stats.record_utterance(
                     source=source,
                     text=final_text,
@@ -1925,12 +2065,13 @@ class DesktopCompanionController:
             return self.execute_agent_utterance(
                 text, source="phone", duration_s=phone_duration_s
             )
+        glossed_remote = self._apply_personal_glossary(text)
         parser = VoiceCommandParser(
             enable_commands=auto_commands,
             append_trailing_space=self.config.append_trailing_space,
             enable_inline_punctuation=self.config.inline_voice_punctuation,
         )
-        parsed = parser.parse(text)
+        parsed = parser.parse(glossed_remote)
         if parsed is None:
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
@@ -1968,11 +2109,20 @@ class DesktopCompanionController:
                 "raw_text": text,
             }
 
+        window_title = (
+            get_foreground_window_title()
+            if self.config.domain_context_enabled
+            else ""
+        )
         final_text, ai_edited = self._maybe_apply_tiny_ai(
-            parsed.text, language=self.config.language
+            parsed.text,
+            language=self.config.language,
+            window_title=window_title,
         )
         with self._inject_lock:
             self.injector.inject_text(final_text)
+        if self.config.domain_context_enabled:
+            self.context_window.record(final_text, window_title=window_title)
         self.usage_stats.record_utterance(
             source="phone",
             text=final_text,

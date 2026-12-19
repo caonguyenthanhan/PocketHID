@@ -135,4 +135,28 @@ class VoiceInputTest {
         assertEquals("", controller.partialTranscript.value)
         assertEquals("", controller.transcript.value)
     }
+
+    @Test
+    fun testSilenceTimeoutPassedToPlatformWithDefaultAndCustomValues() {
+        val platform = FakeVoicePlatform(available = true, hasPermission = true)
+        val controller = VoiceInputController(platform)
+
+        // Default silenceTimeoutMs = 1500L preserves backward compatibility
+        controller.startListening("vi-VN")
+        assertEquals("vi-VN", platform.languageCode)
+        assertEquals(1500L, platform.lastSilenceTimeoutMs)
+
+        // Custom fast dictation timeout
+        controller.startListening("vi-VN", silenceTimeoutMs = 1200L)
+        assertEquals(1200L, platform.lastSilenceTimeoutMs)
+
+        // Custom agent timeout
+        controller.startListening("en-US", silenceTimeoutMs = 1100L)
+        assertEquals("en-US", platform.languageCode)
+        assertEquals(1100L, platform.lastSilenceTimeoutMs)
+
+        // Custom long sentence timeout
+        controller.startListening("vi-VN", silenceTimeoutMs = 2600L)
+        assertEquals(2600L, platform.lastSilenceTimeoutMs)
+    }
 }

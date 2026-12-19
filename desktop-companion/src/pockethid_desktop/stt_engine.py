@@ -36,8 +36,27 @@ VIETNAMESE_INITIAL_PROMPT: str = DEFAULT_WHISPER_INITIAL_PROMPT
 AGENT_INITIAL_PROMPT: str = (
     "Lệnh phím tắt Windows: Windows V, Win V, Ctrl C, Ctrl V, Ctrl X, Ctrl Z, Ctrl Y, "
     "Ctrl A, Ctrl S, Ctrl F, Ctrl W, Ctrl T, Ctrl Shift T, Alt Tab, Alt F4, "
-    "Win Shift S, Win D, Win E, Win L, F5, F11, Escape, Enter, Tab, Backspace, Delete."
+    "Win Shift S, Win D, Win E, Win L, F5, F11, Escape, Enter, Shift Enter, Tab, Shift Tab, "
+    "Backspace, Delete, Home, End, xuống hàng, xuống dòng, khoảng cách, dấu cách, xóa từ, "
+    "đầu dòng, cuối dòng, mũi tên trái phải lên xuống, chọn dòng, đổi bộ gõ."
 )
+
+
+def build_dictation_prompt(base_prompt: str, keywords: list[str] | tuple[str, ...] = ()) -> str:
+    """Merge user's domain keywords into the Whisper initial prompt cleanly."""
+    base = base_prompt.strip()
+    extras: list[str] = []
+    lower_base = base.lower()
+    for kw in keywords[:25]:
+        item = " ".join(str(kw).strip().split())
+        if item and item.lower() not in lower_base:
+            extras.append(item)
+            lower_base += " " + item.lower()
+    if not extras:
+        return base
+    if not base:
+        return ", ".join(extras)
+    return f"{base} Từ khóa: {', '.join(extras)}."
 DEFAULT_VAD_PARAMETERS: dict[str, int] = {
     "min_silence_duration_ms": 450,
     "speech_pad_ms": 300,

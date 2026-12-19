@@ -34,5 +34,113 @@ class VoiceAgentHidFallbackTest {
         assertTrue(VoiceAgentHidFallback.resolve("đóng ứng dụng").isEmpty())
         assertTrue(VoiceAgentHidFallback.resolve("khóa máy").isEmpty())
         assertTrue(VoiceAgentHidFallback.resolve("mở powershell").isEmpty())
+        assertTrue(VoiceAgentHidFallback.resolve("xóa vĩnh viễn").isEmpty())
+    }
+
+    @Test
+    fun `resolves keyboard-only gap commands accurately`() {
+        fun assertSingle(phrase: String, expectedKey: Byte, expectedMod: Byte, expectedLabel: String) {
+            val chords = VoiceAgentHidFallback.resolve(phrase)
+            assertEquals("Expected 1 chord for '$phrase'", 1, chords.size)
+            assertEquals("Key mismatch for '$phrase'", expectedKey, chords[0].keyCode)
+            assertEquals("Modifier mismatch for '$phrase'", expectedMod, chords[0].modifiers)
+            assertEquals("Label mismatch for '$phrase'", expectedLabel, chords[0].label)
+        }
+
+        val ctrl = HidConstants.MOD_LEFT_CTRL
+        val shift = HidConstants.MOD_LEFT_SHIFT
+        val ctrlShift: Byte = (ctrl.toInt() or shift.toInt()).toByte()
+
+        assertSingle("xuống hàng", HidConstants.KEY_ENTER, 0, "Enter")
+        assertSingle("xuống dòng", HidConstants.KEY_ENTER, 0, "Enter")
+        assertSingle("xuống hàng không gửi", HidConstants.KEY_ENTER, shift, "Shift + Enter")
+        assertSingle("xuống dòng không gửi", HidConstants.KEY_ENTER, shift, "Shift + Enter")
+        assertSingle("shift enter", HidConstants.KEY_ENTER, shift, "Shift + Enter")
+
+        assertSingle("khoảng cách", HidConstants.KEY_SPACE, 0, "Space")
+        assertSingle("dấu cách", HidConstants.KEY_SPACE, 0, "Space")
+        assertSingle("cách ra", HidConstants.KEY_SPACE, 0, "Space")
+        assertSingle("space", HidConstants.KEY_SPACE, 0, "Space")
+
+        assertSingle("thụt lề", HidConstants.KEY_TAB, 0, "Tab")
+        assertSingle("tab", HidConstants.KEY_TAB, 0, "Tab")
+        assertSingle("lùi lề", HidConstants.KEY_TAB, shift, "Shift + Tab")
+        assertSingle("bỏ thụt lề", HidConstants.KEY_TAB, shift, "Shift + Tab")
+        assertSingle("shift tab", HidConstants.KEY_TAB, shift, "Shift + Tab")
+
+        assertSingle("xóa", HidConstants.KEY_BACKSPACE, 0, "Backspace")
+        assertSingle("xóa lùi", HidConstants.KEY_BACKSPACE, 0, "Backspace")
+        assertSingle("backspace", HidConstants.KEY_BACKSPACE, 0, "Backspace")
+        assertSingle("xóa phải", HidConstants.KEY_DELETE, 0, "Delete")
+        assertSingle("delete", HidConstants.KEY_DELETE, 0, "Delete")
+        assertSingle("xóa từ", HidConstants.KEY_BACKSPACE, ctrl, "Ctrl + Backspace")
+        assertSingle("xóa từ phải", HidConstants.KEY_DELETE, ctrl, "Ctrl + Delete")
+
+        assertSingle("đầu dòng", HidConstants.KEY_HOME, 0, "Home")
+        assertSingle("home", HidConstants.KEY_HOME, 0, "Home")
+        assertSingle("cuối dòng", HidConstants.KEY_END, 0, "End")
+        assertSingle("end", HidConstants.KEY_END, 0, "End")
+        assertSingle("lên trang", HidConstants.KEY_PAGEUP, 0, "PageUp")
+        assertSingle("pageup", HidConstants.KEY_PAGEUP, 0, "PageUp")
+        assertSingle("xuống trang", HidConstants.KEY_PAGEDOWN, 0, "PageDown")
+        assertSingle("pagedown", HidConstants.KEY_PAGEDOWN, 0, "PageDown")
+
+        assertSingle("trái", HidConstants.KEY_LEFT, 0, "Left")
+        assertSingle("phải", HidConstants.KEY_RIGHT, 0, "Right")
+        assertSingle("lên", HidConstants.KEY_UP, 0, "Up")
+        assertSingle("xuống", HidConstants.KEY_DOWN, 0, "Down")
+
+        assertSingle("đổi bộ gõ", HidConstants.KEY_NONE, ctrlShift, "Ctrl + Shift")
+    }
+
+    @Test
+    fun `parses Vietnamese and English repeat counts safely up to 10 repeats`() {
+        val spaces3 = VoiceAgentHidFallback.resolve("cách 3 cái")
+        assertEquals(3, spaces3.size)
+        assertTrue(spaces3.all { it.keyCode == HidConstants.KEY_SPACE && it.label == "Space" })
+
+        val delWords2 = VoiceAgentHidFallback.resolve("xóa 2 từ")
+        assertEquals(2, delWords2.size)
+        assertTrue(delWords2.all { it.keyCode == HidConstants.KEY_BACKSPACE && it.modifiers == HidConstants.MOD_LEFT_CTRL })
+
+        val delChars3 = VoiceAgentHidFallback.resolve("xóa 3 ký tự")
+        assertEquals(3, delChars3.size)
+        assertTrue(delChars3.all { it.keyCode == HidConstants.KEY_BACKSPACE && it.modifiers == 0.toByte() })
+
+        val delCharsWord3 = VoiceAgentHidFallback.resolve("xóa ba ký tự")
+        assertEquals(3, delCharsWord3.size)
+        assertTrue(delCharsWord3.all { it.keyCode == HidConstants.KEY_BACKSPACE && it.modifiers == 0.toByte() })
+
+        val enter2 = VoiceAgentHidFallback.resolve("xuống 2 hàng")
+        assertEquals(2, enter2.size)
+        assertTrue(enter2.all { it.keyCode == HidConstants.KEY_ENTER && it.modifiers == 0.toByte() })
+
+        val left4 = VoiceAgentHidFallback.resolve("trái 4 lần")
+        assertEquals(4, left4.size)
+        assertTrue(left4.all { it.keyCode == HidConstants.KEY_LEFT })
+
+        val tab2 = VoiceAgentHidFallback.resolve("tab 2 lần")
+        assertEquals(2, tab2.size)
+        assertTrue(tab2.all { it.keyCode == HidConstants.KEY_TAB })
+
+        val undoTwice = VoiceAgentHidFallback.resolve("xóa hai lần")
+        assertEquals(2, undoTwice.size)
+        assertTrue(undoTwice.all { it.keyCode == HidConstants.KEY_BACKSPACE })
+
+        val enSpace3 = VoiceAgentHidFallback.resolve("space 3 times")
+        assertEquals(3, enSpace3.size)
+        assertTrue(enSpace3.all { it.keyCode == HidConstants.KEY_SPACE })
+
+        // Repeat count > 10 is safely clamped to 10; 0 is rejected
+        val clamped = VoiceAgentHidFallback.resolve("xóa 25 ký tự")
+        assertEquals(10, clamped.size)
+        assertTrue(VoiceAgentHidFallback.resolve("xóa 0 ký tự").isEmpty())
+
+        // Non-repeatable chords (like Ctrl+W close tab) must NOT repeat
+        assertTrue(VoiceAgentHidFallback.resolve("đóng tab 5 lần").isEmpty())
+
+        // Chained repeat commands work end-to-end
+        val chained = VoiceAgentHidFallback.resolve("xóa 2 từ rồi xuống 2 hàng")
+        assertEquals(listOf("Ctrl + Backspace", "Ctrl + Backspace", "Enter", "Enter"), chained.map { it.label })
     }
 }

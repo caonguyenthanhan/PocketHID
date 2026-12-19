@@ -86,4 +86,34 @@ class ModeVisibilityTest {
         assertTrue(settings.modeDrawVisible)
         assertFalse(settings.modeKeyboardVisible)
     }
+
+    @Test
+    fun testVoiceSilenceTimeoutClampingAndContinuousPersistence() {
+        val prefs = FakePrefs.createFakePrefs()
+        SettingsRepository.init(prefs)
+
+        // Defaults
+        assertEquals(1500, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+        assertTrue(SettingsRepository.settings.value.voiceContinuousDictation)
+
+        // Clamp below minimum (800) and above maximum (5000)
+        SettingsRepository.updateSettings(
+            SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = 200, voiceContinuousDictation = false)
+        )
+        assertEquals(800, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+        assertFalse(SettingsRepository.settings.value.voiceContinuousDictation)
+
+        SettingsRepository.updateSettings(
+            SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = 9999)
+        )
+        assertEquals(5000, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+
+        // Persist valid preset (2600ms) and reload from SharedPreferences
+        SettingsRepository.updateSettings(
+            SettingsRepository.settings.value.copy(voiceSilenceTimeoutMs = 2600, voiceContinuousDictation = false)
+        )
+        SettingsRepository.init(prefs)
+        assertEquals(2600, SettingsRepository.settings.value.voiceSilenceTimeoutMs)
+        assertFalse(SettingsRepository.settings.value.voiceContinuousDictation)
+    }
 }

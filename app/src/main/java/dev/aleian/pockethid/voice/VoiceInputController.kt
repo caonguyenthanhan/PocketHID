@@ -34,9 +34,13 @@ class VoiceInputController(
 
     private var speechRecognizer: ISpeechRecognizer? = null
     private var finishingForCommit: Boolean = false
+    private var _lastErrorCode: Int? = null
 
     val isFinishingForCommit: Boolean
         get() = finishingForCommit
+
+    val lastErrorCode: Int?
+        get() = _lastErrorCode
 
     init {
         initializeRecognizer()
@@ -51,22 +55,24 @@ class VoiceInputController(
         }
     }
 
-    fun startListening(languageCode: String = "en-US") {
+    fun startListening(languageCode: String = "en-US", silenceTimeoutMs: Long = 1500L) {
         if (_state.value == VoiceState.UNAVAILABLE) return
         
         if (!platform.checkAudioPermission()) {
             finishingForCommit = false
+            _lastErrorCode = SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
             _state.value = VoiceState.ERROR
             return
         }
 
         finishingForCommit = false
+        _lastErrorCode = null
         _transcript.value = ""
         _partialTranscript.value = ""
         _state.value = VoiceState.LISTENING
 
         try {
-            speechRecognizer?.let { platform.startListening(it, languageCode) }
+            speechRecognizer?.let { platform.startListening(it, languageCode, silenceTimeoutMs) }
         } catch (e: Exception) {
             finishingForCommit = false
             _state.value = VoiceState.ERROR
@@ -119,6 +125,7 @@ class VoiceInputController(
     fun cancel() {
         if (_state.value == VoiceState.UNAVAILABLE) return
         finishingForCommit = false
+        _lastErrorCode = null
         speechRecognizer?.cancel()
         _state.value = VoiceState.IDLE
         _transcript.value = ""
@@ -127,6 +134,7 @@ class VoiceInputController(
 
     fun cleanup() {
         finishingForCommit = false
+        _lastErrorCode = null
         speechRecognizer?.destroy()
         speechRecognizer = null
         _state.value = VoiceState.IDLE
@@ -150,10 +158,12 @@ class VoiceInputController(
 
         // Rescue last partial transcript if user explicitly chose Finish & Commit
         if (finishingForCommit && commitPendingPartialIfNeeded()) {
+            _lastErrorCode = null
             return
         }
 
         finishingForCommit = false
+        _lastErrorCode = error
         _partialTranscript.value = ""
 
         // Handle common cancellation or no-match errors gracefully
@@ -178,6 +188,7 @@ class VoiceInputController(
         val wasFinishing = finishingForCommit
         val pendingPartial = _partialTranscript.value.trim()
         finishingForCommit = false
+        _lastErrorCode = null
         _partialTranscript.value = ""
 
         val trimmed = text.trim()

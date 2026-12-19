@@ -120,6 +120,7 @@ def build_tiny_ai_prompt(
     *,
     mode: str = "format",
     language: str = "vi",
+    context_hint: str = "",
 ) -> str:
     """Build a compact Qwen2.5 ChatML prompt for ``format`` or ``polish`` editing."""
     normalized_mode = mode.strip().lower()
@@ -136,6 +137,9 @@ def build_tiny_ai_prompt(
             if normalized_mode == "polish"
             else _SYSTEM_PROMPT_FORMAT_VI
         )
+    clean_ctx = " ".join(str(context_hint or "").strip().split())
+    if clean_ctx:
+        system_msg = f"{system_msg}\nNgữ cảnh hiện tại: {clean_ctx}"
     return (
         f"<|im_start|>system\n{system_msg}<|im_end|>\n"
         f"<|im_start|>user\n{text}<|im_end|>\n"
@@ -344,6 +348,7 @@ class TinyAiEditor:
         *,
         mode: str = "format",
         language: str = "vi",
+        context_hint: str = "",
     ) -> str:
         """Post-process a dictation transcript locally with strict anti-hallucination guards.
 
@@ -371,7 +376,10 @@ class TinyAiEditor:
             generator, tokenizer = loaded
 
             prompt = build_tiny_ai_prompt(
-                stripped, mode=normalized_mode, language=language
+                stripped,
+                mode=normalized_mode,
+                language=language,
+                context_hint=context_hint,
             )
             encoded = tokenizer.encode(prompt, add_special_tokens=False)
             prompt_tokens = list(getattr(encoded, "tokens", ()))

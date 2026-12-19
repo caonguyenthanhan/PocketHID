@@ -41,6 +41,7 @@ from pockethid_desktop.win32_injector import (
 )
 
 MAX_CHAIN_STEPS: int = 5
+MAX_REPEAT_COUNT: int = 10
 DEFAULT_CHAIN_SLEEP_MS: int = 90
 WINDOW_SWITCH_SLEEP_MS: int = 240
 
@@ -55,11 +56,18 @@ class AgentSafetyLevel(str, Enum):
 
 @dataclass(frozen=True)
 class AgentStep:
-    """Single atomic executable step in an Agent plan."""
+    """Single atomic executable step in an Agent plan.
+
+    Either ``keys`` (a Win32 hotkey chord such as ``("shift", "enter")``) or
+    ``text`` (a short special symbol such as ``"@"`` or ``"#"``) is populated,
+    with optional ``repeat`` count (``1..10``).
+    """
 
     keys: tuple[str, ...]
     label: str
     sleep_after_ms: int = 0
+    text: str = ""
+    repeat: int = 1
 
 
 @dataclass(frozen=True)
@@ -266,18 +274,162 @@ _INTENT_TABLE: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
     "xóa từ": ((("ctrl", "backspace"), "Xóa từ"),),
     "xoá từ": ((("ctrl", "backspace"), "Xóa từ"),),
     "delete word": ((("ctrl", "backspace"), "Xóa từ"),),
+    "xóa từ phải": ((("ctrl", "delete"), "Xóa từ phải"),),
+    "xoá từ phải": ((("ctrl", "delete"), "Xóa từ phải"),),
+    "xóa từ sau": ((("ctrl", "delete"), "Xóa từ phải"),),
+    "xoá từ sau": ((("ctrl", "delete"), "Xóa từ phải"),),
+    "delete word forward": ((("ctrl", "delete"), "Xóa từ phải"),),
+    "xóa": ((("backspace",), "Xóa lùi"),),
+    "xoá": ((("backspace",), "Xóa lùi"),),
+    "xóa lùi": ((("backspace",), "Xóa lùi"),),
+    "xoá lùi": ((("backspace",), "Xóa lùi"),),
     "xóa ký tự": ((("backspace",), "Xóa ký tự"),),
     "xoá ký tự": ((("backspace",), "Xóa ký tự"),),
+    "backspace": ((("backspace",), "Backspace"),),
+    "xóa phải": ((("delete",), "Delete"),),
+    "xoá phải": ((("delete",), "Delete"),),
+    "xóa ký tự sau": ((("delete",), "Delete"),),
+    "xoá ký tự sau": ((("delete",), "Delete"),),
+    "delete": ((("delete",), "Delete"),),
+    "xóa tới đầu dòng": (
+        (("shift", "home"), "Chọn tới đầu dòng"),
+        (("backspace",), "Xóa"),
+    ),
+    "xoá tới đầu dòng": (
+        (("shift", "home"), "Chọn tới đầu dòng"),
+        (("backspace",), "Xóa"),
+    ),
+    "xóa đến đầu dòng": (
+        (("shift", "home"), "Chọn tới đầu dòng"),
+        (("backspace",), "Xóa"),
+    ),
+    "xoá đến đầu dòng": (
+        (("shift", "home"), "Chọn tới đầu dòng"),
+        (("backspace",), "Xóa"),
+    ),
+    "xóa tới cuối dòng": (
+        (("shift", "end"), "Chọn tới cuối dòng"),
+        (("backspace",), "Xóa"),
+    ),
+    "xoá tới cuối dòng": (
+        (("shift", "end"), "Chọn tới cuối dòng"),
+        (("backspace",), "Xóa"),
+    ),
+    "xóa đến cuối dòng": (
+        (("shift", "end"), "Chọn tới cuối dòng"),
+        (("backspace",), "Xóa"),
+    ),
+    "xoá đến cuối dòng": (
+        (("shift", "end"), "Chọn tới cuối dòng"),
+        (("backspace",), "Xóa"),
+    ),
     "xóa dòng": (
         (("home",), "Đầu dòng"),
         (("shift", "end"), "Chọn dòng"),
         (("backspace",), "Xóa dòng"),
     ),
+    "xoá dòng": (
+        (("home",), "Đầu dòng"),
+        (("shift", "end"), "Chọn dòng"),
+        (("backspace",), "Xóa dòng"),
+    ),
+    "xóa nguyên dòng": (
+        (("home",), "Đầu dòng"),
+        (("shift", "end"), "Chọn dòng"),
+        (("backspace",), "Xóa dòng"),
+    ),
+    "xoá nguyên dòng": (
+        (("home",), "Đầu dòng"),
+        (("shift", "end"), "Chọn dòng"),
+        (("backspace",), "Xóa dòng"),
+    ),
+    "xóa cả dòng": (
+        (("home",), "Đầu dòng"),
+        (("shift", "end"), "Chọn dòng"),
+        (("backspace",), "Xóa dòng"),
+    ),
+    "xuống hàng": ((("enter",), "Enter"),),
     "xuống dòng": ((("enter",), "Enter"),),
+    "xuống hàng không gửi": ((("shift", "enter"), "Shift+Enter"),),
+    "xuống dòng không gửi": ((("shift", "enter"), "Shift+Enter"),),
+    "xuống hàng mềm": ((("shift", "enter"), "Shift+Enter"),),
+    "shift enter": ((("shift", "enter"), "Shift+Enter"),),
     "gửi đi": ((("enter",), "Enter"),),
     "enter": ((("enter",), "Enter"),),
+    "khoảng cách": ((("space",), "Space"),),
+    "dấu cách": ((("space",), "Space"),),
+    "cách ra": ((("space",), "Space"),),
+    "cách": ((("space",), "Space"),),
+    "space": ((("space",), "Space"),),
     "tab": ((("tab",), "Tab"),),
     "thụt lề": ((("tab",), "Tab"),),
+    "lùi lề": ((("shift", "tab"), "Shift+Tab"),),
+    "bỏ thụt lề": ((("shift", "tab"), "Shift+Tab"),),
+    "shift tab": ((("shift", "tab"), "Shift+Tab"),),
+    "đầu dòng": ((("home",), "Đầu dòng"),),
+    "về đầu dòng": ((("home",), "Đầu dòng"),),
+    "home": ((("home",), "Home"),),
+    "cuối dòng": ((("end",), "Cuối dòng"),),
+    "ra cuối dòng": ((("end",), "Cuối dòng"),),
+    "end": ((("end",), "End"),),
+    "lên trang": ((("pageup",), "Lên trang"),),
+    "page up": ((("pageup",), "Page Up"),),
+    "pageup": ((("pageup",), "Page Up"),),
+    "xuống trang": ((("pagedown",), "Xuống trang"),),
+    "page down": ((("pagedown",), "Page Down"),),
+    "pagedown": ((("pagedown",), "Page Down"),),
+    "trái": ((("left",), "Trái"),),
+    "sang trái": ((("left",), "Trái"),),
+    "qua trái": ((("left",), "Trái"),),
+    "mũi tên trái": ((("left",), "Trái"),),
+    "left": ((("left",), "Left"),),
+    "phải": ((("right",), "Phải"),),
+    "sang phải": ((("right",), "Phải"),),
+    "qua phải": ((("right",), "Phải"),),
+    "mũi tên phải": ((("right",), "Phải"),),
+    "right": ((("right",), "Right"),),
+    "lên": ((("up",), "Lên"),),
+    "đi lên": ((("up",), "Lên"),),
+    "mũi tên lên": ((("up",), "Lên"),),
+    "up": ((("up",), "Up"),),
+    "xuống": ((("down",), "Xuống"),),
+    "đi xuống": ((("down",), "Xuống"),),
+    "mũi tên xuống": ((("down",), "Xuống"),),
+    "down": ((("down",), "Down"),),
+    "chọn từ trái": ((("ctrl", "shift", "left"), "Chọn từ trái"),),
+    "bôi đen từ trái": ((("ctrl", "shift", "left"), "Chọn từ trái"),),
+    "chọn từ phải": ((("ctrl", "shift", "right"), "Chọn từ phải"),),
+    "bôi đen từ phải": ((("ctrl", "shift", "right"), "Chọn từ phải"),),
+    "chọn tới đầu dòng": ((("shift", "home"), "Chọn tới đầu dòng"),),
+    "chọn đến đầu dòng": ((("shift", "home"), "Chọn tới đầu dòng"),),
+    "bôi đen tới đầu dòng": ((("shift", "home"), "Chọn tới đầu dòng"),),
+    "chọn tới cuối dòng": ((("shift", "end"), "Chọn tới cuối dòng"),),
+    "chọn đến cuối dòng": ((("shift", "end"), "Chọn tới cuối dòng"),),
+    "bôi đen tới cuối dòng": ((("shift", "end"), "Chọn tới cuối dòng"),),
+    "chọn nguyên dòng": (
+        (("home",), "Đầu dòng"),
+        (("shift", "end"), "Chọn nguyên dòng"),
+    ),
+    "chọn cả dòng": (
+        (("home",), "Đầu dòng"),
+        (("shift", "end"), "Chọn nguyên dòng"),
+    ),
+    "bôi đen nguyên dòng": (
+        (("home",), "Đầu dòng"),
+        (("shift", "end"), "Chọn nguyên dòng"),
+    ),
+    "bôi đen cả dòng": (
+        (("home",), "Đầu dòng"),
+        (("shift", "end"), "Chọn nguyên dòng"),
+    ),
+    "select line": (
+        (("home",), "Home"),
+        (("shift", "end"), "Select line"),
+    ),
+    "đổi bộ gõ": ((("ctrl", "shift"), "Đổi bộ gõ"),),
+    "đổi tiếng việt": ((("ctrl", "shift"), "Đổi bộ gõ"),),
+    "chuyển bộ gõ": ((("ctrl", "shift"), "Đổi bộ gõ"),),
+    "switch keyboard": ((("ctrl", "shift"), "Đổi bộ gõ"),),
     "thoát": ((("escape",), "Esc"),),
     "escape": ((("escape",), "Esc"),),
     # Browser & Window Navigation
@@ -372,6 +524,184 @@ _INTENT_TABLE: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
 }
 
 
+# Special single-character symbol intents useful without a physical keyboard
+_TEXT_INTENT_TABLE: dict[str, tuple[str, str]] = {
+    "a còng": ("@", "Ký tự @"),
+    "dấu a còng": ("@", "Ký tự @"),
+    "at sign": ("@", "Ký tự @"),
+    "dấu thăng": ("#", "Ký tự #"),
+    "thăng": ("#", "Ký tự #"),
+    "hashtag": ("#", "Ký tự #"),
+    "hash": ("#", "Ký tự #"),
+    "gạch chéo": ("/", "Ký tự /"),
+    "dấu gạch chéo": ("/", "Ký tự /"),
+    "slash": ("/", "Ký tự /"),
+    "gạch ngược": ("\\", "Ký tự \\"),
+    "gạch chéo ngược": ("\\", "Ký tự \\"),
+    "backslash": ("\\", "Ký tự \\"),
+    "gạch dưới": ("_", "Ký tự _"),
+    "dấu gạch dưới": ("_", "Ký tự _"),
+    "underscore": ("_", "Ký tự _"),
+    "dấu sao": ("*", "Ký tự *"),
+    "hoa thị": ("*", "Ký tự *"),
+    "asterisk": ("*", "Ký tự *"),
+    "dấu bằng": ("=", "Ký tự ="),
+    "equals": ("=", "Ký tự ="),
+}
+
+_NUMBER_WORDS: dict[str, int] = {
+    "1": 1, "một": 1, "one": 1,
+    "2": 2, "hai": 2, "two": 2,
+    "3": 3, "ba": 3, "three": 3,
+    "4": 4, "bốn": 4, "tư": 4, "four": 4,
+    "5": 5, "năm": 5, "five": 5,
+    "6": 6, "sáu": 6, "six": 6,
+    "7": 7, "bảy": 7, "bẩy": 7, "seven": 7,
+    "8": 8, "tám": 8, "eight": 8,
+    "9": 9, "chín": 9, "nine": 9,
+    "10": 10, "mười": 10, "ten": 10,
+}
+_NUM_ALT = "|".join(sorted(_NUMBER_WORDS.keys(), key=len, reverse=True))
+
+_INFIX_REPEAT_PATTERNS: tuple[tuple[re.Pattern[str], tuple[str, ...], str], ...] = (
+    (
+        re.compile(rf"^xuống\s+(?P<n>{_NUM_ALT})\s+hàng$", re.IGNORECASE | re.UNICODE),
+        ("enter",),
+        "Enter",
+    ),
+    (
+        re.compile(
+            rf"^(?:xuống|đi\s+xuống|mũi\s+tên\s+xuống|down)\s+(?P<n>{_NUM_ALT})(?:\s+(?:dòng|lần|bước|lines?|times?))?$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("down",),
+        "Xuống",
+    ),
+    (
+        re.compile(
+            rf"^(?:lên|đi\s+lên|mũi\s+tên\s+lên|up)\s+(?P<n>{_NUM_ALT})(?:\s+(?:dòng|hàng|lần|bước|lines?|times?))?$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("up",),
+        "Lên",
+    ),
+    (
+        re.compile(
+            rf"^(?:trái|sang\s+trái|qua\s+trái|mũi\s+tên\s+trái|left)\s+(?P<n>{_NUM_ALT})(?:\s+(?:lần|bước|ký\s+tự|chữ|ô|times?))?$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("left",),
+        "Trái",
+    ),
+    (
+        re.compile(
+            rf"^(?:phải|sang\s+phải|qua\s+phải|mũi\s+tên\s+phải|right)\s+(?P<n>{_NUM_ALT})(?:\s+(?:lần|bước|ký\s+tự|chữ|ô|times?))?$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("right",),
+        "Phải",
+    ),
+    (
+        re.compile(
+            rf"^(?:cách|cách\s+ra|khoảng\s+cách|dấu\s+cách|space)\s+(?P<n>{_NUM_ALT})(?:\s+(?:cái|lần|ô|khoảng|times?))?$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("space",),
+        "Space",
+    ),
+    (
+        re.compile(
+            rf"^(?:xóa|xoá|xóa\s+lùi|xoá\s+lùi)\s+(?P<n>{_NUM_ALT})\s+(?:ký\s+tự|chữ\s+cái|chữ|cái|lần|chars?|times?)$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("backspace",),
+        "Backspace",
+    ),
+    (
+        re.compile(
+            rf"^(?:xóa|xoá)\s+(?P<n>{_NUM_ALT})\s+(?:từ|words?)$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("ctrl", "backspace"),
+        "Xóa từ",
+    ),
+    (
+        re.compile(
+            rf"^(?:xóa|xoá)\s+(?P<n>{_NUM_ALT})\s+(?:từ\s+phải|từ\s+sau)$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("ctrl", "delete"),
+        "Xóa từ phải",
+    ),
+    (
+        re.compile(
+            rf"^(?:xóa\s+phải|xoá\s+phải|xóa\s+ký\s+tự\s+sau|delete)\s+(?P<n>{_NUM_ALT})(?:\s+(?:ký\s+tự|chữ|cái|lần|times?))?$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("delete",),
+        "Delete",
+    ),
+    (
+        re.compile(
+            rf"^(?:chọn|bôi\s+đen)\s+(?P<n>{_NUM_ALT})\s+từ\s+trái$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("ctrl", "shift", "left"),
+        "Chọn từ trái",
+    ),
+    (
+        re.compile(
+            rf"^(?:chọn|bôi\s+đen)\s+(?P<n>{_NUM_ALT})\s+từ\s+phải$",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        ("ctrl", "shift", "right"),
+        "Chọn từ phải",
+    ),
+)
+
+_SUFFIX_REPEAT_RE = re.compile(
+    rf"^(?P<base>.+?)\s+(?P<n>{_NUM_ALT})\s+(?:lần|cái|bước|times?)$",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_REPEATABLE_INTENT_KEYS: frozenset[str] = frozenset(
+    {
+        "enter", "xuống hàng", "xuống dòng", "xuống hàng không gửi",
+        "xuống dòng không gửi", "shift enter", "khoảng cách", "dấu cách",
+        "cách", "cách ra", "space", "tab", "thụt lề", "lùi lề", "bỏ thụt lề",
+        "shift tab", "xóa", "xoá", "xóa lùi", "xoá lùi", "xóa ký tự",
+        "xoá ký tự", "backspace", "xóa phải", "xoá phải", "delete",
+        "xóa từ", "xoá từ", "xóa từ phải", "xoá từ phải",
+        "lên trang", "xuống trang", "page up", "page down", "pageup", "pagedown",
+        "trái", "phải", "lên", "xuống", "sang trái", "sang phải", "đi lên", "đi xuống",
+        "chọn từ trái", "chọn từ phải", "hoàn tác", "undo", "làm lại", "redo",
+        "phóng to", "zoom in", "thu nhỏ", "zoom out",
+    }
+)
+
+
+def _try_parse_repeatable_intent(phrase: str) -> list[AgentStep] | None:
+    """Parse repeatable Keyboard-Only Gap commands (1..10 repeats)."""
+    for pattern, keys, label in _INFIX_REPEAT_PATTERNS:
+        m = pattern.match(phrase)
+        if m is not None:
+            count = _NUMBER_WORDS.get(m.group("n").lower(), 1)
+            count = max(1, min(MAX_REPEAT_COUNT, count))
+            return [AgentStep(keys=keys, label=label, repeat=count)]
+
+    m_suf = _SUFFIX_REPEAT_RE.match(phrase)
+    if m_suf is not None:
+        base = m_suf.group("base").strip()
+        count = _NUMBER_WORDS.get(m_suf.group("n").lower(), 1)
+        count = max(1, min(MAX_REPEAT_COUNT, count))
+        if base in _REPEATABLE_INTENT_KEYS:
+            intent_def = _INTENT_TABLE.get(base)
+            if intent_def is not None and len(intent_def) == 1:
+                keys, label = intent_def[0]
+                return [AgentStep(keys=keys, label=label, repeat=count)]
+    return None
+
+
 def normalize_agent_phrase(text: str) -> str:
     """Normalize an agent utterance to lowercase NFC without edge punctuation."""
     nfc = unicodedata.normalize("NFC", text)
@@ -400,6 +730,8 @@ def classify_text_safety(raw_text: str) -> tuple[AgentSafetyLevel, str]:
 
 def classify_hotkey_safety(keys: Sequence[str]) -> AgentSafetyLevel:
     """Classify a single normalized key chord as GREEN or YELLOW."""
+    if not keys:
+        return AgentSafetyLevel.GREEN
     key_set = frozenset(normalize_key_name(k) for k in keys)
     if key_set in _YELLOW_CHORDS:
         return AgentSafetyLevel.YELLOW
@@ -469,7 +801,13 @@ def _try_parse_spoken_hotkey(clause: str) -> tuple[str, ...] | None:
 def _summarize_steps(steps: Sequence[AgentStep]) -> str:
     if not steps:
         return ""
-    parts = [format_hotkey_label(s.keys) for s in steps]
+    parts: list[str] = []
+    for s in steps:
+        if s.text:
+            base = s.label or s.text
+        else:
+            base = format_hotkey_label(s.keys)
+        parts.append(f"{base} ×{s.repeat}" if s.repeat > 1 else base)
     # Deduplicate consecutive identical volume taps in display summary
     compact: list[str] = []
     for p in parts:
@@ -526,12 +864,25 @@ class AgentCommandEngine:
                 except ValueError:
                     pass
 
-        # 1B. Natural VI/EN intent table
+        # 1B. Natural VI/EN intent table (exact before repeatable & symbol lookup)
         for cand in candidates:
             intent_def = _INTENT_TABLE.get(cand)
             if intent_def is not None:
                 steps = [AgentStep(keys=keys, label=label) for keys, label in intent_def]
                 return steps, "tier1_instant"
+
+        # 1B-2. Special character symbol intents (e.g. "a còng" -> "@")
+        for cand in candidates:
+            sym_def = _TEXT_INTENT_TABLE.get(cand)
+            if sym_def is not None:
+                sym_text, sym_label = sym_def
+                return [AgentStep(keys=(), label=sym_label, text=sym_text)], "tier1_instant"
+
+        # 1B-3. Repeatable Keyboard-Only Gap intents (e.g. "cách 3 cái", "xóa 2 từ", "trái 4 lần")
+        for cand in candidates:
+            rep_steps = _try_parse_repeatable_intent(cand)
+            if rep_steps is not None:
+                return rep_steps, "tier1_instant"
 
         # 1C. Spoken hotkey chord parser with VI/EN phonetic alias repair
         for cand in candidates:
@@ -639,7 +990,13 @@ class AgentCommandEngine:
                 else:
                     sleep_ms = DEFAULT_CHAIN_SLEEP_MS
             final_steps.append(
-                AgentStep(keys=step.keys, label=step.label, sleep_after_ms=sleep_ms)
+                AgentStep(
+                    keys=step.keys,
+                    label=step.label,
+                    sleep_after_ms=sleep_ms,
+                    text=step.text,
+                    repeat=max(1, min(MAX_REPEAT_COUNT, int(step.repeat))),
+                )
             )
 
         return AgentPlan(

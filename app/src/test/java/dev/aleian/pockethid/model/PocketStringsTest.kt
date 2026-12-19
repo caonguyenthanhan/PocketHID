@@ -212,7 +212,15 @@ class PocketStringsTest {
             "notifAgentListeningUnlocked" to { PocketStrings.notifAgentListening(it, false) },
             "agentCommandSent" to { PocketStrings.agentCommandSent(it) },
             "agentHidExecuted" to { PocketStrings.agentHidExecuted(it, "Win + V") },
-            "agentUnmatched" to { PocketStrings.agentUnmatched(it) }
+            "agentUnmatched" to { PocketStrings.agentUnmatched(it) },
+            // v2.2.0 Voice Silence Timeout & Continuous Dictation
+            "settingsVoiceSilenceTimeoutTitle" to { PocketStrings.settingsVoiceSilenceTimeoutTitle(it) },
+            "settingsVoiceSilenceTimeoutDesc" to { PocketStrings.settingsVoiceSilenceTimeoutDesc(it) },
+            "settingsVoiceSilenceFast" to { PocketStrings.settingsVoiceSilenceFast(it) },
+            "settingsVoiceSilenceStandard" to { PocketStrings.settingsVoiceSilenceStandard(it) },
+            "settingsVoiceSilenceLong" to { PocketStrings.settingsVoiceSilenceLong(it) },
+            "settingsVoiceContinuousTitle" to { PocketStrings.settingsVoiceContinuousTitle(it) },
+            "settingsVoiceContinuousDesc" to { PocketStrings.settingsVoiceContinuousDesc(it) }
         )
 
         for ((name, evaluator) in stringEvaluators) {

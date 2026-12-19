@@ -14,6 +14,11 @@ import secrets
 import socket
 from typing import Any, Mapping
 
+from pockethid_desktop.context_glossary import (
+    DEFAULT_USER_ALIASES,
+    DEFAULT_USER_KEYWORDS,
+)
+
 VALID_STT_BACKENDS: frozenset[str] = frozenset({"faster_whisper", "openai_compatible"})
 VALID_LANGUAGES: frozenset[str] = frozenset({"vi", "en", "auto"})
 VALID_MIC_SOURCES: frozenset[str] = frozenset({"auto", "phone", "pc"})
@@ -176,6 +181,10 @@ class DesktopConfig:
     agent_hotkey: str = DEFAULT_AGENT_HOTKEY
     agent_ai_fallback: bool = True
     agent_macros: dict[str, str] = field(default_factory=dict)
+    glossary_enabled: bool = True
+    domain_context_enabled: bool = True
+    user_keywords: list[str] = field(default_factory=lambda: list(DEFAULT_USER_KEYWORDS))
+    user_aliases: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_USER_ALIASES))
     language: str = DEFAULT_LANGUAGE
     mic_source: str = DEFAULT_MIC_SOURCE
     stt_backend: str = DEFAULT_STT_BACKEND
@@ -216,6 +225,27 @@ class DesktopConfig:
         self.agent_macros = {
             str(k).strip().lower(): str(v).strip().lower()
             for k, v in self.agent_macros.items()
+            if str(k).strip() and str(v).strip()
+        }
+        if not isinstance(self.user_keywords, list):
+            raise ValueError(
+                f"user_keywords must be a list, got {type(self.user_keywords).__name__}."
+            )
+        seen_kw: set[str] = set()
+        clean_kw: list[str] = []
+        for kw in self.user_keywords:
+            item = " ".join(str(kw).strip().split())
+            if item and item.lower() not in seen_kw:
+                seen_kw.add(item.lower())
+                clean_kw.append(item)
+        self.user_keywords = clean_kw[:60]
+        if not isinstance(self.user_aliases, dict):
+            raise ValueError(
+                f"user_aliases must be a dict, got {type(self.user_aliases).__name__}."
+            )
+        self.user_aliases = {
+            str(k).strip().lower(): str(v).strip()
+            for k, v in self.user_aliases.items()
             if str(k).strip() and str(v).strip()
         }
         self.language = self.language.strip().lower()
@@ -314,6 +344,8 @@ class DesktopConfig:
             "inline_voice_punctuation",
             "append_trailing_space",
             "agent_ai_fallback",
+            "glossary_enabled",
+            "domain_context_enabled",
             "show_floating_pill",
             "bluetooth_bridge_enabled",
             "lan_enabled",
@@ -481,6 +513,24 @@ def load_config(
         filtered["agent_ai_fallback"] = _parse_bool(
             environ["POCKETHID_AGENT_AI_FALLBACK"],
             "POCKETHID_AGENT_AI_FALLBACK",
+        )
+
+    if (
+        "POCKETHID_GLOSSARY_ENABLED" in environ
+        and environ["POCKETHID_GLOSSARY_ENABLED"].strip() != ""
+    ):
+        filtered["glossary_enabled"] = _parse_bool(
+            environ["POCKETHID_GLOSSARY_ENABLED"],
+            "POCKETHID_GLOSSARY_ENABLED",
+        )
+
+    if (
+        "POCKETHID_DOMAIN_CONTEXT_ENABLED" in environ
+        and environ["POCKETHID_DOMAIN_CONTEXT_ENABLED"].strip() != ""
+    ):
+        filtered["domain_context_enabled"] = _parse_bool(
+            environ["POCKETHID_DOMAIN_CONTEXT_ENABLED"],
+            "POCKETHID_DOMAIN_CONTEXT_ENABLED",
         )
 
     explicit_bind_host = (

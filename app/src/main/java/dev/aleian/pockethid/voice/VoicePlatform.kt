@@ -32,7 +32,11 @@ interface IVoicePlatform {
     fun isRecognitionAvailable(): Boolean
     fun createRecognizer(): ISpeechRecognizer?
     fun checkAudioPermission(): Boolean
-    fun startListening(recognizer: ISpeechRecognizer, languageCode: String)
+    fun startListening(
+        recognizer: ISpeechRecognizer,
+        languageCode: String,
+        silenceTimeoutMs: Long = 1500L
+    )
 }
 
 class AndroidVoicePlatform(private val context: Context) : IVoicePlatform {
@@ -45,13 +49,31 @@ class AndroidVoicePlatform(private val context: Context) : IVoicePlatform {
     override fun checkAudioPermission(): Boolean {
         return androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
-    override fun startListening(recognizer: ISpeechRecognizer, languageCode: String) {
+    override fun startListening(
+        recognizer: ISpeechRecognizer,
+        languageCode: String,
+        silenceTimeoutMs: Long
+    ) {
+        val clampedSilenceMs = silenceTimeoutMs.coerceIn(800L, 5000L)
         val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, languageCode)
             putExtra("android.speech.extra.LANGUAGE_PREFERENCE", languageCode)
             putExtra("android.speech.extra.ONLY_RETURN_LANGUAGE_PREFERENCE", true)
             putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                clampedSilenceMs
+            )
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                clampedSilenceMs + 250L
+            )
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                1500L
+            )
+            putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
         if (recognizer as? AndroidSpeechRecognizer != null) {
             recognizer.recognizer.startListening(intent)

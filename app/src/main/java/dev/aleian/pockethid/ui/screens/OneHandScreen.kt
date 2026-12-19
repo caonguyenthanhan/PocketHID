@@ -208,6 +208,16 @@ fun OneHandScreen(
     var pendingBtMicPermissionOnly by remember { mutableStateOf(false) }
     var lastPartialSentMs by remember { mutableLongStateOf(0L) }
     var lastPartialSentText by remember { mutableStateOf("") }
+    var lastPartialChangedMs by remember { mutableLongStateOf(0L) }
+    var lastObservedPartial by remember { mutableStateOf("") }
+
+    fun effectiveLocalSilenceTimeoutMs(mode: String, configuredMs: Int): Long {
+        val clamped = configuredMs.coerceIn(
+            SettingsRepository.MIN_VOICE_SILENCE_TIMEOUT_MS,
+            SettingsRepository.MAX_VOICE_SILENCE_TIMEOUT_MS
+        ).toLong()
+        return if (mode.equals("agent", ignoreCase = true)) minOf(clamped, 1_100L) else clamped
+    }
 
     val isLanBridgeReady = settings.desktopBridgeEnabled &&
         DesktopLanBridgeClient.validateConfig(
@@ -271,12 +281,18 @@ fun OneHandScreen(
                 } else {
                     localVoiceMode = "agent"
                     val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
-                    voiceController.startListening(langCode)
+                    voiceController.startListening(
+                        langCode,
+                        effectiveLocalSilenceTimeoutMs("agent", settings.voiceSilenceTimeoutMs)
+                    )
                 }
             } else {
                 localVoiceMode = "dictation"
                 val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
-                voiceController.startListening(langCode)
+                voiceController.startListening(
+                    langCode,
+                    effectiveLocalSilenceTimeoutMs("dictation", settings.voiceSilenceTimeoutMs)
+                )
             }
         } else {
             pendingBtMicPermissionOnly = false
@@ -367,7 +383,10 @@ fun OneHandScreen(
                             ) {
                                 voiceController.cancel()
                             }
-                            voiceController.startListening(locale)
+                            voiceController.startListening(
+                                locale,
+                                effectiveLocalSilenceTimeoutMs(cmd.mode, currentSettings.voiceSilenceTimeoutMs)
+                            )
                             voiceController.state.value == VoiceState.LISTENING
                         }
                         if (started) {
@@ -437,7 +456,44 @@ fun OneHandScreen(
         }
     }
 
-    // Stream live partial speech updates to Desktop while Desk Mic is armed (throttled ~250ms)
+    // Active Silence Watchdog for local foreground dictation & LAN Desk Mic (monotonic clock)
+    LaunchedEffect(voiceState, partialTranscript) {
+        if (voiceState != VoiceState.LISTENING) {
+            lastObservedPartial = ""
+            lastPartialChangedMs = 0L
+            return@LaunchedEffect
+        }
+        val trimmed = partialTranscript.trim()
+        if (trimmed.isNotBlank() && trimmed != lastObservedPartial) {
+            lastObservedPartial = trimmed
+            lastPartialChangedMs = SystemMonotonicClock.elapsedRealtimeMs()
+        }
+    }
+
+    LaunchedEffect(voiceState, localVoiceMode, settings.voiceSilenceTimeoutMs) {
+        if (voiceState != VoiceState.LISTENING) return@LaunchedEffect
+        val timeoutMs = effectiveLocalSilenceTimeoutMs(localVoiceMode, settings.voiceSilenceTimeoutMs)
+        while (isActive && voiceController.state.value == VoiceState.LISTENING) {
+            delay(150L)
+            val currentPartial = voiceController.partialTranscript.value.trim()
+            if (currentPartial.isNotBlank()) {
+                val now = SystemMonotonicClock.elapsedRealtimeMs()
+                if (currentPartial != lastObservedPartial) {
+                    lastObservedPartial = currentPartial
+                    lastPartialChangedMs = now
+                } else if (lastPartialChangedMs > 0L && (now - lastPartialChangedMs) >= timeoutMs) {
+                    voiceController.finishListening()
+                    delay(1_200L)
+                    if (voiceController.isFinishingForCommit) {
+                        voiceController.commitPendingPartialIfNeeded()
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    // Stream live partial speech updates to Desktop while Desk Mic is armed (throttled ~150ms)
     LaunchedEffect(isDeskMicArmed, voiceState, partialTranscript) {
         if (!isDeskMicArmed || voiceState != VoiceState.LISTENING || partialTranscript.isBlank()) {
             if (voiceState != VoiceState.LISTENING) {
@@ -450,8 +506,8 @@ fun OneHandScreen(
 
         val now = SystemMonotonicClock.elapsedRealtimeMs()
         val elapsed = now - lastPartialSentMs
-        if (elapsed < 250L) {
-            delay(250L - elapsed)
+        if (elapsed < 150L) {
+            delay(150L - elapsed)
         }
         if (!isDeskMicArmed || voiceState != VoiceState.LISTENING) return@LaunchedEffect
 
@@ -1514,7 +1570,10 @@ fun OneHandScreen(
                                 } else {
                                     localVoiceMode = "dictation"
                                     val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
-                                    voiceController.startListening(langCode)
+                                    voiceController.startListening(
+                                        langCode,
+                                        effectiveLocalSilenceTimeoutMs("dictation", settings.voiceSilenceTimeoutMs)
+                                    )
                                 }
                             }
                             .padding(horizontal = 8.dp, vertical = 10.dp),
@@ -1558,7 +1617,10 @@ fun OneHandScreen(
                                 } else {
                                     localVoiceMode = "agent"
                                     val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
-                                    voiceController.startListening(langCode)
+                                    voiceController.startListening(
+                                        langCode,
+                                        effectiveLocalSilenceTimeoutMs("agent", settings.voiceSilenceTimeoutMs)
+                                    )
                                 }
                             }
                             .padding(horizontal = 8.dp, vertical = 10.dp),

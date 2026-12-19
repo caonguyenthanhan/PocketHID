@@ -43,6 +43,10 @@ from pockethid_desktop.config import (
     get_local_lan_ip,
     save_config,
 )
+from pockethid_desktop.context_glossary import (
+    DEFAULT_USER_ALIASES,
+    DEFAULT_USER_KEYWORDS,
+)
 from pockethid_desktop.pairing_qr import (
     build_pairing_uri,
     render_pairing_qr_image,
@@ -358,6 +362,181 @@ def _apply_window_icon(window: Any) -> bool:
     return False
 
 
+class LiveCaptionOverlay:
+    """Non-activating topmost 2-line Live Caption ribbon anchored above the mic pill.
+
+    Uses ``WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`` so live Vietnamese partial text
+    and auto-committed previous clauses appear right above the floating pill
+    without ever stealing keyboard focus from the active typing cursor.
+    """
+
+    def __init__(self, parent_root: Any) -> None:
+        import tkinter as tk
+
+        self._tk = tk
+        self._parent = parent_root
+        self._visible = False
+        self._destroyed = False
+        self._hide_after_id: str | None = None
+        self._last_committed: str = ""
+
+        win = tk.Toplevel(parent_root)
+        self.window = win
+        win.title("PocketHID Live Caption")
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        try:
+            win.attributes("-alpha", 0.94)
+        except tk.TclError:
+            pass
+        win.configure(bg="#06B6D4")
+
+        self._frame = tk.Frame(win, bg="#18181B", padx=10, pady=6)
+        self._frame.pack(padx=1, pady=1)
+
+        self._meta_var = tk.StringVar(value="🎙 Live Caption")
+        self._meta_label = tk.Label(
+            self._frame,
+            textvariable=self._meta_var,
+            bg="#18181B",
+            fg="#94A3B8",
+            font=("Segoe UI", 8),
+            anchor="w",
+            justify=tk.LEFT,
+            wraplength=420,
+        )
+        self._meta_label.pack(fill=tk.X)
+
+        self._caption_var = tk.StringVar(value="")
+        self._caption_label = tk.Label(
+            self._frame,
+            textvariable=self._caption_var,
+            bg="#18181B",
+            fg="#F8FAFC",
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+            justify=tk.LEFT,
+            wraplength=420,
+        )
+        self._caption_label.pack(fill=tk.X, pady=(2, 0))
+
+        win.update_idletasks()
+        apply_win32_noactivate(win.winfo_id())
+        win.withdraw()
+
+    @property
+    def is_visible(self) -> bool:
+        return self._visible
+
+    def _cancel_hide_timer(self) -> None:
+        if self._hide_after_id is not None:
+            try:
+                self._parent.after_cancel(self._hide_after_id)
+            except Exception:
+                pass
+            self._hide_after_id = None
+
+    def reposition(self) -> None:
+        """Anchor the caption ribbon directly above the floating mic pill."""
+        if self._destroyed or not self._visible:
+            return
+        try:
+            self.window.update_idletasks()
+            cap_w = max(240, self.window.winfo_reqwidth())
+            cap_h = max(36, self.window.winfo_reqheight())
+            pill_x = self._parent.winfo_x()
+            pill_y = self._parent.winfo_y()
+            pill_w = max(240, self._parent.winfo_width())
+            screen_w = self._parent.winfo_screenwidth()
+            x = pill_x + pill_w - cap_w
+            x = max(16, min(x, screen_w - cap_w - 16))
+            y = max(16, pill_y - cap_h - 8)
+            self.window.geometry(f"+{x}+{y}")
+        except Exception:
+            logger.debug("LiveCaptionOverlay reposition failed", exc_info=True)
+
+    def show_live(
+        self,
+        partial_text: str,
+        *,
+        capture_mode: str = "dictation",
+        last_committed: str = "",
+    ) -> None:
+        """Display live partial speech text (up to 120 chars / 2 lines)."""
+        if self._destroyed:
+            return
+        clean = " ".join(partial_text.replace("\n", " ").split())
+        if not clean:
+            return
+        self._cancel_hide_timer()
+        if last_committed.strip():
+            self._last_committed = last_committed.strip()
+
+        is_agent = capture_mode == "agent"
+        border_col = "#F59E0B" if is_agent else "#06B6D4"
+        fg_col = "#FEF3C7" if is_agent else "#F8FAFC"
+        badge = "⚡ Lệnh Agent" if is_agent else "🎙 Live Caption"
+
+        if self._last_committed and not is_agent:
+            prev_short = _truncate_preview(self._last_committed, max_chars=64, keep_tail=True)
+            self._meta_var.set(f"{badge}  •  ✓ {prev_short}")
+        else:
+            self._meta_var.set(badge)
+
+        display_caption = _truncate_preview(clean, max_chars=120, keep_tail=True)
+        self._caption_var.set(display_caption)
+        self.window.configure(bg=border_col)
+        self._caption_label.configure(fg=fg_col)
+
+        if not self._visible:
+            self._visible = True
+            self.window.deiconify()
+            apply_win32_noactivate(self.window.winfo_id())
+        self.reposition()
+
+    def show_committed_briefly(self, committed_text: str, *, delay_ms: int = 1800) -> None:
+        """Flash the committed clause briefly on the ribbon, then auto-hide."""
+        if self._destroyed:
+            return
+        clean = " ".join(committed_text.replace("\n", " ").split())
+        if clean:
+            self._last_committed = clean
+        if not self._visible:
+            return
+        self._cancel_hide_timer()
+        if clean:
+            self._meta_var.set("✓ Đã gõ lên PC")
+            self._caption_var.set(_truncate_preview(clean, max_chars=120, keep_tail=True))
+            self.window.configure(bg="#22C55E")
+            self._caption_label.configure(fg="#DCFCE7")
+            self.reposition()
+        self._hide_after_id = self._parent.after(delay_ms, self.hide)
+
+    def hide(self, *, clear_history: bool = False) -> None:
+        """Hide the caption ribbon cleanly without affecting window focus."""
+        if self._destroyed:
+            return
+        self._cancel_hide_timer()
+        if clear_history:
+            self._last_committed = ""
+        if self._visible:
+            self._visible = False
+            try:
+                self.window.withdraw()
+            except Exception:
+                pass
+
+    def destroy(self) -> None:
+        if self._destroyed:
+            return
+        self._destroyed = True
+        self._cancel_hide_timer()
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+
+
 class FloatingMicPill:
     """Always-on-top compact 1-click mic pill that never steals Windows focus.
 
@@ -380,6 +559,7 @@ class FloatingMicPill:
         on_click_switch_source: Callable[[], None] | None = None,
         on_click_settings: Callable[[], None] | None = None,
         on_click_stats: Callable[[], None] | None = None,
+        on_click_glossary: Callable[[], None] | None = None,
         on_click_hide: Callable[[], None] | None = None,
         on_click_quit: Callable[[], None] | None = None,
         get_status: Callable[[], dict[str, Any]] | None = None,
@@ -399,6 +579,7 @@ class FloatingMicPill:
         self._on_click_switch_source = on_click_switch_source
         self._on_click_settings = on_click_settings
         self._on_click_stats = on_click_stats
+        self._on_click_glossary = on_click_glossary
         self._on_click_hide = on_click_hide
         self._on_click_quit = on_click_quit
         self._get_status = get_status
@@ -692,6 +873,10 @@ class FloatingMicPill:
             command=self._invoke_settings,
         )
         self._context_menu.add_command(
+            label="📖 Từ điển & Ngữ cảnh",
+            command=self._invoke_glossary,
+        )
+        self._context_menu.add_command(
             label="📊 Thống kê RAM, Pin & Giá trị",
             command=self._invoke_stats,
         )
@@ -731,6 +916,7 @@ class FloatingMicPill:
         self.root.update_idletasks()
         self._position_bottom_right()
         apply_win32_noactivate(self.root.winfo_id())
+        self.live_caption = LiveCaptionOverlay(self.root)
 
         if not self._visible:
             self.root.withdraw()
@@ -844,6 +1030,8 @@ class FloatingMicPill:
         new_y = self.root.winfo_y() + dy
         self.root.geometry(f"+{new_x}+{new_y}")
         self._drag_origin = (event.x_root, event.y_root)
+        if self.live_caption.is_visible:
+            self.live_caption.reposition()
         return "break"
 
     def _on_grip_up(self, _event: Any) -> str:
@@ -886,6 +1074,10 @@ class FloatingMicPill:
     def _invoke_stats(self) -> None:
         if self._on_click_stats is not None:
             self._on_click_stats()
+
+    def _invoke_glossary(self) -> None:
+        if self._on_click_glossary is not None:
+            self._on_click_glossary()
 
     def _on_cancel_click(self, _event: Any) -> str:
         if self._on_click_cancel is not None:
@@ -1060,16 +1252,22 @@ class FloatingMicPill:
                 )
             )
             self._level_canvas.itemconfig(self._level_bar_id, fill=bar_color)
-            is_partial_preview = bool(
-                event.message
-                and event.message.startswith("ĐT: ")
-            )
+            live_cap = str(getattr(event, "live_caption", "") or "").strip()
+            if not live_cap and event.message and event.message.startswith("ĐT: "):
+                live_cap = event.message[4:].strip()
+            is_partial_preview = bool(live_cap)
             self._has_live_partial = is_partial_preview
             if is_partial_preview:
-                # Show latest tail of live partial Vietnamese dictation
+                # Show compact tail in pill AND full 2-line ribbon in LiveCaptionOverlay
                 self._label_var.set(
-                    _truncate_preview(event.message, max_chars=40, keep_tail=True)
+                    _truncate_preview(f"ĐT: {live_cap}", max_chars=40, keep_tail=True)
                 )
+                if self._visible:
+                    self.live_caption.show_live(
+                        live_cap,
+                        capture_mode=self._capture_mode,
+                        last_committed=event.last_transcript,
+                    )
             else:
                 elapsed = max(0.0, time.monotonic() - self._recording_started_at)
                 timer_str = format_recording_timer(event.active_source, elapsed)
@@ -1092,6 +1290,7 @@ class FloatingMicPill:
         elif event.state == AppState.ERROR:
             self._recording_started_at = None
             self._has_live_partial = False
+            self.live_caption.hide(clear_history=True)
             self._cancel_toast_timer()
             self._dot_canvas.itemconfig(
                 self._dot_id, fill=_STATE_COLORS[AppState.ERROR]
@@ -1110,13 +1309,19 @@ class FloatingMicPill:
             self._level_canvas.coords(self._level_bar_id, 0, 0, 0, 8)
             if event.message and event.message.startswith("Mic: "):
                 # Quick source switch updates badge + ready button instantaneously
+                self.live_caption.hide()
                 self._cancel_toast_timer()
                 self._label_var.set(ready_label)
             elif event.message:
+                if event.message == "Đã hủy ghi âm":
+                    self.live_caption.hide(clear_history=True)
+                elif self.live_caption.is_visible and event.last_transcript:
+                    self.live_caption.show_committed_briefly(event.last_transcript)
                 self._cancel_toast_timer()
                 self._label_var.set(_truncate_preview(event.message, max_chars=40))
                 self._schedule_ready_reset(3000)
             else:
+                self.live_caption.hide()
                 # Avoid abruptly wiping a fresh injected-text toast on redundant idle ping
                 if prev_state == AppState.IDLE and self._toast_reset_after_id is not None:
                     return
@@ -1157,6 +1362,7 @@ class FloatingMicPill:
                         self.root.deiconify()
                         apply_win32_noactivate(self.root.winfo_id())
                     else:
+                        self.live_caption.hide()
                         self.root.withdraw()
                 elif kind == "call":
                     payload()
@@ -1198,6 +1404,10 @@ class FloatingMicPill:
             return
         self._destroyed = True
         try:
+            self.live_caption.destroy()
+        except Exception:
+            pass
+        try:
             self.root.quit()
             self.root.destroy()
         except Exception:
@@ -1221,6 +1431,7 @@ class PairingSettingsDialog:
         on_hide_pill: Callable[[], None] | None = None,
         on_quit_app: Callable[[], None] | None = None,
         on_open_stats: Callable[[], None] | None = None,
+        on_open_glossary: Callable[[], None] | None = None,
     ) -> None:
         import tkinter as tk
         from tkinter import ttk
@@ -1237,6 +1448,7 @@ class PairingSettingsDialog:
         self._on_hide_pill = on_hide_pill
         self._on_quit_app = on_quit_app
         self._on_open_stats = on_open_stats
+        self._on_open_glossary = on_open_glossary
         self._closed = False
         self._refresh_after_id: str | None = None
         self._qr_photo: Any = None
@@ -1867,7 +2079,7 @@ class PairingSettingsDialog:
 
         self._quit_btn = tk.Button(
             bottom_bar,
-            text="Thoát ứng dụng",
+            text="Thoát",
             command=self._handle_quit_app,
             bg="#DC2626",
             fg="#FFFFFF",
@@ -1875,7 +2087,7 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 9, "bold"),
-            padx=12,
+            padx=10,
             pady=4,
             cursor="hand2",
         )
@@ -1883,7 +2095,7 @@ class PairingSettingsDialog:
 
         self._hide_pill_btn = tk.Button(
             bottom_bar,
-            text="Ẩn thanh nổi",
+            text="Ẩn pill",
             command=self._handle_hide_pill,
             bg="#3F3F46",
             fg=fg,
@@ -1891,15 +2103,15 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 9),
-            padx=10,
+            padx=8,
             pady=4,
             cursor="hand2",
         )
-        self._hide_pill_btn.pack(side=tk.RIGHT, padx=(0, 8))
+        self._hide_pill_btn.pack(side=tk.RIGHT, padx=(0, 6))
 
         self._open_log_btn = tk.Button(
             bottom_bar,
-            text="📄 Mở file Log",
+            text="📄 Log",
             command=self._handle_open_log,
             bg="#3F3F46",
             fg=fg,
@@ -1907,11 +2119,11 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 9),
-            padx=10,
+            padx=8,
             pady=4,
             cursor="hand2",
         )
-        self._open_log_btn.pack(side=tk.RIGHT, padx=(0, 8))
+        self._open_log_btn.pack(side=tk.RIGHT, padx=(0, 6))
 
         self._stats_btn = tk.Button(
             bottom_bar,
@@ -1923,11 +2135,27 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 9, "bold"),
-            padx=10,
+            padx=9,
             pady=4,
             cursor="hand2",
         )
-        self._stats_btn.pack(side=tk.RIGHT, padx=(0, 8))
+        self._stats_btn.pack(side=tk.RIGHT, padx=(0, 6))
+
+        self._glossary_btn = tk.Button(
+            bottom_bar,
+            text="📖 Từ điển & Ngữ cảnh",
+            command=self._handle_open_glossary,
+            bg="#6D28D9",
+            fg="#FFFFFF",
+            activebackground="#7C3AED",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9, "bold"),
+            padx=9,
+            pady=4,
+            cursor="hand2",
+        )
+        self._glossary_btn.pack(side=tk.RIGHT, padx=(0, 6))
 
         self._refresh_qr_code(force=True)
         self._refresh_live_state()
@@ -2076,6 +2304,10 @@ class PairingSettingsDialog:
     def _handle_open_stats(self) -> None:
         if self._on_open_stats is not None:
             self._on_open_stats()
+
+    def _handle_open_glossary(self) -> None:
+        if self._on_open_glossary is not None:
+            self._on_open_glossary()
 
     def _handle_inline_punct_toggle(self) -> None:
         self._controller.set_inline_voice_punctuation(
@@ -2667,6 +2899,306 @@ class StatsDashboardDialog:
         self._on_close()
 
 
+class GlossaryContextDialog:
+    """Compact dialog for Personal Vocabulary Auto-Correct & Domain Context Window."""
+
+    def __init__(
+        self,
+        *,
+        parent: Any,
+        controller: DesktopCompanionController,
+        on_toast: Callable[[str], None],
+        on_close: Callable[[], None],
+    ) -> None:
+        import tkinter as tk
+
+        self._tk = tk
+        self._controller = controller
+        self._on_toast = on_toast
+        self._on_close = on_close
+        self._closed = False
+
+        bg = "#18181B"
+        card = "#27272A"
+        border = "#3F3F46"
+        fg = "#F4F4F5"
+        muted = "#A1A1AA"
+
+        state = controller.get_glossary_state()
+
+        win = tk.Toplevel(parent)
+        self.window = win
+        win.title(f"📖 Từ Điển Chuyên Ngành & Ngữ Cảnh — PocketHID v{__version__}")
+        _apply_window_icon(win)
+        win.configure(bg=bg)
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+
+        container = tk.Frame(win, bg=bg, padx=14, pady=12)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            container,
+            text="📖 Từ Điển Cá Nhân (0 ms) & Bộ Nhớ Ngữ Cảnh (Domain Context Window)",
+            bg=bg,
+            fg="#C4B5FD",
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 8))
+
+        # Toggles card
+        toggle_card = tk.Frame(
+            container,
+            bg=card,
+            padx=10,
+            pady=6,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        toggle_card.pack(fill=tk.X, pady=(0, 8))
+
+        self._glossary_enabled_var = tk.BooleanVar(
+            value=bool(state.get("glossary_enabled", True))
+        )
+        tk.Checkbutton(
+            toggle_card,
+            text="Bật Tự động sửa từ nghe nhầm (0 ms — áp dụng cả Mic ĐT & Mic PC)",
+            variable=self._glossary_enabled_var,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 9),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
+
+        self._domain_enabled_var = tk.BooleanVar(
+            value=bool(state.get("domain_context_enabled", True))
+        )
+        tk.Checkbutton(
+            toggle_card,
+            text="Bật Bộ nhớ ngữ cảnh (Tên cửa sổ đang mở + 3 câu gần nhất + Keywords cho STT & Tiny AI)",
+            variable=self._domain_enabled_var,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 9),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
+
+        # Keywords card
+        kw_card = tk.Frame(
+            container,
+            bg=card,
+            padx=10,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        kw_card.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            kw_card,
+            text="Từ khóa chuyên ngành (cách nhau bằng dấu phẩy — bơm vào Whisper & Tiny AI):",
+            bg=card,
+            fg="#38BDF8",
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._kw_text = tk.Text(
+            kw_card,
+            width=72,
+            height=3,
+            bg=bg,
+            fg=fg,
+            insertbackground=fg,
+            relief=tk.FLAT,
+            font=("Consolas", 9),
+            wrap=tk.WORD,
+        )
+        self._kw_text.pack(fill=tk.X)
+        self._kw_text.insert("1.0", ", ".join(state.get("user_keywords", [])))
+
+        # Aliases card (mishearing = replacement)
+        al_card = tk.Frame(
+            container,
+            bg=card,
+            padx=10,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        al_card.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            al_card,
+            text="Cặp sửa nhanh Nghe nhầm = Từ đúng (mỗi dòng 1 cặp, tự bảo vệ từ ghép tiếng Việt):",
+            bg=card,
+            fg="#34D399",
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._aliases_text = tk.Text(
+            al_card,
+            width=72,
+            height=7,
+            bg=bg,
+            fg="#FDE68A",
+            insertbackground=fg,
+            relief=tk.FLAT,
+            font=("Consolas", 9),
+            wrap=tk.NONE,
+        )
+        self._aliases_text.pack(fill=tk.X)
+        aliases_dict = state.get("user_aliases", {})
+        if isinstance(aliases_dict, dict):
+            lines = [f"{k} = {v}" for k, v in aliases_dict.items()]
+            self._aliases_text.insert("1.0", "\n".join(lines))
+
+        # Live Domain Context Preview card
+        ctx_card = tk.Frame(
+            container,
+            bg="#1E293B",
+            padx=10,
+            pady=6,
+            highlightbackground="#334155",
+            highlightthickness=1,
+        )
+        ctx_card.pack(fill=tk.X, pady=(0, 8))
+        win_title = str(state.get("window_title") or "Chưa ghi nhận")
+        recent = state.get("recent_sentences") or []
+        recent_preview = " | ".join(recent[-3:]) if recent else "(chưa có câu gần đây)"
+        tk.Label(
+            ctx_card,
+            text=(
+                f"🪟 Ngữ cảnh gần nhất — App: {win_title}\n"
+                f"💬 3 câu gần nhất: {_truncate_preview(recent_preview, max_chars=96)}"
+            ),
+            bg="#1E293B",
+            fg="#E2E8F0",
+            font=("Segoe UI", 8),
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=540,
+        ).pack(fill=tk.X)
+
+        # Bottom buttons
+        btn_row = tk.Frame(container, bg=bg)
+        btn_row.pack(fill=tk.X)
+        tk.Button(
+            btn_row,
+            text="💾 Lưu & Áp dụng",
+            command=self._handle_save,
+            bg="#22C55E",
+            fg="#052E16",
+            activebackground="#16A34A",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Button(
+            btn_row,
+            text="↺ Khôi phục mặc định",
+            command=self._handle_restore_defaults,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.LEFT)
+        tk.Button(
+            btn_row,
+            text="Đóng",
+            command=self.close,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=14,
+            pady=4,
+            cursor="hand2",
+        ).pack(side=tk.RIGHT)
+
+        win.update_idletasks()
+        req_w = win.winfo_reqwidth()
+        req_h = win.winfo_reqheight()
+        pos_x = max(16, (win.winfo_screenwidth() - req_w) // 2)
+        pos_y = max(16, (win.winfo_screenheight() - req_h) // 2)
+        win.geometry(f"+{pos_x}+{pos_y}")
+
+    def _handle_restore_defaults(self) -> None:
+        self._kw_text.delete("1.0", self._tk.END)
+        self._kw_text.insert("1.0", ", ".join(DEFAULT_USER_KEYWORDS))
+        self._aliases_text.delete("1.0", self._tk.END)
+        self._aliases_text.insert(
+            "1.0",
+            "\n".join(f"{k} = {v}" for k, v in DEFAULT_USER_ALIASES.items()),
+        )
+        self._on_toast("Đã nạp lại bộ từ điển mặc định (bấm Lưu để áp dụng)")
+
+    def _handle_save(self) -> None:
+        raw_kw = self._kw_text.get("1.0", self._tk.END)
+        keywords = [
+            part.strip()
+            for part in raw_kw.replace("\n", ",").split(",")
+            if part.strip()
+        ]
+        raw_al = self._aliases_text.get("1.0", self._tk.END)
+        aliases: dict[str, str] = {}
+        for line in raw_al.splitlines():
+            clean_line = line.strip()
+            if not clean_line or clean_line.startswith("#"):
+                continue
+            sep = "=" if "=" in clean_line else ("->" if "->" in clean_line else "")
+            if not sep:
+                continue
+            left, right = clean_line.split(sep, 1)
+            k = left.strip().lower()
+            v = right.strip()
+            if k and v:
+                aliases[k] = v
+
+        self._controller.set_glossary_settings(
+            glossary_enabled=bool(self._glossary_enabled_var.get()),
+            domain_context_enabled=bool(self._domain_enabled_var.get()),
+            user_keywords=keywords,
+            user_aliases=aliases,
+            persist=True,
+        )
+        self._on_toast(f"Đã lưu {len(keywords)} từ khóa & {len(aliases)} cặp sửa nhanh!")
+        self.close()
+
+    def bring_to_front(self) -> None:
+        if self._closed:
+            return
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_force()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+        self._on_close()
+
+
 class TrayApp:
     """System tray controller integrating ``pystray`` with ``FloatingMicPill``."""
 
@@ -2700,6 +3232,7 @@ class TrayApp:
         self._tray_icon: Any = None
         self._settings_dialog: PairingSettingsDialog | None = None
         self._stats_dialog: StatsDashboardDialog | None = None
+        self._glossary_dialog: GlossaryContextDialog | None = None
 
         self.pill = FloatingMicPill(
             on_click_toggle=self._handle_toggle_recording,
@@ -2713,6 +3246,7 @@ class TrayApp:
             on_click_switch_source=self._handle_quick_switch_source,
             on_click_settings=self.open_settings,
             on_click_stats=self.open_stats,
+            on_click_glossary=self.open_glossary,
             on_click_hide=self.hide_pill_to_tray,
             on_click_quit=self.stop,
             get_status=controller.get_status,
@@ -2796,6 +3330,27 @@ class TrayApp:
                 on_hide_pill=self.hide_pill_to_tray,
                 on_quit_app=self.stop,
                 on_open_stats=self.open_stats,
+                on_open_glossary=self.open_glossary,
+            )
+
+        self.pill.post_action(_open_on_main_thread)
+
+    def open_glossary(self) -> None:
+        """Open or focus the Personal Glossary & Domain Context dialog on the Tk thread."""
+
+        def _open_on_main_thread() -> None:
+            if self._glossary_dialog is not None:
+                self._glossary_dialog.bring_to_front()
+                return
+
+            def _clear_ref() -> None:
+                self._glossary_dialog = None
+
+            self._glossary_dialog = GlossaryContextDialog(
+                parent=self.pill.root,
+                controller=self.controller,
+                on_toast=self.pill.post_toast,
+                on_close=_clear_ref,
             )
 
         self.pill.post_action(_open_on_main_thread)
@@ -2926,6 +3481,10 @@ class TrayApp:
                 lambda _i, _it: self.open_settings(),
             ),
             pystray.MenuItem(
+                "📖 Từ điển & Ngữ cảnh",
+                lambda _i, _it: self.open_glossary(),
+            ),
+            pystray.MenuItem(
                 "📊 Thống kê RAM, Pin & Giá trị",
                 lambda _i, _it: self.open_stats(),
             ),
@@ -3052,6 +3611,11 @@ class TrayApp:
         if self._stats_dialog is not None:
             try:
                 self.pill.post_action(self._stats_dialog.close)
+            except Exception:
+                pass
+        if self._glossary_dialog is not None:
+            try:
+                self.pill.post_action(self._glossary_dialog.close)
             except Exception:
                 pass
         self.pill.request_quit()

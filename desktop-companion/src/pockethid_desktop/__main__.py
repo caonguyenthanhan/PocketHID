@@ -527,6 +527,28 @@ def run_self_test() -> int:
             raise RuntimeError(f"Unexpected Win+V event count: {len(chord_events)}")
         logger.info("Self-test v2.1.0 Agent Engine OK (Win+V events=%d)", len(chord_events))
 
+        # 11. v2.2.0 checks: PersonalGlossary (0ms + compound guard), DomainContextWindow, Keyboard-Only Agent Gaps
+        from pockethid_desktop.context_glossary import DomainContextWindow, PersonalGlossary
+
+        glossary = PersonalGlossary()
+        fixed_text = glossary.apply("đánh giá tia libya và concert windows khi chịu áp lực")
+        if "Tiny LLM" not in fixed_text or "Context Window" not in fixed_text or "áp lực" not in fixed_text:
+            raise RuntimeError(f"Unexpected PersonalGlossary output: {fixed_text!r}")
+
+        ctx_win = DomainContextWindow()
+        ctx_win.record("Kiểm tra README của PocketHID.", window_title="VS Code")
+        hint = ctx_win.build_prompt_hint(window_title="VS Code", keywords=["Tiny LLM", "PocketHID"])
+        if "VS Code" not in hint or "Tiny LLM" not in hint:
+            raise RuntimeError(f"Unexpected DomainContextWindow hint: {hint!r}")
+
+        gap_plan = agent_eng.plan("cách 3 cái")
+        if not gap_plan.steps or gap_plan.steps[0].keys != ("space",) or gap_plan.steps[0].repeat != 3:
+            raise RuntimeError(f"Unexpected Keyboard-Only Gap plan: {gap_plan}")
+        sym_plan = agent_eng.plan("a còng")
+        if not sym_plan.steps or sym_plan.steps[0].text != "@":
+            raise RuntimeError(f"Unexpected symbol plan: {sym_plan}")
+        logger.info("Self-test v2.2.0 Glossary + DomainContext + Keyboard-Only Agent OK")
+
         logger.info("SELF_TEST_OK")
         _safe_print("SELF_TEST_OK")
         return 0
