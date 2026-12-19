@@ -368,11 +368,176 @@ def test_controller_pwa_typing_does_not_duck_but_android_stt_does(tmp_path: Path
     assert backend.muted is False
     assert backend.mute_calls == []
 
-    # Android STT listening DOES mute speakers, and error releases cleanly
+    # Android STT listening DOES mute speakers (when phone is registered), and error releases cleanly
+    ctrl.register_phone("Pixel Test", transport="lan")
     ctrl.update_phone_status("listening", partial_text="xin chào")
     assert backend.muted is True
     ctrl.update_phone_status("error", error="mic failed")
     assert backend.muted is False
+
+
+def test_cancel_during_handoff_blocks_late_mic_busy(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    from pockethid_desktop.app import AppState, DesktopCompanionController
+    from pockethid_desktop.config import DesktopConfig
+
+    cfg = DesktopConfig(audio_duck_mode="mute", mic_source="phone")
+    stt = MagicMock()
+    stt.name = "mock"
+    stt.is_loaded = True
+    recorder = MagicMock()
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        stt_engine=stt,
+        recorder=recorder,
+        injector=MagicMock(),
+        config_path=tmp_path / "cfg.json",
+    )
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    ctrl.audio_duck = AudioDuckManager(backend=backend, state_path=tmp_path / "duck.json")
+
+    ctrl.register_phone("Pixel Test", transport="lan")
+    ctrl.begin_phone_audio_stream(sample_rate=16000, language="vi", mode="dictation")
+    assert backend.muted is True
+
+    # Phone sends audio_end(commit=False) -> enters 2s handoff window
+    ctrl.finish_phone_audio_stream(commit=False)
+    assert backend.muted is True
+
+    # User hits Cancel during the 2s handoff window!
+    ctrl.cancel_recording()
+    assert backend.muted is False
+
+    # Late mic_busy MUST NOT auto-start PC mic or re-mute speakers!
+    res = ctrl.update_phone_status("mic_busy", error="call")
+    assert res["fallback_to_pc"] is False
+    assert ctrl.state == AppState.IDLE
+    assert recorder.start.call_count == 0
+    assert backend.muted is False
+
+
+def test_final_android_result_without_idle_releases_mute(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    from pockethid_desktop.app import DesktopCompanionController
+    from pockethid_desktop.config import DesktopConfig
+
+    cfg = DesktopConfig(audio_duck_mode="mute", mic_source="phone")
+    stt = MagicMock()
+    stt.name = "mock"
+    stt.is_loaded = True
+    injector = MagicMock()
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        stt_engine=stt,
+        recorder=MagicMock(),
+        injector=injector,
+        config_path=tmp_path / "cfg.json",
+    )
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    ctrl.audio_duck = AudioDuckManager(backend=backend, state_path=tmp_path / "duck.json")
+
+    ctrl.register_phone("Pixel Test", transport="lan")
+
+    # Dictation final text without processing/idle
+    ctrl.update_phone_status("listening", partial_text="xin chào")
+    assert backend.muted is True
+    ctrl.inject_remote_text("xin chào")
+    assert backend.muted is False
+
+    # Agent final utterance without processing/idle
+    ctrl.update_phone_status("listening", partial_text="xuống hàng")
+    assert backend.muted is True
+    ctrl.execute_agent_utterance("xuống hàng", source="phone")
+    assert backend.muted is False
+
+
+def test_finish_voice_delivery_failure_and_timeout_release_mute(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    from pockethid_desktop.app import DesktopCompanionController
+    from pockethid_desktop.config import DesktopConfig
+
+    cfg = DesktopConfig(audio_duck_mode="mute", mic_source="phone")
+    stt = MagicMock()
+    stt.name = "mock"
+    stt.is_loaded = True
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        stt_engine=stt,
+        recorder=MagicMock(),
+        injector=MagicMock(),
+        config_path=tmp_path / "cfg.json",
+    )
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    ctrl.audio_duck = AudioDuckManager(backend=backend, state_path=tmp_path / "duck.json")
+
+    ctrl.register_phone("Pixel Test", transport="lan")
+    ctrl.update_phone_status("listening", partial_text="đang nói")
+    assert backend.muted is True
+
+    # Simulate finish_voice failing to deliver (unregistered/dead socket)
+    ctrl.phone_session.send_command = MagicMock(return_value=False)  # type: ignore[method-assign]
+    ctrl.stop_recording()
+    assert backend.muted is False
+
+
+def test_handoff_expiry_emits_audio_ducked_false_to_pill(tmp_path: Path) -> None:
+    import time as _time
+    from unittest.mock import MagicMock
+    from pockethid_desktop.app import DesktopCompanionController
+    from pockethid_desktop.config import DesktopConfig
+
+    events = []
+    cfg = DesktopConfig(audio_duck_mode="mute", mic_source="phone")
+    stt = MagicMock()
+    stt.name = "mock"
+    stt.is_loaded = True
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        stt_engine=stt,
+        recorder=MagicMock(),
+        injector=MagicMock(),
+        on_state_change=events.append,
+        config_path=tmp_path / "cfg.json",
+    )
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    ctrl.audio_duck = AudioDuckManager(backend=backend, state_path=tmp_path / "duck.json")
+
+    assert ctrl.audio_duck.acquire("phone_audio", mode="mute") is True
+    ctrl.audio_duck.hold_handoff(
+        timeout_s=0.12,
+        on_expire=ctrl._on_audio_duck_handoff_expired,
+    )
+    ctrl.audio_duck.release("phone_audio")
+    _time.sleep(0.25)
+
+    assert backend.muted is False
+    assert events
+    assert events[-1].audio_ducked is False
+
+
+def test_legacy_unregistered_pwa_without_source_does_not_duck(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    from pockethid_desktop.app import DesktopCompanionController
+    from pockethid_desktop.config import DesktopConfig
+
+    cfg = DesktopConfig(audio_duck_mode="mute", mic_source="phone")
+    stt = MagicMock()
+    stt.name = "mock"
+    stt.is_loaded = True
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        stt_engine=stt,
+        recorder=MagicMock(),
+        injector=MagicMock(),
+        config_path=tmp_path / "cfg.json",
+    )
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    ctrl.audio_duck = AudioDuckManager(backend=backend, state_path=tmp_path / "duck.json")
+
+    # Phone NOT registered (old iPhone Safari PWA typing without source field)
+    ctrl.update_phone_status("listening", partial_text="gõ tay")
+    assert backend.muted is False
+    assert backend.mute_calls == []
 
 
 def test_recorder_stop_error_emits_audio_ducked_false(tmp_path: Path) -> None:

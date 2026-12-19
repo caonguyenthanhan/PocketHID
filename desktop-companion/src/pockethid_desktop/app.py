@@ -1313,8 +1313,10 @@ class DesktopCompanionController:
                 self._capture_mode = "dictation"
                 self._idle_event.set()
 
-        if source == "phone" and self.is_phone_connected():
-            self._phone_session.update_status("idle")
+        if source == "phone":
+            self._release_phone_audio_duck()
+            if self.is_phone_connected():
+                self._phone_session.update_status("idle")
 
         if plan.safety == AgentSafetyLevel.RED:
             msg = f"🛑 {plan.blocked_reason}"
@@ -1483,6 +1485,7 @@ class DesktopCompanionController:
                     self._idle_event.set()
                     timed_out = True
             if timed_out:
+                self._release_phone_audio_duck()
                 if self.is_phone_connected():
                     self._phone_session.update_status("idle")
                 self._emit(AppState.IDLE, message="")
@@ -1637,6 +1640,27 @@ class DesktopCompanionController:
             self._phone_audio_samples += int(pcm.size)
         return True
 
+    def _release_phone_audio_duck(self) -> bool:
+        """Shared phone session cleanup: release all phone-side Audio Duck leases."""
+        r1 = self.audio_duck.release("phone_audio")
+        r2 = self.audio_duck.release("phone_stt")
+        r3 = self.audio_duck.release_handoff()
+        return r1 or r2 or r3
+
+    def _on_audio_duck_handoff_expired(self) -> None:
+        with self._lock:
+            current_state = self._state
+        self._emit(current_state, message="")
+
+    def _is_verified_phone_stt_source(self, source: str) -> bool:
+        norm = (source or "").strip().lower()
+        if norm.startswith("pwa"):
+            return False
+        if norm == "android":
+            return True
+        # Legacy clients without explicit source: only trust registered Android sessions.
+        return self.is_phone_connected()
+
     def finish_phone_audio_stream(self, *, commit: bool = True) -> str:
         """Complete an active phone raw audio stream (commit -> STT, else discard)."""
         with self._lock:
@@ -1676,8 +1700,13 @@ class DesktopCompanionController:
 
         if not commit and was_active:
             # Keep mute/duck briefly in case Android follows audio_end(commit=False) with mic_busy.
-            self.audio_duck.hold_handoff(timeout_s=PHONE_MIC_BUSY_FALLBACK_WINDOW_SECONDS)
-        self.audio_duck.release("phone_audio")
+            self.audio_duck.hold_handoff(
+                timeout_s=PHONE_MIC_BUSY_FALLBACK_WINDOW_SECONDS,
+                on_expire=self._on_audio_duck_handoff_expired,
+            )
+            self.audio_duck.release("phone_audio")
+        else:
+            self._release_phone_audio_duck()
 
         if not should_transcribe:
             if not was_active and active_source_after == "pc":
@@ -1798,9 +1827,7 @@ class DesktopCompanionController:
                 self._phone_recording_started_at = None
                 self._idle_event.set()
             current_state = self._state
-        self.audio_duck.release("phone_audio")
-        self.audio_duck.release("phone_stt")
-        self.audio_duck.release_handoff()
+        self._release_phone_audio_duck()
         self._emit(current_state, message="📱 Đã ngắt kết nối Mic ĐT")
         return True
 
@@ -1896,9 +1923,7 @@ class DesktopCompanionController:
                 # so PC audio remains smoothly muted/ducked during Mic-busy fallback.
                 self._begin_recorder_capture(start_message=PHONE_MIC_BUSY_TOAST)
             finally:
-                self.audio_duck.release("phone_audio")
-                self.audio_duck.release("phone_stt")
-                self.audio_duck.release_handoff()
+                self._release_phone_audio_duck()
                 with self._lock:
                     self._mic_busy_fallback_in_progress = False
 
@@ -1939,7 +1964,7 @@ class DesktopCompanionController:
                     except Exception:
                         logger.debug("Live-type partial injection ignored error", exc_info=True)
             msg = f"ĐT: {clean_partial}" if clean_partial else "⏹ ĐT đang nghe..."
-            if source != "pwa_typing":
+            if self._is_verified_phone_stt_source(source):
                 self.audio_duck.acquire(
                     "phone_stt",
                     mode=self.config.audio_duck_mode,
@@ -1960,9 +1985,7 @@ class DesktopCompanionController:
         elif phone_state == "error":
             err_msg = error.strip() or "Lỗi Mic ĐT"
             self.live_typer.reset()
-            self.audio_duck.release("phone_audio")
-            self.audio_duck.release("phone_stt")
-            self.audio_duck.release_handoff()
+            self._release_phone_audio_duck()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
@@ -1975,9 +1998,7 @@ class DesktopCompanionController:
         else:
             # "idle"
             self.live_typer.reset()
-            self.audio_duck.release("phone_audio")
-            self.audio_duck.release("phone_stt")
-            self.audio_duck.release_handoff()
+            self._release_phone_audio_duck()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
@@ -2078,6 +2099,7 @@ class DesktopCompanionController:
                 self._active_capture_source = None
                 self._phone_recording_started_at = None
                 self._idle_event.set()
+            self._release_phone_audio_duck()
             self._emit(AppState.IDLE, message="")
             return AppState.IDLE.value
 
@@ -2327,34 +2349,52 @@ class DesktopCompanionController:
                 self._state = AppState.IDLE
                 self._active_capture_source = None
                 self._idle_event.set()
+            self._release_phone_audio_duck()
             self._emit(AppState.IDLE, message="")
             return AppState.IDLE.value
         return self._finish_capture_and_spawn_stt(language)
 
     def cancel_recording(self) -> str:
-        """Abort an active recording session without transcribing or outputting text."""
+        """Abort an active recording session or pending phone->PC handoff."""
         with self._lock:
+            had_pending_handoff = self._last_phone_abort_at is not None
             if self._state != AppState.RECORDING:
-                return self._state.value
-            was_phone = self._active_capture_source == "phone"
-            language = self.config.language
-            self._cancel_phone_finish_timer_locked()
-            self._last_phone_abort_at = None
-            self._phone_audio_active = False
-            self._phone_audio_chunks = []
-            self._phone_audio_samples = 0
-            self._phone_recording_started_at = None
-            self._pc_recording_started_at = None
-            self._state = AppState.IDLE
-            self._active_capture_source = None
-            self._capture_mode = "dictation"
-            self._idle_event.set()
+                if had_pending_handoff:
+                    self._last_phone_abort_at = None
+                    self._cancel_phone_finish_timer_locked()
+                    self._phone_audio_active = False
+                    self._phone_audio_chunks = []
+                    self._phone_audio_samples = 0
+                    self._phone_recording_started_at = None
+                else:
+                    return self._state.value
+                was_pending_only = True
+                was_phone = True
+                language = self.config.language
+            else:
+                was_pending_only = False
+                was_phone = self._active_capture_source == "phone"
+                language = self.config.language
+                self._cancel_phone_finish_timer_locked()
+                self._last_phone_abort_at = None
+                self._phone_audio_active = False
+                self._phone_audio_chunks = []
+                self._phone_audio_samples = 0
+                self._phone_recording_started_at = None
+                self._pc_recording_started_at = None
+                self._state = AppState.IDLE
+                self._active_capture_source = None
+                self._capture_mode = "dictation"
+                self._idle_event.set()
+
+        if was_pending_only:
+            self._release_phone_audio_duck()
+            self._emit(AppState.IDLE, message="Đã hủy chuyển mic")
+            return AppState.IDLE.value
 
         if was_phone:
             self._phone_session.send_command("cancel_voice", language=language)
-            self.audio_duck.release("phone_audio")
-            self.audio_duck.release("phone_stt")
-            self.audio_duck.release_handoff()
+            self._release_phone_audio_duck()
         else:
             try:
                 self.recorder.cancel()
@@ -2519,6 +2559,7 @@ class DesktopCompanionController:
             raise TypeError(f"text must be str, got {type(text).__name__}.")
 
         phone_duration_s = self._consume_phone_recording_duration()
+        self._release_phone_audio_duck()
         with self._lock:
             active_mode = self._capture_mode
         effective_mode = (
@@ -2641,6 +2682,7 @@ class DesktopCompanionController:
         """Execute a named voice command sent over BT/LAN."""
         cmd = parse_command_name(command_name)
         phone_duration_s = self._consume_phone_recording_duration()
+        self._release_phone_audio_duck()
         with self._inject_lock:
             self.injector.execute_command(cmd)
         self.usage_stats.record_command(

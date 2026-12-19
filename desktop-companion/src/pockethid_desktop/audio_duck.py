@@ -26,7 +26,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -486,14 +486,29 @@ class AudioDuckManager:
             self._saved = record
             return True
 
-    def hold_handoff(self, lease: str = "phone_handoff", *, timeout_s: float = 2.0) -> None:
+    def hold_handoff(
+        self,
+        lease: str = "phone_handoff",
+        *,
+        timeout_s: float = 2.0,
+        on_expire: Callable[[], None] | None = None,
+    ) -> None:
         """Hold an existing mute/duck briefly across phone->PC fallback handoff."""
         with self._lock:
             if self._saved is None:
                 return
             self._cancel_handoff_timer_locked()
             self._leases.add(lease)
-            timer = threading.Timer(max(0.1, float(timeout_s)), self.release, args=(lease,))
+
+            def _expire() -> None:
+                self.release(lease)
+                if on_expire is not None:
+                    try:
+                        on_expire()
+                    except Exception:
+                        logger.debug("Audio duck handoff on_expire callback failed", exc_info=True)
+
+            timer = threading.Timer(max(0.1, float(timeout_s)), _expire)
             timer.daemon = True
             self._handoff_timer = timer
             timer.start()
