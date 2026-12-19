@@ -18,6 +18,8 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import signal
+import socket
+import stat
 import sys
 import threading
 import traceback
@@ -640,6 +642,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Run without system tray icon or floating pill UI.",
     )
     parser.add_argument(
+        "--service",
+        action="store_true",
+        help="Run FastAPI local HTTP/SSE service on 127.0.0.1 for Tauri v2 shell.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="TCP port to bind on 127.0.0.1 in --service mode (0 = ephemeral OS port).",
+    )
+    parser.add_argument(
+        "--token",
+        type=str,
+        default="",
+        help="Required X-PocketHID-Service-Token secret in --service mode.",
+    )
+    parser.add_argument(
         "--no-bt",
         action="store_true",
         help="Disable the zero-setup Bluetooth RFCOMM voice bridge for this session.",
@@ -757,12 +776,209 @@ def _print_lan_pairing_info(config: DesktopConfig, config_path: Path) -> None:
     _safe_print("\n".join(lines))
 
 
+def _is_stdin_pipe() -> bool:
+    """Return True only when ``sys.stdin`` is an attached OS pipe (not tty or DEVNULL)."""
+    if sys.stdin is None or sys.stdin.closed:
+        return False
+    try:
+        fd = sys.stdin.fileno()
+    except Exception:
+        return False
+    if sys.platform == "win32":
+        try:
+            import msvcrt
+
+            handle = msvcrt.get_osfhandle(fd)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetFileType.argtypes = (ctypes.c_void_p,)
+            kernel32.GetFileType.restype = wintypes.DWORD
+            # FILE_TYPE_PIPE == 0x0003
+            return int(kernel32.GetFileType(handle)) == 3
+        except Exception:
+            return False
+    try:
+        import os
+
+        return stat.S_ISFIFO(os.fstat(fd).st_mode)
+    except OSError:
+        return False
+
+
+def _run_service_mode(
+    *,
+    args: argparse.Namespace,
+    cfg_path: Path,
+    log_path: Path,
+    controller: DesktopCompanionController,
+    recorder: SoundDeviceRecorder,
+    is_lan_running: Callable[[], bool],
+    get_lan_port: Callable[[], int],
+    set_lan_running: Callable[[bool], bool],
+    rotate_lan_token: Callable[[str], None],
+    hotkey_error: str | None,
+    lan_error: str | None,
+) -> int:
+    """Run the loopback-only FastAPI + uvicorn local service for Tauri v2 shell."""
+    import uvicorn
+    from pockethid_desktop.service_api import (
+        ServiceEventHub,
+        copy_text_to_clipboard,
+        create_service_app,
+    )
+
+    event_hub = ServiceEventHub()
+    event_hub.attach_controller(controller)
+    recorder.on_level = event_hub.publish_audio_level
+    controller.set_unfocused_dictation_callback(copy_text_to_clipboard)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform != "win32":
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("127.0.0.1", int(args.port)))
+        sock.listen(128)
+        actual_port = int(sock.getsockname()[1])
+    except Exception:
+        sock.close()
+        recorder.on_level = None
+        controller.set_unfocused_dictation_callback(None)
+        event_hub.shutdown()
+        event_hub.detach_controller(controller)
+        raise
+
+    stop_flag = threading.Event()
+    server_holder: list[uvicorn.Server | None] = [None]
+
+    def _trigger_shutdown() -> None:
+        stop_flag.set()
+        event_hub.shutdown()
+        srv = server_holder[0]
+        if srv is not None:
+            srv.should_exit = True
+
+    def _handle_signal(_signum: int, _frame: object) -> None:
+        _trigger_shutdown()
+
+    prev_sigint = signal.getsignal(signal.SIGINT)
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGINT, _handle_signal)
+    try:
+        signal.signal(signal.SIGTERM, _handle_signal)
+    except (ValueError, OSError):
+        pass
+
+    port_announced = False
+
+    def _announce_ready() -> None:
+        nonlocal port_announced
+        if not port_announced:
+            port_announced = True
+            _safe_print(f"PORT={actual_port}")
+            logger.info(
+                "PocketHID Desktop Service v%s listening on http://127.0.0.1:%d",
+                __version__,
+                actual_port,
+            )
+
+    app = create_service_app(
+        controller=controller,
+        service_token=str(args.token).strip(),
+        event_hub=event_hub,
+        is_lan_running=is_lan_running,
+        get_lan_port=get_lan_port,
+        on_toggle_lan=set_lan_running,
+        on_rotate_token=rotate_lan_token,
+        config_path=cfg_path,
+        log_path=log_path,
+        on_ready=_announce_ready,
+    )
+
+    if hotkey_error:
+        event_hub.publish(
+            "controller_event",
+            {
+                **controller.get_status(),
+                "message": f"Hotkey lỗi: {controller.config.hotkey}",
+                "error": hotkey_error,
+            },
+        )
+    elif lan_error:
+        event_hub.publish(
+            "controller_event",
+            {
+                **controller.get_status(),
+                "message": f"LAN lỗi cổng {controller.config.lan_port}",
+                "error": lan_error,
+            },
+        )
+
+    if controller.resolve_active_source() == "pc":
+        controller.prewarm_stt_async()
+
+    if _is_stdin_pipe():
+        def _watch_stdin_eof() -> None:
+            try:
+                while not stop_flag.is_set():
+                    if sys.stdin is None or sys.stdin.closed:
+                        _trigger_shutdown()
+                        return
+                    line = sys.stdin.readline()
+                    if line == "":
+                        logger.info("stdin EOF received; shutting down service.")
+                        _trigger_shutdown()
+                        return
+            except Exception:
+                logger.debug("stdin EOF watcher exited", exc_info=True)
+
+        threading.Thread(
+            target=_watch_stdin_eof,
+            name="pockethid-stdin-eof-watcher",
+            daemon=True,
+        ).start()
+
+    uv_config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=actual_port,
+        log_config=None,
+        access_log=False,
+        lifespan="on",
+    )
+    server = uvicorn.Server(uv_config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+    server_holder[0] = server
+
+    try:
+        server.run(sockets=[sock])
+    finally:
+        stop_flag.set()
+        event_hub.shutdown()
+        event_hub.detach_controller(controller)
+        recorder.on_level = None
+        controller.set_unfocused_dictation_callback(None)
+        controller.wake_phone_pollers()
+        try:
+            sock.close()
+        except OSError:
+            pass
+        try:
+            signal.signal(signal.SIGINT, prev_sigint)
+            signal.signal(signal.SIGTERM, prev_sigterm)
+        except (ValueError, OSError):
+            pass
+
+    return 0
+
+
 def _run_companion(
     args: argparse.Namespace,
     cfg_path: Path,
     log_path: Path,
     instance_guard: _WindowsSingleInstanceGuard | None = None,
 ) -> int:
+    is_service_mode = bool(getattr(args, "service", False))
+    non_interactive = bool(args.headless or is_service_mode)
+
     try:
         config = load_config(config_path=cfg_path)
         if not cfg_path.exists() or not config.lan_token:
@@ -770,7 +986,7 @@ def _run_companion(
         config = _apply_cli_overrides(config, args)
     except ValueError as exc:
         logger.error("Invalid configuration: %s", exc)
-        if not args.headless:
+        if not non_interactive:
             show_windows_message_box(
                 "PocketHID Desktop — Lỗi cấu hình",
                 f"Cấu hình không hợp lệ:\n{exc}\n\nXem log tại:\n{log_path}",
@@ -782,7 +998,7 @@ def _run_companion(
         stt_engine = create_stt_engine(config)
     except ValueError as exc:
         logger.error("Failed to initialize STT backend: %s", exc)
-        if not args.headless:
+        if not non_interactive:
             show_windows_message_box(
                 "PocketHID Desktop — Lỗi STT",
                 f"Không khởi tạo được STT backend:\n{exc}\n\nXem log tại:\n{log_path}",
@@ -817,6 +1033,13 @@ def _run_companion(
         with lan_lock:
             srv = lan_server_holder[0]
             return srv is not None and srv.is_running
+
+    def _get_lan_port() -> int:
+        with lan_lock:
+            srv = lan_server_holder[0]
+            if srv is not None and srv.is_running and srv.port > 0:
+                return int(srv.port)
+        return int(config.lan_port)
 
     def _stop_lan_locked() -> None:
         disc = discovery_holder[0]
@@ -951,7 +1174,21 @@ def _run_companion(
                 return 1
 
     try:
-        if args.headless:
+        if is_service_mode:
+            return _run_service_mode(
+                args=args,
+                cfg_path=cfg_path,
+                log_path=log_path,
+                controller=controller,
+                recorder=recorder,
+                is_lan_running=_is_lan_running,
+                get_lan_port=_get_lan_port,
+                set_lan_running=_set_lan_running,
+                rotate_lan_token=_rotate_lan_token,
+                hotkey_error=hotkey_error,
+                lan_error=lan_error,
+            )
+        elif args.headless:
             stop_event = threading.Event()
 
             def _handle_sigint(_signum: int, _frame: object) -> None:
@@ -1038,7 +1275,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         _print_lan_pairing_info(config, cfg_path)
         return 0
 
-    is_gui_mode = not args.headless
+    if args.service:
+        if not str(args.token or "").strip():
+            logger.error("--service requires a non-empty --token argument.")
+            _safe_print("Error: --service requires a non-empty --token argument.", err=True)
+            return 2
+        if not (0 <= int(args.port) <= 65535):
+            logger.error("--port must be between 0 and 65535, got %s.", args.port)
+            _safe_print(
+                f"Error: --port must be between 0 and 65535, got {args.port}.",
+                err=True,
+            )
+            return 2
+
+    is_gui_mode = not args.headless and not args.service
     instance_guard: _WindowsSingleInstanceGuard | None = None
     if is_gui_mode:
         instance_guard = _WindowsSingleInstanceGuard()

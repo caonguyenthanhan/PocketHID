@@ -1,7 +1,7 @@
 # PocketHID
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v2.4.1-00E5FF?style=for-the-badge" alt="PocketHID v2.4.1" />
+  <img src="https://img.shields.io/badge/Version-v3.0.0-00E5FF?style=for-the-badge" alt="PocketHID v3.0.0" />
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Android-9.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9+" />
   <img src="https://img.shields.io/badge/iPhone-Safari_PWA-A855F7?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone Safari PWA" />
@@ -26,9 +26,8 @@ Tải tại [GitHub Releases](https://github.com/caonguyenthanhan/PocketHID/rele
 
 | Nền tảng | Tệp tải | Ghi chú |
 | :--- | :--- | :--- |
-| Windows 10/11 | [PocketHID-Desktop-Setup-v2.4.1.exe](https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.1/PocketHID-Desktop-Setup-v2.4.1.exe) | Khuyên dùng — cài đầy đủ, hỗ trợ tự khởi động |
-| Windows Portable | [PocketHID-Desktop-v2.4.1-win64.exe](https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.1/PocketHID-Desktop-v2.4.1-win64.exe) | 1 tệp chạy ngay, không cần cài |
-| Android 9+ | [PocketHID-v2.4.0-android-release.apk](https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.0/PocketHID-v2.4.0-android-release.apk) | Tương thích Desktop v2.4.1, tự cập nhật trong app |
+| Windows 10/11 | [PocketHID-Desktop-Setup-v3.0.0.exe](https://github.com/caonguyenthanhan/PocketHID/releases/download/v3.0.0/PocketHID-Desktop-Setup-v3.0.0.exe) | Khuyên dùng — giao diện mới, tự chuyển Mic PC khi ĐT bận cuộc gọi |
+| Android 9+ | [PocketHID-v2.4.2-android-release.apk](https://github.com/caonguyenthanhan/PocketHID/releases/download/v3.0.0/PocketHID-v2.4.2-android-release.apk) | Tự phát hiện khi mic bận cuộc gọi, tự cập nhật trong app |
 | iPhone / iPad | Quét QR mục iPhone trên PC | Mở Safari → Chia sẻ → Thêm vào Màn hình chính |
 
 ### Dùng thử nhanh
@@ -64,7 +63,7 @@ Lần đầu dùng micro PC có thể cần tải mô hình nhận diện giọn
   <img src="image/screenshot_onehand_landscape.jpg" alt="Một tay ngang" width="48%" />
 </p>
 
-> Chưa có ảnh mới cho Cài đặt Desktop 4 tab, Cài đặt Android 3 tab và iPhone Safari.
+> Chưa có ảnh mới cho giao diện Desktop mới (`v3.0.0`), Cài đặt Android 3 tab và iPhone Safari.
 
 </details>
 
@@ -86,14 +85,15 @@ Chi tiết so sánh (Win+H, Wispr Flow, chat AI): [docs/BENCHMARK_AND_LIMITATION
 # Android (JDK 17 + SDK 35)
 .\gradlew.bat testDebugUnitTest assembleDebug
 
-# Windows Desktop (Python 3.11 + Inno Setup 6)
+# Windows Desktop v3.0.0 (3 lớp: Python FastAPI --onedir + React/Tailwind + Tauri v2)
 cd desktop-companion
 python -m pip install -e ".[dev]"
 python -m pytest
-.\scripts\build_installer.ps1
+cd web; npm ci; npm test; npm run build
+cd ..\shell; npm ci; npm run build
 ```
 
-Android dùng Bluetooth HID + RFCOMM; Desktop đóng gói bằng PyInstaller và Inno Setup 6. Kiểm thử: Android 271/271 PASS (`v2.4.0`), Desktop 387/387 pytest + `--self-test` + UI smoke 4 tab (`v2.4.1`).
+Android dùng Bluetooth HID + RFCOMM; Desktop `v3.0.0` theo kiến trúc 3 lớp (Tauri v2 + WebView2, FastAPI `--onedir` bind `127.0.0.1:0` có token, React 18 + Tailwind 3). Kiểm thử: Android **276/276** PASS (`v2.4.2`), Desktop **403/403** pytest + frozen service smoke PASS, Web UI **0 vi phạm contract** (`v3.0.0`).
 
 Quyền riêng tư: `allowBackup="false"`, token LAN qua `#token=`. Xử lý cục bộ theo mặc định; chỉ gửi âm thanh ra ngoài nếu bạn tự cấu hình `openai_compatible` API (hoặc dùng nhận diện hệ thống Google khi mở khóa trên Android).
 

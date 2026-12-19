@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -49,6 +50,7 @@ import dev.aleian.pockethid.transport.BtHidTransport
 import dev.aleian.pockethid.transport.InputTransport
 import dev.aleian.pockethid.voice.AndroidVoicePlatform
 import dev.aleian.pockethid.voice.LockScreenAudioStreamer
+import dev.aleian.pockethid.voice.MicBusyPolicy
 import dev.aleian.pockethid.voice.VoiceInputController
 import dev.aleian.pockethid.voice.VoiceState
 import kotlinx.coroutines.CoroutineScope
@@ -315,6 +317,26 @@ class HidDeviceService : Service() {
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun detectMicBusyReason(): String? {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return runCatching {
+            MicBusyPolicy.detectCallOrMuteReason(am.mode, am.isMicrophoneMute)
+        }.getOrNull()
+    }
+
+    private suspend fun reportMicBusy(reason: String, appLang: AppLanguage) {
+        activeVoiceMode = "dictation"
+        BluetoothVoiceBridge.setRemoteVoiceMode("dictation")
+        BluetoothVoiceBridge.sendStatus(state = "mic_busy", error = reason)
+        val msg = if (appLang == AppLanguage.VIETNAMESE) {
+            "Mic ĐT đang bận — chuyển sang Mic PC"
+        } else {
+            "Phone mic busy — falling back to PC mic"
+        }
+        _voiceFeedback.tryEmit(msg)
+        updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
     }
 
     private fun isScreenLocked(): Boolean {
@@ -680,6 +702,15 @@ class HidDeviceService : Service() {
         val locale = if (normalizedLang == "vi") "vi-VN" else "en-US"
         activeVoiceLocale = locale
 
+        // Pre-flight check: if phone is on a call or muted, notify PC immediately for fallback
+        // without starting SpeechRecognizer or playing a misleading start chime.
+        val busyReason = detectMicBusyReason()
+        if (busyReason != null) {
+            Log.w(TAG, "Phone mic busy ($busyReason); notifying PC without starting capture")
+            reportMicBusy(busyReason, appLang)
+            return
+        }
+
         AudioFeedbackManager.play(AudioEvent.VOICE_LISTENING_STARTED)
         if (currentSettings.hapticsEnabled) {
             HapticFeedbackManager.play(HapticEvent.ACTION_ACCEPTED)
@@ -745,12 +776,22 @@ class HidDeviceService : Service() {
         appLang: AppLanguage,
         mode: String = "dictation"
     ) {
-        val started = lockScreenStreamer.start(language = language, mode = mode) { autoDurSec ->
-            isTier2StreamActive = false
-            UsageStatsStore.recordVoiceStreamDuration(autoDurSec, committed = true)
-            BluetoothVoiceBridge.sendStatus("processing")
-            updateNotification(PocketStrings.notifVoiceProcessing(appLang))
-        }
+        var reportedMicBusy = false
+        val started = lockScreenStreamer.start(
+            language = language,
+            mode = mode,
+            onAutoStopped = { autoDurSec ->
+                isTier2StreamActive = false
+                UsageStatsStore.recordVoiceStreamDuration(autoDurSec, committed = true)
+                BluetoothVoiceBridge.sendStatus("processing")
+                updateNotification(PocketStrings.notifVoiceProcessing(appLang))
+            },
+            onMicBusy = { reason ->
+                reportedMicBusy = true
+                isTier2StreamActive = false
+                reportMicBusy(reason, appLang)
+            }
+        )
         if (started) {
             isTier2StreamActive = true
             voiceSessionStartMs = SystemMonotonicClock.elapsedRealtimeMs()
@@ -764,7 +805,7 @@ class HidDeviceService : Service() {
                 PocketStrings.notifVoiceListening(appLang, lockScreenStream = true)
             }
             updateNotification(notifMsg)
-        } else {
+        } else if (!reportedMicBusy) {
             isTier2StreamActive = false
             val errMsg = if (appLang == AppLanguage.VIETNAMESE) {
                 "Không thể mở micro khi khóa màn hình"

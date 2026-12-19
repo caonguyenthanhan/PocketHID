@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.NoiseSuppressor
@@ -17,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,10 +68,22 @@ class LockScreenAudioStreamer(
     suspend fun start(
         language: String = "vi",
         mode: String = "dictation",
-        onAutoStopped: (suspend (Long) -> Unit)? = null
+        onAutoStopped: (suspend (Long) -> Unit)? = null,
+        onMicBusy: (suspend (String) -> Unit)? = null
     ): Boolean {
         if (!hasMicPermission()) return false
         if (!BluetoothVoiceBridge.isConnected) return false
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val preflightBusyReason = audioManager?.let {
+            runCatching {
+                MicBusyPolicy.detectCallOrMuteReason(it.mode, it.isMicrophoneMute)
+            }.getOrNull()
+        }
+        if (preflightBusyReason != null) {
+            Log.w(TAG, "Phone mic busy ($preflightBusyReason); skipping AudioRecord and audio_start")
+            onMicBusy?.invoke(preflightBusyReason)
+            return false
+        }
         if (!streaming.compareAndSet(false, true)) return true
 
         val minBufBytes = AudioRecord.getMinBufferSize(
@@ -134,9 +148,11 @@ class LockScreenAudioStreamer(
 
         captureJob = scope.launch(Dispatchers.IO) {
             val pcmChunk = ShortArray(CHUNK_SAMPLES)
+            val silenceTracker = MicBusyPolicy.SilenceStreakTracker()
             var seq = 0
             var adpcmStepIndex = 0
             var reachedMaxDuration = false
+            var micBusyReason: String? = null
             try {
                 while (isActive && streaming.get()) {
                     var filled = 0
@@ -151,6 +167,16 @@ class LockScreenAudioStreamer(
                     }
 
                     if (filled > 0) {
+                        if (silenceTracker.observe(pcmChunk, filled)) {
+                            Log.w(
+                                TAG,
+                                "Detected ${silenceTracker.maxSilentChunks} consecutive silent PCM chunks; aborting stream as ${MicBusyPolicy.REASON_SILENCED_BY_OS}"
+                            )
+                            if (streaming.compareAndSet(true, false)) {
+                                micBusyReason = MicBusyPolicy.REASON_SILENCED_BY_OS
+                            }
+                            break
+                        }
                         val slice = if (filled == CHUNK_SAMPLES) pcmChunk else pcmChunk.copyOf(filled)
                         val encoded = ImaAdpcmCodec.encodeBlock(slice, initialStepIndex = adpcmStepIndex)
                         adpcmStepIndex = encoded.nextStepIndex
@@ -186,7 +212,13 @@ class LockScreenAudioStreamer(
                     activeNoiseSuppressor = null
                 }
                 releaseRecorder(recorder)
-                if (reachedMaxDuration) {
+                val busy = micBusyReason
+                if (busy != null) {
+                    withContext(NonCancellable) {
+                        BluetoothVoiceBridge.sendAudioEnd(commit = false)
+                        onMicBusy?.invoke(busy)
+                    }
+                } else if (reachedMaxDuration) {
                     val durSec = computeDurationSeconds()
                     BluetoothVoiceBridge.sendAudioEnd(commit = true)
                     onAutoStopped?.invoke(durSec)

@@ -10,7 +10,7 @@ Wire protocol (line-delimited UTF-8 JSON, ``\\n``-terminated, max 16 KB/line):
       -> registers phone and replies ``{"cmd": "welcome", "language": ..., "version": "1.4.0"}``
     - ``{"cmd": "ping"}``
       -> refreshes heartbeat and replies ``{"cmd": "pong"}``
-    - ``{"cmd": "phone_status", "state": "idle|listening|processing|error", "partial_text": "...", "error": "..."}``
+    - ``{"cmd": "phone_status", "state": "idle|listening|processing|error|mic_busy", "partial_text": "...", "error": "..."}``
       -> updates live PC floating pill status
     - ``{"cmd": "inject_text", "text": "...", "auto_commands": true}``
       -> injects Vietnamese Unicode text / voice command and replies ``{"cmd": "ack", "ok": true, ...}``

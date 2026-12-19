@@ -76,7 +76,12 @@ MAX_PHONE_AUDIO_STREAM_SECONDS: int = 120
 MIN_POLL_TIMEOUT_SECONDS: float = 1.0
 MAX_POLL_TIMEOUT_SECONDS: float = 25.0
 VALID_PHONE_STATES: frozenset[str] = frozenset(
-    {"idle", "listening", "processing", "error"}
+    {"idle", "listening", "processing", "error", "mic_busy"}
+)
+PHONE_MIC_BUSY_FALLBACK_WINDOW_SECONDS: float = 2.0
+PHONE_MIC_BUSY_TOAST: str = "📵 Mic ĐT đang bận cuộc gọi → Tự chuyển sang Mic PC"
+PHONE_SILENT_AUDIO_TOAST: str = (
+    "📵 Mic ĐT im lặng (có thể đang gọi) — đổi sang Mic PC nếu cần"
 )
 VALID_PHONE_COMMANDS: frozenset[str] = frozenset(
     {"start_voice", "start_agent", "stop_voice", "finish_voice", "cancel_voice"}
@@ -527,6 +532,9 @@ class DesktopCompanionController:
         self._phone_audio_language: str = config.language
         self._phone_audio_mode: str = "dictation"
         self._phone_audio_started_at: float = 0.0
+        self._last_phone_abort_at: float | None = None
+        self._last_phone_abort_mode: str = "dictation"
+        self._mic_busy_fallback_in_progress: bool = False
 
         self._state: AppState = AppState.IDLE
         self._last_transcript: str = ""
@@ -1539,6 +1547,7 @@ class DesktopCompanionController:
             self._phone_audio_mode = resolved_mode
             self._phone_audio_started_at = self._clock()
             self._phone_recording_started_at = self._phone_audio_started_at
+            self._last_phone_abort_at = None
             self._state = AppState.RECORDING
             self._active_capture_source = "phone"
             self._capture_mode = resolved_mode
@@ -1607,6 +1616,9 @@ class DesktopCompanionController:
             self._phone_audio_samples = 0
 
             if not commit or not was_active or not chunks:
+                if not commit and was_active:
+                    self._last_phone_abort_at = self._clock()
+                    self._last_phone_abort_mode = capture_mode
                 if self._active_capture_source == "phone":
                     self._state = AppState.IDLE
                     self._active_capture_source = None
@@ -1614,16 +1626,21 @@ class DesktopCompanionController:
                     self._phone_recording_started_at = None
                     self._idle_event.set()
                 current_state = self._state
+                active_source_after = self._active_capture_source
                 should_transcribe = False
             else:
+                self._last_phone_abort_at = None
                 self._state = AppState.TRANSCRIBING
                 self._active_capture_source = "phone"
                 self._capture_mode = capture_mode
                 self._idle_event.clear()
                 current_state = self._state
+                active_source_after = self._active_capture_source
                 should_transcribe = True
 
         if not should_transcribe:
+            if not was_active and active_source_after == "pc":
+                return current_state.value
             if not commit:
                 self._emit(AppState.IDLE, message="Đã hủy ghi âm")
             else:
@@ -1633,6 +1650,30 @@ class DesktopCompanionController:
         import numpy as np
 
         combined = np.concatenate(chunks)
+        if combined.size == 0:
+            is_digital_silence = True
+        elif np.issubdtype(combined.dtype, np.integer):
+            peak_abs = float(np.max(np.abs(combined.astype(np.int32))))
+            is_digital_silence = peak_abs <= 2.0
+        else:
+            peak_abs = float(np.max(np.abs(combined)))
+            is_digital_silence = peak_abs <= (2.0 / 32768.0)
+
+        if is_digital_silence:
+            logger.info(
+                "Skipping STT for digitally silent phone audio stream (%d samples)",
+                int(combined.size),
+            )
+            with self._lock:
+                if self._active_capture_source == "phone":
+                    self._state = AppState.IDLE
+                    self._active_capture_source = None
+                    self._capture_mode = "dictation"
+                    self._phone_recording_started_at = None
+                    self._idle_event.set()
+                current_state = self._state
+            self._emit(current_state, message=PHONE_SILENT_AUDIO_TOAST)
+            return current_state.value
         resampled = resample_audio_to_16k(
             combined, src_rate=capture_sr, dst_rate=self.config.sample_rate
         )
@@ -1706,6 +1747,7 @@ class DesktopCompanionController:
             return False
         with self._lock:
             self._cancel_phone_finish_timer_locked()
+            self._last_phone_abort_at = None
             self._phone_audio_active = False
             self._phone_audio_chunks = []
             self._phone_audio_samples = 0
@@ -1746,6 +1788,75 @@ class DesktopCompanionController:
             state, partial_text=partial_text, error=error
         )
         phone_state = snapshot["state"]
+
+        if phone_state == "mic_busy":
+            self.live_typer.reset()
+            now_mono = self._clock()
+            with self._lock:
+                recent_abort = (
+                    self._last_phone_abort_at is not None
+                    and (now_mono - self._last_phone_abort_at)
+                    <= PHONE_MIC_BUSY_FALLBACK_WINDOW_SECONDS
+                    and self._active_capture_source != "pc"
+                    and self._state == AppState.IDLE
+                )
+                phone_capture_active = (
+                    self._active_capture_source == "phone"
+                    or self._phone_audio_active
+                    or (
+                        self._state == AppState.RECORDING
+                        and self._active_capture_source != "pc"
+                    )
+                    or recent_abort
+                )
+                if not phone_capture_active or self._mic_busy_fallback_in_progress:
+                    should_fallback = False
+                    capture_mode = self._capture_mode
+                else:
+                    if self._phone_audio_active:
+                        capture_mode = self._phone_audio_mode
+                    elif recent_abort:
+                        capture_mode = self._last_phone_abort_mode
+                    else:
+                        capture_mode = self._capture_mode
+                    self._mic_busy_fallback_in_progress = True
+                    self._last_phone_abort_at = None
+                    self._cancel_phone_finish_timer_locked()
+                    self._phone_audio_active = False
+                    self._phone_audio_chunks = []
+                    self._phone_audio_samples = 0
+                    self._phone_recording_started_at = None
+                    self._state = AppState.RECORDING
+                    self._active_capture_source = "pc"
+                    self._capture_mode = capture_mode
+                    self._last_error = ""
+                    self._idle_event.clear()
+                    should_fallback = True
+
+            if not should_fallback:
+                return {
+                    "state": phone_state,
+                    "phone_connected": self.is_phone_connected(),
+                    "fallback_to_pc": False,
+                }
+
+            logger.info(
+                "Phone mic busy (reason=%r); falling back to PC mic in mode=%s (persisted mic_source=%s unchanged)",
+                error,
+                capture_mode,
+                self.config.mic_source,
+            )
+            try:
+                self._begin_recorder_capture(start_message=PHONE_MIC_BUSY_TOAST)
+            finally:
+                with self._lock:
+                    self._mic_busy_fallback_in_progress = False
+
+            return {
+                "state": phone_state,
+                "phone_connected": self.is_phone_connected(),
+                "fallback_to_pc": True,
+            }
 
         if phone_state == "listening":
             with self._lock:
@@ -1831,6 +1942,7 @@ class DesktopCompanionController:
         with self._lock:
             if self._state in (AppState.RECORDING, AppState.TRANSCRIBING):
                 return self._state.value
+            self._last_phone_abort_at = None
             self._state = AppState.RECORDING
             self._active_capture_source = "pc"
             self._last_error = ""
@@ -1838,7 +1950,7 @@ class DesktopCompanionController:
 
         return self._begin_recorder_capture()
 
-    def _begin_recorder_capture(self) -> str:
+    def _begin_recorder_capture(self, *, start_message: str | None = None) -> str:
         with self._lock:
             self._pc_recording_started_at = self._clock()
             capture_mode = self._capture_mode
@@ -1856,7 +1968,10 @@ class DesktopCompanionController:
             self._emit(AppState.ERROR, message="Mic error", error=str(exc))
             return AppState.ERROR.value
 
-        msg = "⏹ ⚡ Lệnh PC..." if capture_mode == "agent" else "⏹ PC đang nghe..."
+        if start_message is not None:
+            msg = start_message
+        else:
+            msg = "⏹ ⚡ Lệnh PC..." if capture_mode == "agent" else "⏹ PC đang nghe..."
         self._emit(AppState.RECORDING, message=msg)
         return AppState.RECORDING.value
 
@@ -2151,6 +2266,7 @@ class DesktopCompanionController:
             was_phone = self._active_capture_source == "phone"
             language = self.config.language
             self._cancel_phone_finish_timer_locked()
+            self._last_phone_abort_at = None
             self._phone_audio_active = False
             self._phone_audio_chunks = []
             self._phone_audio_samples = 0
