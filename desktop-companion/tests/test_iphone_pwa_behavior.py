@@ -61,9 +61,9 @@ function createHarness(initialPause = '0', hash = '#token=testtok1234567890') {
     addEventListener(type, fn) {
       (this._listeners[type] = this._listeners[type] || []).push(fn);
     },
-    dispatch(type) {
+    dispatch(type, extra = {}) {
       const list = this._listeners[type] || [];
-      return Promise.all(list.map((fn) => fn({ target: this, preventDefault() {} })));
+      return Promise.all(list.map((fn) => fn(Object.assign({ target: this, preventDefault() {} }, extra))));
     },
     querySelectorAll() { return []; },
     setPointerCapture() {},
