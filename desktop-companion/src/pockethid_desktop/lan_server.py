@@ -583,12 +583,23 @@ class DesktopLanServer:
                             {"ok": False, "error": "field_error_must_be_string"},
                         )
                         return
+                    source = payload.get("source", "")
+                    if not isinstance(source, str):
+                        source = ""
                     try:
-                        result = target.update_phone_status(
-                            state=state,
-                            partial_text=partial_text,
-                            error=error,
-                        )
+                        try:
+                            result = target.update_phone_status(
+                                state=state,
+                                partial_text=partial_text,
+                                error=error,
+                                source=source,
+                            )
+                        except TypeError:
+                            result = target.update_phone_status(
+                                state=state,
+                                partial_text=partial_text,
+                                error=error,
+                            )
                     except ValueError as exc:
                         self._send_json(
                             HTTPStatus.BAD_REQUEST,

@@ -101,13 +101,15 @@ class _PROPERTYKEY(ctypes.Structure):
 
 
 class _PROPVARIANT(ctypes.Structure):
+    # Exact Windows x64 PROPVARIANT size: 8-byte header + 16-byte union = 24 bytes.
     _fields_ = [
         ("vt", ctypes.c_uint16),
         ("wReserved1", ctypes.c_uint16),
         ("wReserved2", ctypes.c_uint16),
         ("wReserved3", ctypes.c_uint16),
         ("uintVal", ctypes.c_uint32),
-        ("_pad", ctypes.c_uint32),
+        ("_pad1", ctypes.c_uint32),
+        ("_pad2", ctypes.c_uint64),
     ]
 
 
@@ -304,20 +306,28 @@ class AudioDuckManager:
         self._lock = threading.Lock()
         self._leases: set[str] = set()
         self._saved: dict | None = None
+        self._handoff_timer: threading.Timer | None = None
 
     @property
     def is_active(self) -> bool:
         with self._lock:
             return self._saved is not None
 
-    def _write_state_file(self, data: dict) -> None:
+    def _cancel_handoff_timer_locked(self) -> None:
+        if self._handoff_timer is not None:
+            self._handoff_timer.cancel()
+            self._handoff_timer = None
+
+    def _write_state_file(self, data: dict) -> bool:
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._state_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self._state_path)
+            return True
         except Exception:
             logger.debug("Failed to persist audio duck recovery state", exc_info=True)
+            return False
 
     def _remove_state_file(self) -> None:
         try:
@@ -326,11 +336,17 @@ class AudioDuckManager:
         except Exception:
             logger.debug("Failed to remove audio duck recovery state", exc_info=True)
 
-    def _restore_from_record(self, record: dict, *, context: str) -> bool:
-        """Restore endpoint only if it is the same device and untouched by the user."""
+    def _restore_from_record(self, record: dict, *, context: str) -> tuple[bool, bool]:
+        """Restore endpoint only if same device and untouched by the user.
+
+        Returns ``(restored, should_delete_state_file)``. Keeps the recovery
+        file when reading the endpoint or executing the restore call fails so a
+        future release/startup can retry.
+        """
         cur = self._backend.get_snapshot()
         if cur is None:
-            return False
+            logger.warning("Audio duck (%s): unable to read endpoint; keeping recovery file", context)
+            return False, False
 
         saved_id = str(record.get("endpoint_id", ""))
         if saved_id and cur.endpoint_id != saved_id:
@@ -340,7 +356,7 @@ class AudioDuckManager:
                 saved_id,
                 cur.endpoint_id,
             )
-            return False
+            return False, True
 
         applied_mode = str(record.get("applied_mode", ""))
         prev_muted = bool(record.get("prev_muted", False))
@@ -349,15 +365,29 @@ class AudioDuckManager:
 
         if prev_muted:
             # Never unmute a speaker that was already muted beforehand.
-            return False
+            return False, True
 
         if applied_mode == "mute":
             if not cur.muted:
                 logger.info("Audio duck (%s): user unmuted manually; respecting change", context)
-                return False
-            return self._backend.set_mute(False)
+                return False, True
+            if abs(cur.volume - prev_volume) > VOLUME_EPSILON:
+                logger.info(
+                    "Audio duck (%s): user changed volume while muted (%.2f -> %.2f); skipping auto-unmute",
+                    context,
+                    prev_volume,
+                    cur.volume,
+                )
+                return False, True
+            if not self._backend.set_mute(False):
+                logger.warning("Audio duck (%s): set_mute(False) failed; keeping recovery file", context)
+                return False, False
+            return True, True
 
         if applied_mode == "duck":
+            if cur.muted != prev_muted:
+                logger.info("Audio duck (%s): user changed mute while ducked; respecting change", context)
+                return False, True
             if abs(cur.volume - applied_volume) > VOLUME_EPSILON:
                 logger.info(
                     "Audio duck (%s): user changed volume manually (%.2f vs %.2f); respecting change",
@@ -365,10 +395,13 @@ class AudioDuckManager:
                     cur.volume,
                     applied_volume,
                 )
-                return False
-            return self._backend.set_volume(prev_volume)
+                return False, True
+            if not self._backend.set_volume(prev_volume):
+                logger.warning("Audio duck (%s): set_volume(%.2f) failed; keeping recovery file", context, prev_volume)
+                return False, False
+            return True, True
 
-        return False
+        return False, True
 
     def recover_stale_state(self) -> bool:
         """Recover audio left muted/ducked by a previous crashed process."""
@@ -383,8 +416,9 @@ class AudioDuckManager:
             if not isinstance(record, dict):
                 self._remove_state_file()
                 return False
-            restored = self._restore_from_record(record, context="crash-recovery")
-            self._remove_state_file()
+            restored, should_delete = self._restore_from_record(record, context="crash-recovery")
+            if should_delete:
+                self._remove_state_file()
             return restored
 
     def acquire(
@@ -429,7 +463,9 @@ class AudioDuckManager:
 
             if norm_mode == "mute":
                 record["applied_muted"] = True
-                self._write_state_file(record)
+                if not self._write_state_file(record):
+                    logger.warning("Audio duck skipped: failed to persist recovery state")
+                    return False
                 if not self._backend.set_mute(True):
                     self._remove_state_file()
                     return False
@@ -441,12 +477,32 @@ class AudioDuckManager:
                 # Already at or below 10%; keep as-is.
                 return False
             record["applied_volume"] = DUCK_TARGET_VOLUME
-            self._write_state_file(record)
+            if not self._write_state_file(record):
+                logger.warning("Audio duck skipped: failed to persist recovery state")
+                return False
             if not self._backend.set_volume(DUCK_TARGET_VOLUME):
                 self._remove_state_file()
                 return False
             self._saved = record
             return True
+
+    def hold_handoff(self, lease: str = "phone_handoff", *, timeout_s: float = 2.0) -> None:
+        """Hold an existing mute/duck briefly across phone->PC fallback handoff."""
+        with self._lock:
+            if self._saved is None:
+                return
+            self._cancel_handoff_timer_locked()
+            self._leases.add(lease)
+            timer = threading.Timer(max(0.1, float(timeout_s)), self.release, args=(lease,))
+            timer.daemon = True
+            self._handoff_timer = timer
+            timer.start()
+
+    def release_handoff(self, lease: str = "phone_handoff") -> bool:
+        """Cancel the handoff timer and release the grace lease immediately."""
+        with self._lock:
+            self._cancel_handoff_timer_locked()
+        return self.release(lease)
 
     def release(self, lease: str) -> bool:
         """Release a named lease; restores audio only when the last lease exits.
@@ -454,23 +510,28 @@ class AudioDuckManager:
         Returns True if audio was restored.
         """
         with self._lock:
+            if lease == "phone_handoff":
+                self._cancel_handoff_timer_locked()
             self._leases.discard(lease)
             if self._leases or self._saved is None:
                 return False
             record = self._saved
-            self._saved = None
-            restored = self._restore_from_record(record, context="release")
-            self._remove_state_file()
+            restored, should_delete = self._restore_from_record(record, context="release")
+            if should_delete:
+                self._saved = None
+                self._remove_state_file()
             return restored
 
     def release_all(self) -> bool:
         """Force-release all leases (e.g. during graceful shutdown)."""
         with self._lock:
+            self._cancel_handoff_timer_locked()
             self._leases.clear()
             if self._saved is None:
                 return False
             record = self._saved
-            self._saved = None
-            restored = self._restore_from_record(record, context="shutdown")
-            self._remove_state_file()
+            restored, should_delete = self._restore_from_record(record, context="shutdown")
+            if should_delete:
+                self._saved = None
+                self._remove_state_file()
             return restored

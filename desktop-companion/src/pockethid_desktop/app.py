@@ -1674,6 +1674,9 @@ class DesktopCompanionController:
                 active_source_after = self._active_capture_source
                 should_transcribe = True
 
+        if not commit and was_active:
+            # Keep mute/duck briefly in case Android follows audio_end(commit=False) with mic_busy.
+            self.audio_duck.hold_handoff(timeout_s=PHONE_MIC_BUSY_FALLBACK_WINDOW_SECONDS)
         self.audio_duck.release("phone_audio")
 
         if not should_transcribe:
@@ -1796,6 +1799,8 @@ class DesktopCompanionController:
                 self._idle_event.set()
             current_state = self._state
         self.audio_duck.release("phone_audio")
+        self.audio_duck.release("phone_stt")
+        self.audio_duck.release_handoff()
         self._emit(current_state, message="📱 Đã ngắt kết nối Mic ĐT")
         return True
 
@@ -1821,6 +1826,7 @@ class DesktopCompanionController:
         state: str,
         partial_text: str = "",
         error: str = "",
+        source: str = "",
     ) -> dict[str, Any]:
         """Sync live phone voice recognition status onto the PC floating pill."""
         snapshot = self._phone_session.update_status(
@@ -1886,11 +1892,13 @@ class DesktopCompanionController:
                 self.config.mic_source,
             )
             try:
-                # Acquire "pc" lease inside _begin_recorder_capture before releasing "phone_audio"
+                # Acquire "pc" lease inside _begin_recorder_capture before releasing phone leases
                 # so PC audio remains smoothly muted/ducked during Mic-busy fallback.
                 self._begin_recorder_capture(start_message=PHONE_MIC_BUSY_TOAST)
             finally:
                 self.audio_duck.release("phone_audio")
+                self.audio_duck.release("phone_stt")
+                self.audio_duck.release_handoff()
                 with self._lock:
                     self._mic_busy_fallback_in_progress = False
 
@@ -1931,12 +1939,19 @@ class DesktopCompanionController:
                     except Exception:
                         logger.debug("Live-type partial injection ignored error", exc_info=True)
             msg = f"ĐT: {clean_partial}" if clean_partial else "⏹ ĐT đang nghe..."
+            if source != "pwa_typing":
+                self.audio_duck.acquire(
+                    "phone_stt",
+                    mode=self.config.audio_duck_mode,
+                    exclude_headphones=self.config.audio_duck_exclude_headphones,
+                )
             self._emit(
                 AppState.RECORDING,
                 message=msg,
                 live_caption=clean_partial,
             )
         elif phone_state == "processing":
+            self.audio_duck.release("phone_stt")
             with self._lock:
                 if self._active_capture_source != "pc":
                     self._state = AppState.TRANSCRIBING
@@ -1945,6 +1960,9 @@ class DesktopCompanionController:
         elif phone_state == "error":
             err_msg = error.strip() or "Lỗi Mic ĐT"
             self.live_typer.reset()
+            self.audio_duck.release("phone_audio")
+            self.audio_duck.release("phone_stt")
+            self.audio_duck.release_handoff()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
@@ -1957,6 +1975,9 @@ class DesktopCompanionController:
         else:
             # "idle"
             self.live_typer.reset()
+            self.audio_duck.release("phone_audio")
+            self.audio_duck.release("phone_stt")
+            self.audio_duck.release_handoff()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
@@ -2084,6 +2105,8 @@ class DesktopCompanionController:
         try:
             wav_bytes = self.recorder.stop()
         except Exception as exc:
+            # Release BEFORE emitting ERROR so Pill receives audio_ducked=False.
+            self.audio_duck.release("pc")
             logger.exception("Failed to stop audio recorder")
             with self._lock:
                 self._state = AppState.ERROR
@@ -2093,7 +2116,7 @@ class DesktopCompanionController:
                 self._idle_event.set()
             self._emit(AppState.ERROR, message="Stop mic error", error=str(exc))
             return AppState.ERROR.value
-        finally:
+        else:
             # Restore PC audio strictly AFTER recorder.stop() finishes capturing.
             self.audio_duck.release("pc")
 
@@ -2330,6 +2353,8 @@ class DesktopCompanionController:
         if was_phone:
             self._phone_session.send_command("cancel_voice", language=language)
             self.audio_duck.release("phone_audio")
+            self.audio_duck.release("phone_stt")
+            self.audio_duck.release_handoff()
         else:
             try:
                 self.recorder.cancel()

@@ -1004,7 +1004,7 @@ nav button.active {{
     if (text === lastPartialSent || (now - lastPartialSentAt) < 150) return;
     lastPartialSent = text;
     lastPartialSentAt = now;
-    api("/phone/status", "POST", {{ state: "listening", partial_text: text }}).catch(() => {{}});
+    api("/phone/status", "POST", {{ state: "listening", partial_text: text, source: "pwa_typing" }}).catch(() => {{}});
   }}
 
   async function commitCurrentInput() {{

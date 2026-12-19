@@ -224,3 +224,185 @@ def test_crash_recovery_restores_matching_muted_state(tmp_path: Path) -> None:
     assert mgr.recover_stale_state() is True
     assert backend.muted is False
     assert not state_file.exists()
+
+
+def test_propvariant_size_is_24_bytes_on_x64() -> None:
+    import ctypes
+    from pockethid_desktop.audio_duck import _PROPVARIANT
+
+    assert ctypes.sizeof(_PROPVARIANT) == 24
+
+
+def test_acquire_aborts_if_state_file_cannot_be_written(tmp_path: Path) -> None:
+    # Passing a directory as state_path forces os.replace/write to fail.
+    bad_path = tmp_path / "is_a_dir"
+    bad_path.mkdir()
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    mgr = AudioDuckManager(backend=backend, state_path=bad_path)
+
+    assert mgr.acquire("pc", mode="mute") is False
+    assert backend.muted is False
+    assert backend.mute_calls == []
+    assert mgr.is_active is False
+
+
+def test_crash_recovery_skips_unmute_when_volume_changed_to_95_percent(tmp_path: Path) -> None:
+    state_file = tmp_path / "duck.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "endpoint_id": "spk-1",
+                "prev_muted": False,
+                "prev_volume": 0.40,
+                "applied_mode": "mute",
+                "applied_muted": True,
+                "applied_volume": 0.40,
+            }
+        ),
+        encoding="utf-8",
+    )
+    backend = FakeEndpointBackend(endpoint_id="spk-1", muted=True, volume=0.95)
+    mgr = AudioDuckManager(backend=backend, state_path=state_file)
+
+    assert mgr.recover_stale_state() is False
+    assert backend.muted is True  # Must NOT blast speakers at 95%!
+    assert not state_file.exists()
+
+
+def test_recovery_keeps_state_file_when_snapshot_or_restore_fails(tmp_path: Path) -> None:
+    class FlakyBackend(FakeEndpointBackend):
+        def __init__(self) -> None:
+            super().__init__(endpoint_id="spk-1", muted=True, volume=0.70)
+            self.fail_snapshot = True
+            self.fail_restore = False
+
+        def get_snapshot(self):
+            if self.fail_snapshot:
+                return None
+            return super().get_snapshot()
+
+        def set_mute(self, muted: bool) -> bool:
+            if self.fail_restore:
+                return False
+            return super().set_mute(muted)
+
+    state_file = tmp_path / "duck.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "endpoint_id": "spk-1",
+                "prev_muted": False,
+                "prev_volume": 0.70,
+                "applied_mode": "mute",
+                "applied_muted": True,
+                "applied_volume": 0.70,
+            }
+        ),
+        encoding="utf-8",
+    )
+    backend = FlakyBackend()
+    mgr = AudioDuckManager(backend=backend, state_path=state_file)
+
+    # 1. Endpoint unreadable -> keep recovery file
+    assert mgr.recover_stale_state() is False
+    assert state_file.exists()
+
+    # 2. Restore call fails -> keep recovery file
+    backend.fail_snapshot = False
+    backend.fail_restore = True
+    assert mgr.recover_stale_state() is False
+    assert state_file.exists()
+
+    # 3. Retry succeeds -> restores and removes file
+    backend.fail_restore = False
+    assert mgr.recover_stale_state() is True
+    assert backend.muted is False
+    assert not state_file.exists()
+
+
+def test_handoff_lease_prevents_blip_between_audio_end_and_mic_busy(tmp_path: Path) -> None:
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    mgr = AudioDuckManager(backend=backend, state_path=tmp_path / "duck.json")
+
+    assert mgr.acquire("phone_audio", mode="mute") is True
+    # audio_end(commit=False) holds handoff lease before releasing phone_audio
+    mgr.hold_handoff(timeout_s=2.0)
+    assert mgr.release("phone_audio") is False
+    assert backend.muted is True
+    assert backend.mute_calls == [True]
+
+    # mic_busy fallback acquires pc and clears handoff -> zero unmute blip
+    assert mgr.acquire("pc", mode="mute") is True
+    assert mgr.release_handoff() is False
+    assert backend.muted is True
+    assert backend.mute_calls == [True]
+
+    # Finally pc ends -> single clean restore
+    assert mgr.release("pc") is True
+    assert backend.muted is False
+    assert backend.mute_calls == [True, False]
+
+
+def test_controller_pwa_typing_does_not_duck_but_android_stt_does(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    from pockethid_desktop.app import DesktopCompanionController
+    from pockethid_desktop.config import DesktopConfig
+
+    cfg = DesktopConfig(audio_duck_mode="mute")
+    stt = MagicMock()
+    stt.name = "mock"
+    stt.is_loaded = True
+    recorder = MagicMock()
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        stt_engine=stt,
+        recorder=recorder,
+        injector=MagicMock(),
+        config_path=tmp_path / "cfg.json",
+    )
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    ctrl.audio_duck = AudioDuckManager(backend=backend, state_path=tmp_path / "duck.json")
+
+    # iPhone PWA typing MUST NOT mute speakers
+    ctrl.update_phone_status("listening", partial_text="hello", source="pwa_typing")
+    assert backend.muted is False
+    assert backend.mute_calls == []
+
+    # Android STT listening DOES mute speakers, and error releases cleanly
+    ctrl.update_phone_status("listening", partial_text="xin chào")
+    assert backend.muted is True
+    ctrl.update_phone_status("error", error="mic failed")
+    assert backend.muted is False
+
+
+def test_recorder_stop_error_emits_audio_ducked_false(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    from pockethid_desktop.app import AppState, DesktopCompanionController
+    from pockethid_desktop.config import DesktopConfig
+
+    events = []
+    cfg = DesktopConfig(audio_duck_mode="mute", mic_source="pc")
+    stt = MagicMock()
+    stt.name = "mock"
+    stt.is_loaded = True
+    recorder = MagicMock()
+    recorder.stop.side_effect = RuntimeError("device lost")
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        stt_engine=stt,
+        recorder=recorder,
+        injector=MagicMock(),
+        on_state_change=events.append,
+        config_path=tmp_path / "cfg.json",
+    )
+    backend = FakeEndpointBackend(muted=False, volume=0.70)
+    ctrl.audio_duck = AudioDuckManager(backend=backend, state_path=tmp_path / "duck.json")
+
+    ctrl.start_recording()
+    assert backend.muted is True
+    ctrl.stop_recording()
+    assert backend.muted is False
+    error_events = [e for e in events if e.state == AppState.ERROR]
+    assert error_events
+    assert error_events[-1].audio_ducked is False
+
