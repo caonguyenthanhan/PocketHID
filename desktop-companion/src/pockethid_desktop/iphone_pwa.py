@@ -974,8 +974,8 @@ nav button.active {{
   }}
 
   function setMode(nextMode) {{
-    clearTimeout(pauseTimer);
-    pauseTimer = null;
+    if (isSending) return;
+    clearPauseTimer();
     mode = nextMode;
     if (mode === "agent") {{
       modeDictBtn.className = "";

@@ -418,7 +418,7 @@ fun MainScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .pocketClickable(
-                                        onClickLabel = PocketStrings.bannerUpdateAvailable(lang, availableRelease.tagName)
+                                        onClickLabel = PocketStrings.bannerUpdateAvailable(lang, "v${availableRelease.version}")
                                     ) {
                                         showSettingsScreen = true
                                     }
@@ -433,7 +433,7 @@ fun MainScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = PocketStrings.bannerUpdateAvailable(lang, availableRelease.tagName),
+                                    text = PocketStrings.bannerUpdateAvailable(lang, "v${availableRelease.version}"),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = TextPrimary,

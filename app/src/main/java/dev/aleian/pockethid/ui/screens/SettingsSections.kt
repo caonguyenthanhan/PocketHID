@@ -1583,36 +1583,18 @@ fun DiagnosticsSummarySection(hostName: String, language: AppLanguage = AppLangu
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(SurfaceContainerLow)
+            .border(1.dp, DarkBorder, RoundedCornerShape(12.dp))
             .padding(12.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("HARDWARE CONFIG SYNC HASH", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
-                Text("CRC-32: #4A92F1", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = PrimaryBlue, fontWeight = FontWeight.Bold)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(SurfaceRaised)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .height(4.dp)
-                        .background(PrimaryBlue)
-                )
-            }
-            Text(
-                text = if (language == AppLanguage.VIETNAMESE) "Các thông số này được lưu riêng biệt cho Host: $hostName" else "These settings are saved specifically for Host: $hostName",
-                fontSize = 10.sp,
-                color = TextSecondary
-            )
-        }
+        Text(
+            text = if (language == AppLanguage.VIETNAMESE) {
+                "Cấu hình được lưu riêng cho $hostName."
+            } else {
+                "Settings are saved separately for $hostName."
+            },
+            fontSize = 12.sp,
+            color = TextSecondary
+        )
     }
 }
 
@@ -2286,7 +2268,7 @@ fun AppUpdateSettingsSection(
 
                 is UpdateUiState.Available -> {
                     Text(
-                        text = PocketStrings.settingsUpdateAvailable(language, current.release.tagName),
+                        text = PocketStrings.settingsUpdateAvailable(language, "v${current.release.version}"),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = PrimaryBlue
@@ -2347,7 +2329,7 @@ fun AppUpdateSettingsSection(
 
                 is UpdateUiState.ReadyToInstall -> {
                     Text(
-                        text = PocketStrings.settingsUpdateAvailable(language, current.release.tagName),
+                        text = PocketStrings.settingsUpdateAvailable(language, "v${current.release.version}"),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = StatusConnected
