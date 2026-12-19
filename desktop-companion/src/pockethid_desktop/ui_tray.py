@@ -676,7 +676,7 @@ class FloatingMicPill:
         )
         self._hide_btn.bind("<ButtonPress-1>", self._on_hide_click)
 
-        # 4. Right-click Context Menu bound across the entire pill
+        # 4. Right-click Context Menu (slim core + "Công cụ khác ▸" submenu)
         self._context_menu = tk.Menu(
             self.root,
             tearoff=0,
@@ -687,7 +687,7 @@ class FloatingMicPill:
             bd=0,
         )
         self._context_menu.add_command(
-            label=f"🎙 Bật/Tắt Ghi Âm ({self._hotkey_label})",
+            label=f"🎙 Bật/Tắt Ghi âm ({self._hotkey_label})",
             command=self._on_click_toggle,
         )
         self._context_menu.add_command(
@@ -698,34 +698,49 @@ class FloatingMicPill:
             label="📱 Đổi nhanh Mic (ĐT ↔ PC)",
             command=self._invoke_switch_source,
         )
+        self._context_menu.add_separator()
         self._context_menu.add_command(
-            label="📋 Chép câu vừa nói (Gần nhất)",
+            label="📋 Chép câu vừa nói",
             command=self._invoke_copy_latest,
         )
         self._context_menu.add_command(
-            label="🕘 Lịch sử 30 câu gần đây",
+            label="🕘 Lịch sử (30 câu)",
             command=self._invoke_history,
         )
         self._context_menu.add_separator()
         self._context_menu.add_command(
-            label="📷 Mã QR & Cài đặt",
+            label="⚙ Trung tâm Cài đặt",
             command=self._invoke_settings,
         )
-        self._context_menu.add_command(
+        self._tools_submenu = tk.Menu(
+            self._context_menu,
+            tearoff=0,
+            bg="#27272A",
+            fg="#F4F4F5",
+            activebackground="#3B82F6",
+            activeforeground="#FFFFFF",
+            bd=0,
+        )
+        self._tools_submenu.add_command(
             label="📖 Từ điển & Ngữ cảnh",
             command=self._invoke_glossary,
         )
-        self._context_menu.add_command(
-            label="📊 Thống kê RAM, Pin & Giá trị",
+        self._tools_submenu.add_command(
+            label="📊 Thống kê chi tiết",
             command=self._invoke_stats,
         )
-        self._context_menu.add_command(
+        self._tools_submenu.add_command(
             label="📄 Mở file Log",
             command=self._invoke_open_log,
         )
-        self._context_menu.add_command(
-            label="— Ẩn xuống khay hệ thống",
+        self._tools_submenu.add_separator()
+        self._tools_submenu.add_command(
+            label="— Ẩn xuống khay",
             command=self._invoke_hide,
+        )
+        self._context_menu.add_cascade(
+            label="Công cụ khác",
+            menu=self._tools_submenu,
         )
         self._context_menu.add_separator()
         self._context_menu.add_command(
@@ -1241,7 +1256,9 @@ class FloatingMicPill:
 
 
 class PairingSettingsDialog:
-    """Modern dark 2-column Settings & QR Phone Pairing dialog (``Toplevel``)."""
+    """Compact dark 4-tab Control Center Hub (``Toplevel``)."""
+
+    _TAB_KEYS = ("connect", "voice", "glossary", "system")
 
     def __init__(
         self,
@@ -1258,6 +1275,8 @@ class PairingSettingsDialog:
         on_quit_app: Callable[[], None] | None = None,
         on_open_stats: Callable[[], None] | None = None,
         on_open_glossary: Callable[[], None] | None = None,
+        on_open_history: Callable[[], None] | None = None,
+        initial_tab: str = "connect",
     ) -> None:
         import tkinter as tk
         from tkinter import ttk
@@ -1275,11 +1294,13 @@ class PairingSettingsDialog:
         self._on_quit_app = on_quit_app
         self._on_open_stats = on_open_stats
         self._on_open_glossary = on_open_glossary
+        self._on_open_history = on_open_history
         self._closed = False
         self._refresh_after_id: str | None = None
         self._qr_photo: Any = None
         self._last_qr_uri: str = ""
         self._qr_mode: str = "android"  # "android" | "iphone"
+        self._active_tab: str = "connect"
 
         token = controller.config.ensure_lan_token()
         save_config(controller.config, config_path=config_path)
@@ -1296,54 +1317,114 @@ class PairingSettingsDialog:
 
         win = tk.Toplevel(parent)
         self.window = win
-        win.title(f"Mã QR & Cài đặt — PocketHID Desktop v{__version__}")
+        win.title(f"Trung tâm Cài đặt — PocketHID Desktop v{__version__}")
         _apply_window_icon(win)
         win.configure(bg=bg)
         win.resizable(False, False)
         win.attributes("-topmost", True)
         win.protocol("WM_DELETE_WINDOW", self.close)
 
-        container = tk.Frame(win, bg=bg, padx=14, pady=12)
+        container = tk.Frame(win, bg=bg, padx=14, pady=10)
         container.pack(fill=tk.BOTH, expand=True)
 
-        # Header
+        # ------------------------------------------------------------------
+        # HEADER: Title + live connection status pill
+        # ------------------------------------------------------------------
         header = tk.Frame(container, bg=bg)
-        header.pack(fill=tk.X, pady=(0, 10))
+        header.pack(fill=tk.X, pady=(0, 8))
+
+        title_col = tk.Frame(header, bg=bg)
+        title_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
         tk.Label(
-            header,
-            text="PocketHID Desktop — Mã QR Ghép Đôi & Cài Đặt",
+            title_col,
+            text="PocketHID Desktop",
             bg=bg,
             fg=fg,
             font=("Segoe UI", 12, "bold"),
             anchor="w",
         ).pack(fill=tk.X)
         tk.Label(
-            header,
+            title_col,
             text=(
-                f"Phiên bản {__version__}  •  Phím tắt toàn cục: "
-                f"{controller.config.hotkey}"
+                f"v{__version__}  •  Ghi âm: {controller.config.hotkey}  •  "
+                f"Agent: {controller.config.agent_hotkey}"
             ),
             bg=bg,
             fg=muted,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             anchor="w",
-        ).pack(fill=tk.X, pady=(2, 0))
+        ).pack(fill=tk.X, pady=(1, 0))
 
-        # Main 2-column body (compact height — fits 1366x768 & 1920x1080 comfortably)
-        body = tk.Frame(container, bg=bg)
-        body.pack(fill=tk.BOTH, expand=True)
+        self._header_status_var = tk.StringVar(value="⚪ Chờ ĐT")
+        self._header_status_pill = tk.Label(
+            header,
+            textvariable=self._header_status_var,
+            bg="#27272A",
+            fg="#E4E4E7",
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=4,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        self._header_status_pill.pack(side=tk.RIGHT, anchor="center")
 
-        left_col = tk.Frame(body, bg=bg)
-        left_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+        # ------------------------------------------------------------------
+        # 4-TAB SEGMENTED BAR
+        # ------------------------------------------------------------------
+        tab_bar = tk.Frame(
+            container,
+            bg="#111114",
+            padx=3,
+            pady=3,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        tab_bar.pack(fill=tk.X, pady=(0, 10))
+        self._tab_buttons: dict[str, Any] = {}
+        tab_defs = (
+            ("connect", "🔗 Kết nối"),
+            ("voice", "🎙 Giọng nói & AI"),
+            ("glossary", "📖 Từ điển"),
+            ("system", "📊 Hệ thống"),
+        )
+        for col_idx, (tab_key, tab_label) in enumerate(tab_defs):
+            tab_bar.grid_columnconfigure(col_idx, weight=1, uniform="hub_tab")
+            btn = tk.Button(
+                tab_bar,
+                text=tab_label,
+                command=lambda k=tab_key: self.set_tab(k),
+                bg="#111114",
+                fg=muted,
+                activebackground="#3F3F46",
+                activeforeground="#FFFFFF",
+                relief=tk.FLAT,
+                bd=0,
+                font=("Segoe UI", 9, "bold"),
+                pady=5,
+                cursor="hand2",
+            )
+            btn.grid(row=0, column=col_idx, sticky="ew", padx=1)
+            self._tab_buttons[tab_key] = btn
 
-        right_col = tk.Frame(body, bg=bg)
-        right_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 0))
+        # Stacked content host (zero resize jitter when switching tabs)
+        self._tab_host = tk.Frame(container, bg=bg)
+        self._tab_host.pack(fill=tk.BOTH, expand=True)
+        self._tab_host.grid_rowconfigure(0, weight=1)
+        self._tab_host.grid_columnconfigure(0, weight=1)
+
+        self._tab_frames: dict[str, Any] = {}
+        for tab_key in self._TAB_KEYS:
+            frame = tk.Frame(self._tab_host, bg=bg)
+            frame.grid(row=0, column=0, sticky="nsew")
+            self._tab_frames[tab_key] = frame
 
         # ==================================================================
-        # LEFT COLUMN: QR Code Sync Card + BT/LAN live connection info
+        # TAB 1: 🔗 KẾT NỐI (QR Android / iPhone Safari PWA + BT & LAN)
         # ==================================================================
+        connect_tab = self._tab_frames["connect"]
         qr_card = tk.Frame(
-            left_col,
+            connect_tab,
             bg=card,
             padx=12,
             pady=10,
@@ -1352,17 +1433,14 @@ class PairingSettingsDialog:
         )
         qr_card.pack(fill=tk.BOTH, expand=True)
 
-        tk.Label(
-            qr_card,
-            text="📷 Quét QR ghép đôi (Android App hoặc iPhone Safari 0đ)",
-            bg=card,
-            fg="#38BDF8",
-            font=("Segoe UI", 9, "bold"),
-            anchor="w",
-        ).pack(fill=tk.X, pady=(0, 6))
+        conn_split = tk.Frame(qr_card, bg=card)
+        conn_split.pack(fill=tk.BOTH, expand=True)
 
-        # 2-Tab QR Switcher: Android App vs iPhone Safari PWA
-        qr_tabs = tk.Frame(qr_card, bg=bg, padx=2, pady=2)
+        conn_left = tk.Frame(conn_split, bg=card)
+        conn_left.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 14))
+
+        # Android / iPhone QR Switcher
+        qr_tabs = tk.Frame(conn_left, bg=bg, padx=2, pady=2)
         qr_tabs.pack(fill=tk.X, pady=(0, 6))
         self._qr_tab_android = tk.Button(
             qr_tabs,
@@ -1374,13 +1452,14 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 8, "bold"),
+            padx=8,
             pady=3,
             cursor="hand2",
         )
         self._qr_tab_android.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 2))
         self._qr_tab_iphone = tk.Button(
             qr_tabs,
-            text="🍎 iPhone (Safari PWA)",
+            text="🍎 iPhone (PWA)",
             command=lambda: self._set_qr_mode("iphone"),
             bg=card,
             fg=muted,
@@ -1388,16 +1467,14 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 8, "bold"),
+            padx=8,
             pady=3,
             cursor="hand2",
         )
         self._qr_tab_iphone.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(2, 0))
 
-        # Crisp white padded tile holding 164x164px QR image (fits <= 660px cleanly)
-        qr_tile_wrap = tk.Frame(qr_card, bg=card)
-        qr_tile_wrap.pack(fill=tk.X, pady=(0, 5))
-        qr_tile = tk.Frame(qr_tile_wrap, bg="#FFFFFF", padx=6, pady=6)
-        qr_tile.pack(anchor="center")
+        qr_tile = tk.Frame(conn_left, bg="#FFFFFF", padx=6, pady=6)
+        qr_tile.pack(anchor="center", pady=(2, 6))
         self._qr_label = tk.Label(qr_tile, bg="#FFFFFF", bd=0)
         self._qr_label.pack()
 
@@ -1405,77 +1482,109 @@ class PairingSettingsDialog:
             value="Mở PocketHID Android → Quét mã QR ghép đôi"
         )
         tk.Label(
-            qr_card,
+            conn_left,
             textvariable=self._qr_hint_var,
             bg=card,
             fg="#93C5FD",
             font=("Segoe UI", 8),
+            anchor="center",
+            wraplength=205,
+            justify=tk.CENTER,
+        ).pack(fill=tk.X)
+
+        conn_right = tk.Frame(conn_split, bg=card)
+        conn_right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            conn_right,
+            text="Trạng thái kết nối",
+            bg=card,
+            fg="#38BDF8",
+            font=("Segoe UI", 9, "bold"),
             anchor="w",
-            wraplength=325,
-            justify=tk.LEFT,
         ).pack(fill=tk.X, pady=(0, 4))
 
-        # Bluetooth Direct status & Live Phone Connected status
         self._bt_bridge_var = tk.StringVar()
         self._bt_bridge_label = tk.Label(
-            qr_card,
+            conn_right,
             textvariable=self._bt_bridge_var,
             bg=card,
             fg="#4ADE80",
             font=("Segoe UI", 9, "bold"),
             anchor="w",
-            wraplength=325,
+            wraplength=360,
             justify=tk.LEFT,
         )
-        self._bt_bridge_label.pack(fill=tk.X, pady=(0, 2))
+        self._bt_bridge_label.pack(fill=tk.X, pady=(0, 3))
 
         self._phone_status_var = tk.StringVar()
         self._phone_status_label = tk.Label(
-            qr_card,
+            conn_right,
             textvariable=self._phone_status_var,
             bg=card,
             fg=fg,
             font=("Segoe UI", 9, "bold"),
             anchor="w",
-            wraplength=325,
+            wraplength=360,
             justify=tk.LEFT,
         )
-        self._phone_status_label.pack(fill=tk.X, pady=(0, 6))
+        self._phone_status_label.pack(fill=tk.X, pady=(0, 4))
 
-        # PC Name + BT MAC summary
         pc_meta = (
             f"PC: {self._pc_name}  •  BT: {self._bt_mac}"
             if self._bt_mac
             else f"PC: {self._pc_name}"
         )
         tk.Label(
-            qr_card,
+            conn_right,
             text=pc_meta,
             bg=card,
             fg="#CBD5E1",
             font=("Consolas", 8),
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 6))
+        ).pack(fill=tk.X, pady=(0, 8))
 
-        # Divider inside QR card before LAN fallback details
-        tk.Frame(qr_card, bg=border, height=1).pack(fill=tk.X, pady=(0, 6))
+        tk.Frame(conn_right, bg=border, height=1).pack(fill=tk.X, pady=(0, 8))
 
-        # Wi-Fi LAN IP / Port row
+        tk.Label(
+            conn_right,
+            text="Wi-Fi LAN (iPhone Safari PWA & Android dự phòng)",
+            bg=card,
+            fg="#93C5FD",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+
+        self._lan_var = tk.BooleanVar(value=is_lan_running())
+        tk.Checkbutton(
+            conn_right,
+            text="Bật LAN Bridge (Wi-Fi cùng mạng)",
+            variable=self._lan_var,
+            command=self._handle_toggle_lan,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 9),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X, pady=(0, 4))
+
         self._ip_var = tk.StringVar(value=lan_ip)
         self._ip_port_var = tk.StringVar(
             value=f"Wi-Fi LAN: {lan_ip}:{controller.config.lan_port}"
         )
         tk.Label(
-            qr_card,
+            conn_right,
             textvariable=self._ip_port_var,
             bg=card,
-            fg="#93C5FD",
+            fg="#CBD5E1",
             font=("Consolas", 9, "bold"),
             anchor="w",
         ).pack(fill=tk.X, pady=(0, 4))
 
-        # Token readonly entry
-        tok_row = tk.Frame(qr_card, bg=card)
+        tok_row = tk.Frame(conn_right, bg=card)
         tok_row.pack(fill=tk.X, pady=(0, 8))
         tk.Label(
             tok_row,
@@ -1494,17 +1603,16 @@ class PairingSettingsDialog:
             fg="#FDE047",
             relief=tk.FLAT,
             font=("Consolas", 8),
-            width=34,
+            width=30,
         )
-        tok_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=2)
+        tok_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=3)
 
-        # Action buttons row: Rotate QR & Token / Copy IP / Copy Token
-        qr_btns = tk.Frame(qr_card, bg=card)
+        qr_btns = tk.Frame(conn_right, bg=card)
         qr_btns.pack(fill=tk.X)
 
         self._rotate_btn = tk.Button(
             qr_btns,
-            text="Làm mới QR & Token",
+            text="↻ Làm mới QR",
             command=self._rotate_token_and_qr,
             bg="#0284C7",
             fg="#FFFFFF",
@@ -1512,7 +1620,7 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
+            padx=9,
             pady=4,
             cursor="hand2",
         )
@@ -1528,7 +1636,7 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
+            padx=9,
             pady=4,
             cursor="hand2",
         )
@@ -1536,7 +1644,7 @@ class PairingSettingsDialog:
 
         self._copy_tok_btn = tk.Button(
             qr_btns,
-            text="Sao chép Token",
+            text="Chép Token",
             command=self._copy_token,
             bg="#22C55E",
             fg="#052E16",
@@ -1544,27 +1652,29 @@ class PairingSettingsDialog:
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
             font=("Segoe UI", 8, "bold"),
-            padx=8,
+            padx=9,
             pady=4,
             cursor="hand2",
         )
         self._copy_tok_btn.pack(side=tk.LEFT)
 
         # ==================================================================
-        # RIGHT COLUMN: Mic Source, Language, PC STT Model/Mic, Toggles, Guide
+        # TAB 2: 🎙 GIỌNG NÓI & AI
         # ==================================================================
-        opts_row = tk.Frame(right_col, bg=bg)
-        opts_row.pack(fill=tk.X, pady=(0, 8))
+        voice_tab = self._tab_frames["voice"]
+
+        opts_row = tk.Frame(voice_tab, bg=bg)
+        opts_row.pack(fill=tk.X, pady=(0, 7))
 
         mic_card = tk.Frame(
             opts_row,
             bg=card,
             padx=10,
-            pady=8,
+            pady=6,
             highlightbackground=border,
             highlightthickness=1,
         )
-        mic_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 5))
+        mic_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 4))
         tk.Label(
             mic_card,
             text="Nguồn Mic (1-Tay)",
@@ -1572,7 +1682,7 @@ class PairingSettingsDialog:
             fg=fg,
             font=("Segoe UI", 9, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 4))
+        ).pack(fill=tk.X, pady=(0, 2))
         self._mic_var = tk.StringVar(value=controller.config.mic_source)
         for label_text, value in (
             ("Tự động (Ưu tiên ĐT)", "auto"),
@@ -1590,7 +1700,7 @@ class PairingSettingsDialog:
                 activebackground=card,
                 activeforeground=fg,
                 selectcolor=bg,
-                font=("Segoe UI", 9),
+                font=("Segoe UI", 8),
                 anchor="w",
                 cursor="hand2",
             ).pack(fill=tk.X)
@@ -1599,11 +1709,11 @@ class PairingSettingsDialog:
             opts_row,
             bg=card,
             padx=10,
-            pady=8,
+            pady=6,
             highlightbackground=border,
             highlightthickness=1,
         )
-        lang_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(5, 0))
+        lang_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0))
         tk.Label(
             lang_card,
             text="Ngôn ngữ nhận diện",
@@ -1611,7 +1721,7 @@ class PairingSettingsDialog:
             fg=fg,
             font=("Segoe UI", 9, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 4))
+        ).pack(fill=tk.X, pady=(0, 2))
         self._lang_var = tk.StringVar(value=controller.config.language)
         for label_text, value in (
             ("Tiếng Việt (vi)", "vi"),
@@ -1629,38 +1739,105 @@ class PairingSettingsDialog:
                 activebackground=card,
                 activeforeground=fg,
                 selectcolor=bg,
-                font=("Segoe UI", 9),
+                font=("Segoe UI", 8),
                 anchor="w",
                 cursor="hand2",
             ).pack(fill=tk.X)
 
-        # PC STT Model & Input Microphone card
-        pc_card = tk.Frame(
-            right_col,
+        # Inline Live-Type / Punctuation / Trailing Space toggles
+        toggles_card = tk.Frame(
+            voice_tab,
             bg=card,
             padx=10,
-            pady=8,
+            pady=5,
             highlightbackground=border,
             highlightthickness=1,
         )
-        pc_card.pack(fill=tk.X, pady=(0, 8))
+        toggles_card.pack(fill=tk.X, pady=(0, 7))
+
+        self._live_type_var = tk.BooleanVar(
+            value=controller.config.live_type_enabled
+        )
+        tk.Checkbutton(
+            toggles_card,
+            text="⚡ Live-Type ngay tại con trỏ chuột (nói tới đâu chữ hiện tới đó)",
+            variable=self._live_type_var,
+            command=self._handle_live_type_toggle,
+            bg=card,
+            fg="#38BDF8",
+            activebackground=card,
+            activeforeground="#FFFFFF",
+            selectcolor=bg,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
+
+        toggles_row2 = tk.Frame(toggles_card, bg=card)
+        toggles_row2.pack(fill=tk.X)
+        self._inline_punct_var = tk.BooleanVar(
+            value=controller.config.inline_voice_punctuation
+        )
+        tk.Checkbutton(
+            toggles_row2,
+            text="Dấu câu & xuống hàng giọng nói",
+            variable=self._inline_punct_var,
+            command=self._handle_inline_punct_toggle,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 8),
+            anchor="w",
+            cursor="hand2",
+        ).pack(side=tk.LEFT, padx=(0, 14))
+
+        self._trailing_space_var = tk.BooleanVar(
+            value=controller.config.append_trailing_space
+        )
+        tk.Checkbutton(
+            toggles_row2,
+            text="Thêm dấu cách cuối câu",
+            variable=self._trailing_space_var,
+            command=self._handle_trailing_space_toggle,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 8),
+            anchor="w",
+            cursor="hand2",
+        ).pack(side=tk.LEFT)
+
+        # PC STT Card
+        pc_card = tk.Frame(
+            voice_tab,
+            bg=card,
+            padx=10,
+            pady=6,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        pc_card.pack(fill=tk.X, pady=(0, 7))
         tk.Label(
             pc_card,
-            text="Micro & Model STT PC (PhoWhisper Tiếng Việt / Whisper)",
+            text="Micro & STT PC (PhoWhisper Tiếng Việt / Whisper)",
             bg=card,
             fg="#C4B5FD",
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 8, "bold"),
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 6))
+        ).pack(fill=tk.X, pady=(0, 4))
 
         model_row = tk.Frame(pc_card, bg=card)
-        model_row.pack(fill=tk.X, pady=(0, 6))
+        model_row.pack(fill=tk.X, pady=(0, 4))
         tk.Label(
             model_row,
             text="Model STT PC:",
             bg=card,
             fg=muted,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             width=12,
             anchor="w",
         ).pack(side=tk.LEFT)
@@ -1678,19 +1855,19 @@ class PairingSettingsDialog:
             textvariable=self._model_var,
             values=model_values,
             state="readonly",
-            width=36,
+            width=40,
         )
         self._model_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._model_combo.bind("<<ComboboxSelected>>", self._handle_model_change)
 
         dev_row = tk.Frame(pc_card, bg=card)
-        dev_row.pack(fill=tk.X)
+        dev_row.pack(fill=tk.X, pady=(0, 4))
         tk.Label(
             dev_row,
             text="Micro PC:",
             bg=card,
             fg=muted,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             width=12,
             anchor="w",
         ).pack(side=tk.LEFT)
@@ -1699,7 +1876,7 @@ class PairingSettingsDialog:
             dev_row,
             textvariable=self._device_var,
             state="readonly",
-            width=28,
+            width=36,
         )
         self._device_combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
         self._device_combo.bind("<<ComboboxSelected>>", self._handle_device_change)
@@ -1712,8 +1889,8 @@ class PairingSettingsDialog:
             activebackground="#52525B",
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
-            font=("Segoe UI", 9, "bold"),
-            padx=6,
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
             pady=0,
             cursor="hand2",
         )
@@ -1721,7 +1898,7 @@ class PairingSettingsDialog:
         self._populate_audio_devices()
 
         prompt_row = tk.Frame(pc_card, bg=card)
-        prompt_row.pack(fill=tk.X, pady=(6, 0))
+        prompt_row.pack(fill=tk.X)
         tk.Label(
             prompt_row,
             text="Từ vựng VI+EN:",
@@ -1745,22 +1922,22 @@ class PairingSettingsDialog:
         self._prompt_entry.bind("<FocusOut>", self._handle_prompt_save)
         self._prompt_entry.bind("<Return>", self._handle_prompt_save)
 
-        # Tiny AI Post-Editor Card (Offline CTranslate2 Qwen2.5)
+        # Tiny AI Post-Editor Card
         ai_card = tk.Frame(
-            right_col,
+            voice_tab,
             bg=card,
             padx=10,
             pady=6,
             highlightbackground=border,
             highlightthickness=1,
         )
-        ai_card.pack(fill=tk.X, pady=(0, 6))
+        ai_card.pack(fill=tk.X)
         tk.Label(
             ai_card,
-            text="✨ Tiny AI Biên soạn & Ngắt dòng (Offline — xử lý cả ĐT + PC)",
+            text="✨ Tiny AI Biên soạn & Agent Fallback (Offline — ĐT + PC)",
             bg=card,
             fg="#34D399",
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 8, "bold"),
             anchor="w",
         ).pack(fill=tk.X, pady=(0, 4))
 
@@ -1786,13 +1963,13 @@ class PairingSettingsDialog:
             textvariable=self._ai_mode_var,
             values=ai_mode_values,
             state="readonly",
-            width=36,
+            width=40,
         )
         self._ai_mode_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._ai_mode_combo.bind("<<ComboboxSelected>>", self._handle_ai_mode_change)
 
         ai_model_row = tk.Frame(ai_card, bg=card)
-        ai_model_row.pack(fill=tk.X)
+        ai_model_row.pack(fill=tk.X, pady=(0, 2))
         tk.Label(
             ai_model_row,
             text="Model Tiny AI:",
@@ -1816,7 +1993,7 @@ class PairingSettingsDialog:
             textvariable=self._ai_model_var,
             values=ai_model_values,
             state="readonly",
-            width=36,
+            width=40,
         )
         self._ai_model_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._ai_model_combo.bind("<<ComboboxSelected>>", self._handle_ai_model_change)
@@ -1826,7 +2003,7 @@ class PairingSettingsDialog:
         )
         tk.Checkbutton(
             ai_card,
-            text=f"⚡ AI Control / Agent ({controller.config.agent_hotkey}): dùng Tiny AI khi lệnh phức tạp",
+            text=f"⚡ Agent AI fallback ({controller.config.agent_hotkey}): dùng Tiny AI khi lệnh phức tạp",
             variable=self._agent_ai_var,
             command=self._handle_agent_ai_toggle,
             bg=card,
@@ -1837,95 +2014,366 @@ class PairingSettingsDialog:
             font=("Segoe UI", 8),
             anchor="w",
             cursor="hand2",
-        ).pack(fill=tk.X, pady=(3, 0))
+        ).pack(fill=tk.X)
 
-        # Quick Toggles Card (Inline Punctuation + Trailing Space + LAN Bridge)
-        toggles_card = tk.Frame(
-            right_col,
+        # ==================================================================
+        # TAB 3: 📖 TỪ ĐIỂN & NGỮ CẢNH (Embedded directly in Hub)
+        # ==================================================================
+        glossary_tab = self._tab_frames["glossary"]
+        g_state = controller.get_glossary_state()
+
+        g_toggle_card = tk.Frame(
+            glossary_tab,
             bg=card,
             padx=10,
-            pady=4,
+            pady=5,
             highlightbackground=border,
             highlightthickness=1,
         )
-        toggles_card.pack(fill=tk.X, pady=(0, 4))
+        g_toggle_card.pack(fill=tk.X, pady=(0, 6))
 
-        self._live_type_var = tk.BooleanVar(
-            value=controller.config.live_type_enabled
+        self._glossary_enabled_var = tk.BooleanVar(
+            value=bool(g_state.get("glossary_enabled", True))
         )
         tk.Checkbutton(
-            toggles_card,
-            text="⚡ Gõ trực tiếp ngay tại con trỏ chuột (Live-Type — nói tới đâu hiện chữ tới đó)",
-            variable=self._live_type_var,
-            command=self._handle_live_type_toggle,
+            g_toggle_card,
+            text="Tự động sửa từ nghe nhầm 0 ms (áp dụng ĐT & PC)",
+            variable=self._glossary_enabled_var,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 8),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
+
+        self._domain_enabled_var = tk.BooleanVar(
+            value=bool(g_state.get("domain_context_enabled", True))
+        )
+        tk.Checkbutton(
+            g_toggle_card,
+            text="Nhớ ngữ cảnh (Tên cửa sổ đang mở + 3 câu gần nhất + Keywords)",
+            variable=self._domain_enabled_var,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 8),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X)
+
+        kw_card = tk.Frame(
+            glossary_tab,
+            bg=card,
+            padx=10,
+            pady=6,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        kw_card.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(
+            kw_card,
+            text="Từ khóa chuyên ngành (cách nhau dấu phẩy):",
             bg=card,
             fg="#38BDF8",
-            activebackground=card,
-            activeforeground="#FFFFFF",
-            selectcolor=bg,
             font=("Segoe UI", 8, "bold"),
             anchor="w",
-            cursor="hand2",
-        ).pack(fill=tk.X)
-
-        self._inline_punct_var = tk.BooleanVar(
-            value=controller.config.inline_voice_punctuation
+        ).pack(fill=tk.X, pady=(0, 3))
+        self._kw_text = tk.Text(
+            kw_card,
+            height=2,
+            bg=bg,
+            fg=fg,
+            insertbackground=fg,
+            relief=tk.FLAT,
+            font=("Consolas", 9),
+            wrap=tk.WORD,
         )
-        tk.Checkbutton(
-            toggles_card,
-            text="Dấu câu & Xuống hàng giọng nói (phẩy, chấm, xuống hàng, gạch đầu dòng)",
-            variable=self._inline_punct_var,
-            command=self._handle_inline_punct_toggle,
-            bg=card,
-            fg=fg,
-            activebackground=card,
-            activeforeground=fg,
-            selectcolor=bg,
-            font=("Segoe UI", 8),
-            anchor="w",
-            cursor="hand2",
-        ).pack(fill=tk.X)
+        self._kw_text.pack(fill=tk.X)
+        self._kw_text.insert("1.0", ", ".join(g_state.get("user_keywords", [])))
 
-        self._trailing_space_var = tk.BooleanVar(
-            value=controller.config.append_trailing_space
+        al_card = tk.Frame(
+            glossary_tab,
+            bg=card,
+            padx=10,
+            pady=6,
+            highlightbackground=border,
+            highlightthickness=1,
         )
-        tk.Checkbutton(
-            toggles_card,
-            text="Thêm dấu cách cuối mỗi câu nói (tránh dính chữ)",
-            variable=self._trailing_space_var,
-            command=self._handle_trailing_space_toggle,
+        al_card.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+        tk.Label(
+            al_card,
+            text="Cặp sửa nhanh nghe nhầm = từ đúng (mỗi dòng 1 cặp):",
             bg=card,
-            fg=fg,
-            activebackground=card,
-            activeforeground=fg,
-            selectcolor=bg,
-            font=("Segoe UI", 8),
+            fg="#34D399",
+            font=("Segoe UI", 8, "bold"),
             anchor="w",
-            cursor="hand2",
-        ).pack(fill=tk.X)
+        ).pack(fill=tk.X, pady=(0, 3))
+        self._aliases_text = tk.Text(
+            al_card,
+            height=5,
+            bg=bg,
+            fg="#FDE68A",
+            insertbackground=fg,
+            relief=tk.FLAT,
+            font=("Consolas", 9),
+            wrap=tk.NONE,
+        )
+        self._aliases_text.pack(fill=tk.BOTH, expand=True)
+        aliases_dict = g_state.get("user_aliases", {})
+        if isinstance(aliases_dict, dict):
+            self._aliases_text.insert(
+                "1.0", "\n".join(f"{k} = {v}" for k, v in aliases_dict.items())
+            )
 
-        self._lan_var = tk.BooleanVar(value=is_lan_running())
-        tk.Checkbutton(
-            toggles_card,
-            text="Bật LAN Bridge (Wi-Fi cho iPhone Safari PWA & Android dự phòng)",
-            variable=self._lan_var,
-            command=self._handle_toggle_lan,
-            bg=card,
-            fg=fg,
-            activebackground=card,
-            activeforeground=fg,
-            selectcolor=bg,
-            font=("Segoe UI", 8),
-            anchor="w",
-            cursor="hand2",
-        ).pack(fill=tk.X)
-
-        # Concise 1-line quick guide so dialog stays compact (<= 660px) on 1366x768
-        guide_card = tk.Frame(
-            right_col,
+        self._glossary_ctx_var = tk.StringVar(value="")
+        ctx_card = tk.Frame(
+            glossary_tab,
             bg="#1E293B",
             padx=10,
             pady=4,
+            highlightbackground="#334155",
+            highlightthickness=1,
+        )
+        ctx_card.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(
+            ctx_card,
+            textvariable=self._glossary_ctx_var,
+            bg="#1E293B",
+            fg="#E2E8F0",
+            font=("Segoe UI", 8),
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=600,
+        ).pack(fill=tk.X)
+
+        g_btns = tk.Frame(glossary_tab, bg=bg)
+        g_btns.pack(fill=tk.X)
+        self._glossary_save_btn = tk.Button(
+            g_btns,
+            text="💾 Lưu & Đồng bộ ĐT↔PC",
+            command=self._handle_glossary_save,
+            bg="#22C55E",
+            fg="#052E16",
+            activebackground="#16A34A",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        )
+        self._glossary_save_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self._glossary_reset_btn = tk.Button(
+            g_btns,
+            text="↺ Khôi phục mặc định",
+            command=self._handle_glossary_restore_defaults,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8),
+            padx=9,
+            pady=4,
+            cursor="hand2",
+        )
+        self._glossary_reset_btn.pack(side=tk.LEFT)
+        self._refresh_glossary_preview(g_state)
+
+        # ==================================================================
+        # TAB 4: 📊 HỆ THỐNG (RAM/Pin + ROI summary + Windows Startup)
+        # ==================================================================
+        system_tab = self._tab_frames["system"]
+
+        hw_row = tk.Frame(system_tab, bg=bg)
+        hw_row.pack(fill=tk.X, pady=(0, 8))
+
+        lap_card = tk.Frame(
+            hw_row,
+            bg=card,
+            padx=10,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        lap_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 4))
+        tk.Label(
+            lap_card,
+            text="💻 Laptop (PC Companion)",
+            bg=card,
+            fg="#38BDF8",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._sys_laptop_var = tk.StringVar(value="Đang đo...")
+        tk.Label(
+            lap_card,
+            textvariable=self._sys_laptop_var,
+            bg=card,
+            fg=fg,
+            font=("Consolas", 8),
+            justify=tk.LEFT,
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+        self._unload_ai_btn = tk.Button(
+            lap_card,
+            text="🧹 Giải phóng RAM AI",
+            command=self._handle_unload_ai,
+            bg="#4F46E5",
+            fg="#FFFFFF",
+            activebackground="#4338CA",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+            cursor="hand2",
+        )
+        self._unload_ai_btn.pack(anchor="w")
+
+        ph_card = tk.Frame(
+            hw_row,
+            bg=card,
+            padx=10,
+            pady=8,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        ph_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0))
+        tk.Label(
+            ph_card,
+            text="📱 Điện thoại (Android)",
+            bg=card,
+            fg="#34D399",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 4))
+        self._sys_phone_var = tk.StringVar(value="Chưa kết nối điện thoại")
+        tk.Label(
+            ph_card,
+            textvariable=self._sys_phone_var,
+            bg=card,
+            fg=fg,
+            font=("Consolas", 8),
+            justify=tk.LEFT,
+            anchor="w",
+        ).pack(fill=tk.X)
+
+        roi_card = tk.Frame(
+            system_tab,
+            bg=card,
+            padx=10,
+            pady=7,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        roi_card.pack(fill=tk.X, pady=(0, 8))
+        roi_hdr = tk.Frame(roi_card, bg=card)
+        roi_hdr.pack(fill=tk.X, pady=(0, 4))
+        tk.Label(
+            roi_hdr,
+            text="⚡ Giá trị sử dụng (so với gõ tay 40 từ/phút)",
+            bg=card,
+            fg="#FDE047",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        self._stats_btn = tk.Button(
+            roi_hdr,
+            text="📊 Biểu đồ chi tiết",
+            command=self._handle_open_stats,
+            bg="#0E7490",
+            fg="#FFFFFF",
+            activebackground="#0891B2",
+            activeforeground="#FFFFFF",
+            relief=tk.FLAT,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self._stats_btn.pack(side=tk.RIGHT)
+
+        roi_grid = tk.Frame(roi_card, bg=card)
+        roi_grid.pack(fill=tk.X)
+        for c_idx, h_text in enumerate(("Chỉ số", "Hôm nay", "7 ngày qua", "Tổng cộng")):
+            tk.Label(
+                roi_grid,
+                text=h_text,
+                bg=card,
+                fg=muted if c_idx == 0 else "#93C5FD",
+                font=("Segoe UI", 8, "bold"),
+                anchor="w" if c_idx == 0 else "e",
+                width=22 if c_idx == 0 else 13,
+            ).grid(row=0, column=c_idx, sticky="ew", padx=4, pady=1)
+
+        self._sys_roi_vars: dict[tuple[str, str], tk.StringVar] = {}
+        for r_idx, (row_key, row_label) in enumerate(
+            (
+                ("active", "Thời lượng mở (phút)"),
+                ("words", "Tổng từ nhập (ĐT/PC)"),
+                ("utterances", "Số câu / Lệnh"),
+                ("saved", "⏱ Phút tiết kiệm"),
+            ),
+            start=1,
+        ):
+            is_saved = row_key == "saved"
+            tk.Label(
+                roi_grid,
+                text=row_label,
+                bg=card,
+                fg="#4ADE80" if is_saved else fg,
+                font=("Segoe UI", 8, "bold" if is_saved else "normal"),
+                anchor="w",
+            ).grid(row=r_idx, column=0, sticky="w", padx=4, pady=1)
+            for c_idx, period in enumerate(("today", "last_7_days", "all_time"), start=1):
+                var = tk.StringVar(value="0")
+                self._sys_roi_vars[(row_key, period)] = var
+                tk.Label(
+                    roi_grid,
+                    textvariable=var,
+                    bg=card,
+                    fg="#4ADE80" if is_saved else fg,
+                    font=("Consolas", 8, "bold" if is_saved else "normal"),
+                    anchor="e",
+                ).grid(row=r_idx, column=c_idx, sticky="e", padx=4, pady=1)
+
+        sys_opts = tk.Frame(
+            system_tab,
+            bg=card,
+            padx=10,
+            pady=6,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        sys_opts.pack(fill=tk.X, pady=(0, 6))
+        self._startup_var = tk.BooleanVar(value=is_startup_enabled())
+        self._startup_check = tk.Checkbutton(
+            sys_opts,
+            text="Khởi động cùng Windows",
+            variable=self._startup_var,
+            command=self._handle_startup_toggle,
+            bg=card,
+            fg=fg,
+            activebackground=card,
+            activeforeground=fg,
+            selectcolor=bg,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+            cursor="hand2",
+        )
+        self._startup_check.pack(fill=tk.X)
+
+        guide_card = tk.Frame(
+            system_tab,
+            bg="#1E293B",
+            padx=10,
+            pady=5,
             highlightbackground="#334155",
             highlightthickness=1,
         )
@@ -1937,64 +2385,32 @@ class PairingSettingsDialog:
             fg="#E2E8F0",
             font=("Segoe UI", 8),
             justify=tk.LEFT,
-            wraplength=410,
+            wraplength=600,
             anchor="w",
         ).pack(fill=tk.X)
 
         # ==================================================================
-        # BOTTOM CONTROL BAR: Startup checkbox + Hide Pill + Crimson Quit
+        # SLIM PERSISTENT BOTTOM BAR
         # ==================================================================
         tk.Frame(container, bg=border, height=1).pack(fill=tk.X, pady=(10, 8))
         bottom_bar = tk.Frame(container, bg=bg)
         bottom_bar.pack(fill=tk.X)
 
-        self._startup_var = tk.BooleanVar(value=is_startup_enabled())
-        self._startup_check = tk.Checkbutton(
+        self._history_btn = tk.Button(
             bottom_bar,
-            text="Khởi động cùng Windows",
-            variable=self._startup_var,
-            command=self._handle_startup_toggle,
-            bg=bg,
-            fg=fg,
-            activebackground=bg,
-            activeforeground=fg,
-            selectcolor=card,
-            font=("Segoe UI", 9, "bold"),
-            cursor="hand2",
-        )
-        self._startup_check.pack(side=tk.LEFT)
-
-        self._quit_btn = tk.Button(
-            bottom_bar,
-            text="Thoát",
-            command=self._handle_quit_app,
-            bg="#DC2626",
-            fg="#FFFFFF",
-            activebackground="#B91C1C",
-            activeforeground="#FFFFFF",
-            relief=tk.FLAT,
-            font=("Segoe UI", 9, "bold"),
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        )
-        self._quit_btn.pack(side=tk.RIGHT)
-
-        self._hide_pill_btn = tk.Button(
-            bottom_bar,
-            text="Ẩn pill",
-            command=self._handle_hide_pill,
+            text="🕘 Lịch sử 30 câu",
+            command=self._handle_open_history,
             bg="#3F3F46",
             fg=fg,
             activebackground="#52525B",
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
-            font=("Segoe UI", 9),
-            padx=8,
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
             pady=4,
             cursor="hand2",
         )
-        self._hide_pill_btn.pack(side=tk.RIGHT, padx=(0, 6))
+        self._history_btn.pack(side=tk.LEFT, padx=(0, 6))
 
         self._open_log_btn = tk.Button(
             bottom_bar,
@@ -2005,45 +2421,49 @@ class PairingSettingsDialog:
             activebackground="#52525B",
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
-            font=("Segoe UI", 9),
-            padx=8,
+            font=("Segoe UI", 8),
+            padx=10,
             pady=4,
             cursor="hand2",
         )
-        self._open_log_btn.pack(side=tk.RIGHT, padx=(0, 6))
+        self._open_log_btn.pack(side=tk.LEFT)
 
-        self._stats_btn = tk.Button(
+        self._quit_btn = tk.Button(
             bottom_bar,
-            text="📊 Thống kê",
-            command=self._handle_open_stats,
-            bg="#0E7490",
+            text="Thoát",
+            command=self._handle_quit_app,
+            bg="#DC2626",
             fg="#FFFFFF",
-            activebackground="#0891B2",
+            activebackground="#B91C1C",
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
-            font=("Segoe UI", 9, "bold"),
-            padx=9,
+            font=("Segoe UI", 8, "bold"),
+            padx=12,
             pady=4,
             cursor="hand2",
         )
-        self._stats_btn.pack(side=tk.RIGHT, padx=(0, 6))
+        self._quit_btn.pack(side=tk.RIGHT)
 
-        self._glossary_btn = tk.Button(
+        self._hide_pill_btn = tk.Button(
             bottom_bar,
-            text="📖 Từ điển & Ngữ cảnh",
-            command=self._handle_open_glossary,
-            bg="#6D28D9",
-            fg="#FFFFFF",
-            activebackground="#7C3AED",
+            text="— Ẩn pill",
+            command=self._handle_hide_pill,
+            bg="#3F3F46",
+            fg=fg,
+            activebackground="#52525B",
             activeforeground="#FFFFFF",
             relief=tk.FLAT,
-            font=("Segoe UI", 9, "bold"),
-            padx=9,
+            font=("Segoe UI", 8),
+            padx=10,
             pady=4,
             cursor="hand2",
         )
-        self._glossary_btn.pack(side=tk.RIGHT, padx=(0, 6))
+        self._hide_pill_btn.pack(side=tk.RIGHT, padx=(0, 6))
 
+        # Backwards-compat alias if any caller references _glossary_btn
+        self._glossary_btn = self._tab_buttons["glossary"]
+
+        self.set_tab(initial_tab)
         self._refresh_qr_code(force=True)
         self._refresh_live_state()
 
@@ -2057,6 +2477,22 @@ class PairingSettingsDialog:
         pos_y = max(16, (screen_h - req_h) // 2 - 16)
         win.geometry(f"+{pos_x}+{pos_y}")
 
+    def set_tab(self, tab_name: str) -> None:
+        """Switch the active tab in the 4-tab Control Center Hub."""
+        target = tab_name if tab_name in self._tab_frames else "connect"
+        self._active_tab = target
+        for key, frame in self._tab_frames.items():
+            btn = self._tab_buttons[key]
+            if key == target:
+                frame.tkraise()
+                btn.configure(bg="#0E7490", fg="#FFFFFF")
+            else:
+                btn.configure(bg="#111114", fg="#A1A1AA")
+        if target == "glossary":
+            self._refresh_glossary_preview()
+        elif target == "system":
+            self._refresh_system_summary()
+
     def _set_qr_mode(self, mode: str) -> None:
         target_mode = "iphone" if mode == "iphone" else "android"
         self._qr_mode = target_mode
@@ -2065,7 +2501,7 @@ class PairingSettingsDialog:
             self._qr_tab_iphone.configure(bg="#0284C7", fg="#FFFFFF")
             self._copy_ip_btn.configure(text="Chép Link iPhone")
             self._qr_hint_var.set(
-                "Mở Camera iPhone quét QR → Safari → Chia sẻ → Thêm vào MH chính (0đ)"
+                "Quét bằng Camera iPhone → Safari → Chia sẻ → Thêm vào MH chính (0đ)"
             )
             if not self._is_lan_running():
                 self._lan_var.set(True)
@@ -2115,7 +2551,7 @@ class PairingSettingsDialog:
             self._qr_photo = None
             self._qr_label.configure(
                 image="",
-                text="Bật LAN Bridge & kết nối Wi-Fi\nđể tạo QR cho iPhone Safari",
+                text="Bật LAN Bridge & Wi-Fi\nđể tạo QR cho iPhone Safari",
                 fg="#B45309",
                 font=("Segoe UI", 8, "bold"),
             )
@@ -2125,7 +2561,7 @@ class PairingSettingsDialog:
         try:
             from PIL import ImageTk
 
-            qr_img = render_pairing_qr_image(uri, target_px=164)
+            qr_img = render_pairing_qr_image(uri, target_px=172)
             photo = ImageTk.PhotoImage(qr_img, master=self.window)
             self._qr_photo = photo  # Keep strong reference to prevent GC!
             self._qr_label.configure(image=self._qr_photo, text="")
@@ -2156,7 +2592,7 @@ class PairingSettingsDialog:
         self.window.after(
             1800,
             lambda: (
-                self._rotate_btn.configure(text="Làm mới QR & Token")
+                self._rotate_btn.configure(text="↻ Làm mới QR")
                 if not self._closed
                 else None
             ),
@@ -2208,12 +2644,12 @@ class PairingSettingsDialog:
 
     def _copy_token(self) -> None:
         self._copy_to_clipboard(self._token_var.get())
-        self._copy_tok_btn.configure(text="Đã chép Token!")
+        self._copy_tok_btn.configure(text="Đã chép!")
         self._on_toast("Đã sao chép Token ghép đôi!")
         self.window.after(
             1800,
             lambda: (
-                self._copy_tok_btn.configure(text="Sao chép Token")
+                self._copy_tok_btn.configure(text="Chép Token")
                 if not self._closed
                 else None
             ),
@@ -2260,8 +2696,140 @@ class PairingSettingsDialog:
             self._on_open_stats()
 
     def _handle_open_glossary(self) -> None:
-        if self._on_open_glossary is not None:
-            self._on_open_glossary()
+        self.set_tab("glossary")
+
+    def _handle_open_history(self) -> None:
+        if self._on_open_history is not None:
+            self._on_open_history()
+
+    def _handle_unload_ai(self) -> None:
+        self._controller.unload_ai_models()
+        self._on_toast("Đã giải phóng RAM model AI")
+        self._refresh_system_summary()
+
+    def _refresh_glossary_preview(self, state: dict[str, Any] | None = None) -> None:
+        cur = state if state is not None else self._controller.get_glossary_state()
+        win_title = str(cur.get("window_title") or "Chưa ghi nhận")
+        recent = cur.get("recent_sentences") or []
+        recent_preview = " | ".join(recent[-3:]) if recent else "(chưa có câu gần đây)"
+        updated_at = int(cur.get("updated_at") or 0)
+        sync_label = (
+            time.strftime("%H:%M:%S %d/%m", time.localtime(updated_at))
+            if updated_at > 0
+            else "Chưa đồng bộ lần nào"
+        )
+        self._glossary_ctx_var.set(
+            f"🪟 App: {win_title}  •  🔄 Đồng bộ ĐT↔PC: {sync_label}\n"
+            f"💬 3 câu gần nhất: {_truncate_preview(recent_preview, max_chars=96)}"
+        )
+
+    def _handle_glossary_restore_defaults(self) -> None:
+        self._kw_text.delete("1.0", self._tk.END)
+        self._kw_text.insert("1.0", ", ".join(DEFAULT_USER_KEYWORDS))
+        self._aliases_text.delete("1.0", self._tk.END)
+        self._aliases_text.insert(
+            "1.0",
+            "\n".join(f"{k} = {v}" for k, v in DEFAULT_USER_ALIASES.items()),
+        )
+        self._on_toast("Đã nạp bộ mặc định (bấm Lưu để áp dụng)")
+
+    def _handle_glossary_save(self) -> None:
+        raw_kw = self._kw_text.get("1.0", self._tk.END)
+        keywords = [
+            part.strip()
+            for part in raw_kw.replace("\n", ",").split(",")
+            if part.strip()
+        ]
+        raw_al = self._aliases_text.get("1.0", self._tk.END)
+        aliases: dict[str, str] = {}
+        for line in raw_al.splitlines():
+            clean_line = line.strip()
+            if not clean_line or clean_line.startswith("#"):
+                continue
+            sep = "=" if "=" in clean_line else ("->" if "->" in clean_line else "")
+            if not sep:
+                continue
+            left, right = clean_line.split(sep, 1)
+            k = left.strip().lower()
+            v = right.strip()
+            if k and v:
+                aliases[k] = v
+
+        self._controller.set_glossary_settings(
+            glossary_enabled=bool(self._glossary_enabled_var.get()),
+            domain_context_enabled=bool(self._domain_enabled_var.get()),
+            user_keywords=keywords,
+            user_aliases=aliases,
+            persist=True,
+        )
+        self._refresh_glossary_preview()
+        self._on_toast(f"Đã lưu & đồng bộ {len(keywords)} từ khóa, {len(aliases)} cặp!")
+
+    def _refresh_system_summary(self) -> None:
+        try:
+            summary = self._controller.get_usage_summary()
+            lap = summary["laptop"]
+            if lap["has_battery"] and lap["battery_pct"] >= 0:
+                if lap["charging"]:
+                    lap_bat = f"{lap['battery_pct']}% (Sạc)"
+                elif lap["battery_drain_per_hr"] is not None:
+                    lap_bat = f"{lap['battery_pct']}% (-{lap['battery_drain_per_hr']:.1f}%/h)"
+                else:
+                    lap_bat = f"{lap['battery_pct']}% (Đang đo)"
+            else:
+                lap_bat = "Nguồn AC / Desktop"
+            self._sys_laptop_var.set(
+                f"App RAM: {lap['app_ram_mb']:.1f} MB\n"
+                f"RAM máy: {lap['sys_ram_used_gb']:.1f}/{lap['sys_ram_total_gb']:.1f} GB ({lap['sys_ram_used_pct']:.0f}%)\n"
+                f"Pin PC : {lap_bat}"
+            )
+
+            ph = summary["phone"]
+            if ph["connected"]:
+                lock_tag = "🔒 Khóa" if ph.get("screen_locked") else "🔓 Mở"
+                if ph["battery_pct"] >= 0:
+                    temp_s = (
+                        f" • {ph['battery_temp_c']:.1f}°C"
+                        if ph.get("battery_temp_c") is not None
+                        else ""
+                    )
+                    if ph["charging"]:
+                        ph_bat = f"{ph['battery_pct']}% (Sạc){temp_s}"
+                    elif ph.get("battery_drain_per_hr") is not None:
+                        ph_bat = f"{ph['battery_pct']}% (-{ph['battery_drain_per_hr']:.1f}%/h){temp_s}"
+                    else:
+                        ph_bat = f"{ph['battery_pct']}% (Đang đo){temp_s}"
+                else:
+                    ph_bat = "Chờ dữ liệu ĐT..."
+                ram_line = (
+                    f"{ph['app_ram_mb']:.0f} MB (Máy: {ph['sys_ram_used_pct']:.0f}%)"
+                    if ph["app_ram_mb"] > 0 or ph["sys_ram_used_pct"] > 0
+                    else "Chờ đồng bộ (30s)"
+                )
+                self._sys_phone_var.set(
+                    f"Máy    : {ph['device_name'] or 'Android'} ({lock_tag})\n"
+                    f"App RAM: {ram_line}\n"
+                    f"Pin ĐT : {ph_bat}"
+                )
+            else:
+                self._sys_phone_var.set(
+                    "Máy    : Chưa kết nối\nApp RAM: —\nPin ĐT : —"
+                )
+
+            for period in ("today", "last_7_days", "all_time"):
+                agg = summary[period]
+                self._sys_roi_vars[("active", period)].set(f"{agg['active_minutes']:.1f} p")
+                self._sys_roi_vars[("words", period)].set(
+                    f"{agg['total_words']} ({agg['words_phone']}/{agg['words_pc']})"
+                )
+                self._sys_roi_vars[("utterances", period)].set(
+                    f"{agg['total_utterances']} / {agg['commands_count']}"
+                )
+                self._sys_roi_vars[("saved", period)].set(
+                    f"~{agg['estimated_minutes_saved']:.1f} p"
+                )
+        except Exception:
+            logger.debug("System summary refresh failed", exc_info=True)
 
     def _handle_live_type_toggle(self) -> None:
         self._controller.set_live_type_enabled(
@@ -2336,7 +2904,21 @@ class PairingSettingsDialog:
             bt_running = bool(st.get("bluetooth_bridge_running", False))
             phone_connected = bool(st.get("phone_connected", False))
             phone_transport = str(st.get("phone_transport", ""))
-            dev = str(st.get("phone_device") or "Android Phone")
+            dev = str(st.get("phone_device") or "Android")
+            short_dev = _truncate_preview(dev, max_chars=18)
+
+            if phone_connected and phone_transport == "bluetooth":
+                self._header_status_var.set(f"🟢 BT: {short_dev}")
+                self._header_status_pill.configure(bg="#052E16", fg="#4ADE80")
+            elif phone_connected and phone_transport == "lan":
+                self._header_status_var.set(f"🔵 LAN: {short_dev}")
+                self._header_status_pill.configure(bg="#0C4A6E", fg="#38BDF8")
+            elif phone_connected:
+                self._header_status_var.set(f"🟢 {short_dev}")
+                self._header_status_pill.configure(bg="#052E16", fg="#4ADE80")
+            else:
+                self._header_status_var.set("⚪ Chờ ĐT")
+                self._header_status_pill.configure(bg="#27272A", fg="#A1A1AA")
 
             if bt_running:
                 self._bt_bridge_var.set("🟢 Bluetooth Voice sẵn sàng")
@@ -2404,6 +2986,8 @@ class PairingSettingsDialog:
                 if self._prompt_var.get() != expected_prompt:
                     self._prompt_var.set(expected_prompt)
             self._refresh_qr_code(force=False)
+            if self._active_tab == "system":
+                self._refresh_system_summary()
         except Exception:
             logger.debug("Settings dialog live refresh failed", exc_info=True)
 
@@ -3540,11 +4124,12 @@ class TrayApp:
         if open_settings:
             self.open_settings()
 
-    def open_settings(self) -> None:
-        """Open or focus the 'Mã QR & Cài đặt' dialog on the Tk thread."""
+    def open_settings(self, initial_tab: str = "connect") -> None:
+        """Open or focus the 4-tab Control Center Hub on the Tk thread."""
 
         def _open_on_main_thread() -> None:
             if self._settings_dialog is not None:
+                self._settings_dialog.set_tab(initial_tab)
                 self._settings_dialog.bring_to_front()
                 return
 
@@ -3564,29 +4149,15 @@ class TrayApp:
                 on_quit_app=self.stop,
                 on_open_stats=self.open_stats,
                 on_open_glossary=self.open_glossary,
+                on_open_history=self.open_history,
+                initial_tab=initial_tab,
             )
 
         self.pill.post_action(_open_on_main_thread)
 
     def open_glossary(self) -> None:
-        """Open or focus the Personal Glossary & Domain Context dialog on the Tk thread."""
-
-        def _open_on_main_thread() -> None:
-            if self._glossary_dialog is not None:
-                self._glossary_dialog.bring_to_front()
-                return
-
-            def _clear_ref() -> None:
-                self._glossary_dialog = None
-
-            self._glossary_dialog = GlossaryContextDialog(
-                parent=self.pill.root,
-                controller=self.controller,
-                on_toast=self.pill.post_toast,
-                on_close=_clear_ref,
-            )
-
-        self.pill.post_action(_open_on_main_thread)
+        """Open or focus the Personal Glossary & Context tab inside the Hub."""
+        self.open_settings(initial_tab="glossary")
 
     def open_stats(self) -> None:
         """Open or focus the RAM/Battery/ROI Statistics Dashboard on the Tk thread."""
@@ -3697,7 +4268,7 @@ class TrayApp:
 
         return pystray.Menu(
             pystray.MenuItem(
-                f"Bật/Tắt Ghi Âm ({self.controller.config.hotkey})",
+                f"Bật/Tắt Ghi âm ({self.controller.config.hotkey})",
                 lambda _i, _it: self._handle_toggle_recording(),
                 default=True,
             ),
@@ -3709,112 +4280,123 @@ class TrayApp:
                 "Đổi nhanh Mic (ĐT ↔ PC)",
                 lambda _i, _it: self._handle_quick_switch_source(),
             ),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem(
                 "📋 Chép câu vừa nói",
                 lambda _i, _it: self.copy_latest_transcript(),
             ),
             pystray.MenuItem(
-                "🕘 Lịch sử 30 câu gần đây",
+                "🕘 Lịch sử 30 câu",
                 lambda _i, _it: self.open_history(),
             ),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "📷 Hiện Mã QR & Cài đặt",
-                lambda _i, _it: self.open_settings(),
+                "⚙ Trung tâm Cài đặt & QR",
+                lambda _i, _it: self.open_settings("connect"),
             ),
             pystray.MenuItem(
-                "📖 Từ điển & Ngữ cảnh",
-                lambda _i, _it: self.open_glossary(),
+                "Cài đặt nhanh",
+                pystray.Menu(
+                    pystray.MenuItem(
+                        "Nguồn Mic",
+                        pystray.Menu(
+                            pystray.MenuItem(
+                                "Tự động (Ưu tiên ĐT)",
+                                _make_mic_handler("auto"),
+                                radio=True,
+                                checked=lambda _item: self.controller.config.mic_source == "auto",
+                            ),
+                            pystray.MenuItem(
+                                "Chỉ Mic ĐT",
+                                _make_mic_handler("phone"),
+                                radio=True,
+                                checked=lambda _item: self.controller.config.mic_source == "phone",
+                            ),
+                            pystray.MenuItem(
+                                "Chỉ Mic PC",
+                                _make_mic_handler("pc"),
+                                radio=True,
+                                checked=lambda _item: self.controller.config.mic_source == "pc",
+                            ),
+                        ),
+                    ),
+                    pystray.MenuItem(
+                        "Ngôn ngữ",
+                        pystray.Menu(
+                            pystray.MenuItem(
+                                "Tiếng Việt (vi)",
+                                _make_lang_handler("vi"),
+                                radio=True,
+                                checked=lambda _item: self.controller.config.language == "vi",
+                            ),
+                            pystray.MenuItem(
+                                "English (en)",
+                                _make_lang_handler("en"),
+                                radio=True,
+                                checked=lambda _item: self.controller.config.language == "en",
+                            ),
+                            pystray.MenuItem(
+                                "Tự động (auto)",
+                                _make_lang_handler("auto"),
+                                radio=True,
+                                checked=lambda _item: self.controller.config.language == "auto",
+                            ),
+                        ),
+                    ),
+                    pystray.MenuItem(
+                        "Tự thêm dấu cách cuối câu",
+                        _toggle_trailing_space,
+                        checked=lambda _item: self.controller.config.append_trailing_space,
+                    ),
+                    pystray.MenuItem(
+                        "Model STT PC",
+                        pystray.Menu(
+                            *(
+                                pystray.MenuItem(
+                                    _format_whisper_model_display(model_name),
+                                    _make_model_handler(model_name),
+                                    radio=True,
+                                    checked=lambda _item, m=model_name: (
+                                        self.controller.config.whisper_model == m
+                                    ),
+                                )
+                                for model_name in RECOMMENDED_WHISPER_MODELS
+                            )
+                        ),
+                    ),
+                    pystray.MenuItem(
+                        "LAN Bridge (Wi-Fi)",
+                        _toggle_lan,
+                        checked=lambda _item: self._is_lan_running(),
+                    ),
+                    pystray.MenuItem(
+                        "Khởi động cùng Windows",
+                        _toggle_startup,
+                        checked=lambda _item: is_startup_enabled(),
+                    ),
+                ),
             ),
             pystray.MenuItem(
-                "📊 Thống kê RAM, Pin & Giá trị",
-                lambda _i, _it: self.open_stats(),
+                "Công cụ",
+                pystray.Menu(
+                    pystray.MenuItem(
+                        "📖 Từ điển & Ngữ cảnh",
+                        lambda _i, _it: self.open_glossary(),
+                    ),
+                    pystray.MenuItem(
+                        "📊 Thống kê chi tiết",
+                        lambda _i, _it: self.open_stats(),
+                    ),
+                    pystray.MenuItem("Sao chép LAN Info", _copy_lan_info),
+                    pystray.MenuItem("📄 Mở file Log", _open_log),
+                ),
             ),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem(
                 "Hiện thanh Mic nổi",
                 _toggle_pill,
                 checked=lambda _item: self.pill.is_visible,
             ),
-            pystray.MenuItem(
-                "Khởi động cùng Windows",
-                _toggle_startup,
-                checked=lambda _item: is_startup_enabled(),
-            ),
-            pystray.MenuItem(
-                "Thêm dấu cách cuối câu",
-                _toggle_trailing_space,
-                checked=lambda _item: self.controller.config.append_trailing_space,
-            ),
-            pystray.MenuItem(
-                "Nguồn Mic",
-                pystray.Menu(
-                    pystray.MenuItem(
-                        "Tự động (Ưu tiên ĐT)",
-                        _make_mic_handler("auto"),
-                        radio=True,
-                        checked=lambda _item: self.controller.config.mic_source == "auto",
-                    ),
-                    pystray.MenuItem(
-                        "Chỉ Mic ĐT",
-                        _make_mic_handler("phone"),
-                        radio=True,
-                        checked=lambda _item: self.controller.config.mic_source == "phone",
-                    ),
-                    pystray.MenuItem(
-                        "Chỉ Mic PC",
-                        _make_mic_handler("pc"),
-                        radio=True,
-                        checked=lambda _item: self.controller.config.mic_source == "pc",
-                    ),
-                ),
-            ),
-            pystray.MenuItem(
-                "Model STT PC (PhoWhisper / Whisper)",
-                pystray.Menu(
-                    *(
-                        pystray.MenuItem(
-                            _format_whisper_model_display(model_name),
-                            _make_model_handler(model_name),
-                            radio=True,
-                            checked=lambda _item, m=model_name: (
-                                self.controller.config.whisper_model == m
-                            ),
-                        )
-                        for model_name in RECOMMENDED_WHISPER_MODELS
-                    )
-                ),
-            ),
-            pystray.MenuItem(
-                "Ngôn ngữ",
-                pystray.Menu(
-                    pystray.MenuItem(
-                        "Tiếng Việt (vi)",
-                        _make_lang_handler("vi"),
-                        radio=True,
-                        checked=lambda _item: self.controller.config.language == "vi",
-                    ),
-                    pystray.MenuItem(
-                        "English (en)",
-                        _make_lang_handler("en"),
-                        radio=True,
-                        checked=lambda _item: self.controller.config.language == "en",
-                    ),
-                    pystray.MenuItem(
-                        "Tự động (auto)",
-                        _make_lang_handler("auto"),
-                        radio=True,
-                        checked=lambda _item: self.controller.config.language == "auto",
-                    ),
-                ),
-            ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "LAN Bridge (Wi-Fi)",
-                _toggle_lan,
-                checked=lambda _item: self._is_lan_running(),
-            ),
-            pystray.MenuItem("Sao chép LAN Info (IP:Port + Token)", _copy_lan_info),
-            pystray.MenuItem("📄 Mở file Log", _open_log),
-            pystray.Menu.SEPARATOR,
             pystray.MenuItem("Thoát", _quit),
         )
 

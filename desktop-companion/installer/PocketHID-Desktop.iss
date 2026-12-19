@@ -2,7 +2,7 @@
 ; Packages the fast-launch PyInstaller --onedir build so PocketHID launches in < 1 second.
 
 #define MyAppName "PocketHID Desktop"
-#define MyAppVersion "2.4.0"
+#define MyAppVersion "2.4.1"
 #define MyAppPublisher "PocketHID"
 #define MyAppExeName "PocketHID-Desktop.exe"
 
