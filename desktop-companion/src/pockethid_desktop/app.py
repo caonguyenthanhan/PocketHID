@@ -20,6 +20,11 @@ import time
 from typing import Any, Callable, Mapping
 
 from pockethid_desktop import __version__
+from pockethid_desktop.agent_engine import (
+    AgentCommandEngine,
+    AgentPlan,
+    AgentSafetyLevel,
+)
 from pockethid_desktop.audio_codec import decode_ima_adpcm_block
 from pockethid_desktop.audio_recorder import (
     AudioRecorder,
@@ -35,6 +40,7 @@ from pockethid_desktop.config import (
     save_config,
 )
 from pockethid_desktop.stt_engine import (
+    AGENT_INITIAL_PROMPT,
     FasterWhisperEngine,
     SpeechToTextEngine,
     is_phowhisper_model,
@@ -53,6 +59,7 @@ logger = logging.getLogger(__name__)
 
 PHONE_SESSION_TTL_SECONDS: float = 35.0
 PHONE_FINISH_TIMEOUT_SECONDS: float = 3.0
+YELLOW_CONFIRM_TIMEOUT_SECONDS: float = 8.0
 MAX_PHONE_AUDIO_STREAM_SECONDS: int = 120
 MIN_POLL_TIMEOUT_SECONDS: float = 1.0
 MAX_POLL_TIMEOUT_SECONDS: float = 25.0
@@ -60,8 +67,9 @@ VALID_PHONE_STATES: frozenset[str] = frozenset(
     {"idle", "listening", "processing", "error"}
 )
 VALID_PHONE_COMMANDS: frozenset[str] = frozenset(
-    {"start_voice", "stop_voice", "finish_voice", "cancel_voice"}
+    {"start_voice", "start_agent", "stop_voice", "finish_voice", "cancel_voice"}
 )
+VALID_CAPTURE_MODES: frozenset[str] = frozenset({"dictation", "agent"})
 VALID_PHONE_TRANSPORTS: frozenset[str] = frozenset({"bluetooth", "lan"})
 
 PhoneCommandSender = Callable[[str, str], bool]
@@ -94,6 +102,8 @@ class ControllerEvent:
     phone_connected: bool = False
     phone_device: str = ""
     phone_transport: str = ""
+    capture_mode: str = "dictation"
+    pending_confirm_label: str = ""
 
 
 StateListener = Callable[[ControllerEvent], None]
@@ -454,6 +464,11 @@ class DesktopCompanionController:
         self.tiny_ai_editor: TinyAiEditor = tiny_ai_editor or TinyAiEditor(
             model_name=config.tiny_ai_model
         )
+        self.agent_engine: AgentCommandEngine = AgentCommandEngine(
+            tiny_ai_editor=self.tiny_ai_editor,
+            ai_fallback_enabled=config.agent_ai_fallback,
+            macros=config.agent_macros,
+        )
         self.usage_stats: UsageStatsTracker = usage_stats or UsageStatsTracker(
             stats_path=None,
             clock=clock,
@@ -467,6 +482,10 @@ class DesktopCompanionController:
         self._phone_session = PhoneBridgeSession(clock=clock)
         self._phone_cond = self._phone_session.condition
         self._active_capture_source: str | None = None
+        self._capture_mode: str = "dictation"
+        self._pending_yellow_plan: AgentPlan | None = None
+        self._pending_yellow_gen: int = 0
+        self._pending_yellow_timer: threading.Timer | None = None
         self._phone_finish_generation: int = 0
         self._phone_finish_timer: threading.Timer | None = None
         self._phone_recording_started_at: float | None = None
@@ -478,6 +497,7 @@ class DesktopCompanionController:
         self._phone_audio_samples: int = 0
         self._phone_audio_sample_rate: int = 16000
         self._phone_audio_language: str = config.language
+        self._phone_audio_mode: str = "dictation"
         self._phone_audio_started_at: float = 0.0
 
         self._state: AppState = AppState.IDLE
@@ -580,6 +600,12 @@ class DesktopCompanionController:
                 self._last_transcript if last_transcript is None else last_transcript
             )
             active_capture = self._active_capture_source
+            capture_mode = self._capture_mode
+            pending_label = (
+                self._pending_yellow_plan.summary
+                if self._pending_yellow_plan is not None
+                else ""
+            )
         active_source = active_capture or self.resolve_active_source()
 
         event = ControllerEvent(
@@ -591,6 +617,8 @@ class DesktopCompanionController:
             phone_connected=phone_connected,
             phone_device=phone_device,
             phone_transport=phone_transport,
+            capture_mode=capture_mode,
+            pending_confirm_label=pending_label,
         )
         for listener in listeners:
             try:
@@ -616,6 +644,14 @@ class DesktopCompanionController:
                 "language": self.config.language,
                 "backend": self.stt_engine.name,
                 "hotkey": self.config.hotkey,
+                "agent_hotkey": self.config.agent_hotkey,
+                "agent_ai_fallback": self.config.agent_ai_fallback,
+                "capture_mode": self._capture_mode,
+                "pending_confirm_label": (
+                    self._pending_yellow_plan.summary
+                    if self._pending_yellow_plan is not None
+                    else ""
+                ),
                 "last_transcript": self._last_transcript,
                 "version": __version__,
                 "phone_connected": phone_connected,
@@ -819,6 +855,202 @@ class DesktopCompanionController:
         short_name = clean.rsplit("/", 1)[-1]
         self._emit(current_state, message=f"Model AI: {short_name}")
 
+    def set_agent_ai_fallback(self, enabled: bool, *, persist: bool = True) -> None:
+        """Toggle Tier-2 local Tiny AI Agent fallback for natural-language commands."""
+        flag = bool(enabled)
+        with self._lock:
+            self.config.agent_ai_fallback = flag
+            self.agent_engine.ai_fallback_enabled = flag
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(
+            current_state,
+            message=f"AI Agent Fallback: {'BẬT' if flag else 'TẮT'}",
+        )
+
+    def set_agent_macros(
+        self, macros: Mapping[str, str], *, persist: bool = True
+    ) -> None:
+        """Update custom spoken macros for Agent mode."""
+        clean = {
+            str(k).strip().lower(): str(v).strip().lower()
+            for k, v in macros.items()
+            if str(k).strip() and str(v).strip()
+        }
+        with self._lock:
+            self.config.agent_macros = clean
+            self.agent_engine.set_macros(clean)
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+
+    def _clear_pending_yellow_locked(self) -> None:
+        self._pending_yellow_gen += 1
+        self._pending_yellow_plan = None
+        timer = self._pending_yellow_timer
+        self._pending_yellow_timer = None
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
+
+    def _schedule_pending_yellow_expiry(self, generation: int) -> None:
+        def _on_expire() -> None:
+            expired = False
+            with self._lock:
+                if (
+                    self._pending_yellow_gen == generation
+                    and self._pending_yellow_plan is not None
+                ):
+                    self._pending_yellow_plan = None
+                    self._pending_yellow_timer = None
+                    expired = True
+                    cur_state = self._state
+            if expired:
+                self._emit(cur_state, message="Đã hủy xác nhận lệnh (hết giờ)")
+
+        timer = threading.Timer(YELLOW_CONFIRM_TIMEOUT_SECONDS, _on_expire)
+        timer.daemon = True
+        with self._lock:
+            if self._pending_yellow_gen == generation:
+                self._pending_yellow_timer = timer
+                timer.start()
+
+    def _run_agent_plan_steps(self, plan: AgentPlan, *, source: str, duration_s: float) -> None:
+        inject_hotkey_fn = getattr(self.injector, "inject_hotkey", None)
+        with self._inject_lock:
+            for step in plan.steps:
+                if callable(inject_hotkey_fn):
+                    inject_hotkey_fn(step.keys)
+                if step.sleep_after_ms > 0:
+                    time.sleep(step.sleep_after_ms / 1000.0)
+        self.usage_stats.record_command(source=source, recording_seconds=duration_s)
+
+    def execute_agent_utterance(
+        self,
+        text: str,
+        *,
+        source: str = "pc",
+        duration_s: float = 0.0,
+    ) -> dict[str, Any]:
+        """Plan and execute (or confirm/block) a spoken Agent control command."""
+        if not isinstance(text, str):
+            raise TypeError(f"text must be str, got {type(text).__name__}.")
+
+        plan = self.agent_engine.plan(text)
+        with self._lock:
+            self._cancel_phone_finish_timer_locked()
+            self._clear_pending_yellow_locked()
+            if self._active_capture_source == source or self._state != AppState.IDLE:
+                self._state = AppState.IDLE
+                self._active_capture_source = None
+                self._capture_mode = "dictation"
+                self._idle_event.set()
+
+        if source == "phone" and self.is_phone_connected():
+            self._phone_session.update_status("idle")
+
+        if plan.safety == AgentSafetyLevel.RED:
+            msg = f"🛑 {plan.blocked_reason}"
+            logger.warning("Agent BLOCKED (%s): %r -> %s", source, text, plan.blocked_reason)
+            self._emit(AppState.IDLE, message=msg)
+            return {
+                "action": "agent_blocked",
+                "safety": "red",
+                "reason": plan.blocked_reason,
+                "raw_text": text,
+            }
+
+        if not plan.steps:
+            short = text.strip()[:30]
+            msg = f"⚡ Chưa hiểu lệnh: {short}" if short else "⚡ Không nghe rõ lệnh"
+            logger.info("Agent UNMATCHED (%s): %r", source, text)
+            self._emit(AppState.IDLE, message=msg)
+            return {
+                "action": "agent_unmatched",
+                "safety": "green",
+                "raw_text": text,
+            }
+
+        if plan.safety == AgentSafetyLevel.YELLOW:
+            with self._lock:
+                self._pending_yellow_gen += 1
+                gen = self._pending_yellow_gen
+                self._pending_yellow_plan = plan
+            self._schedule_pending_yellow_expiry(gen)
+            msg = f"⚠️ Xác nhận bấm {plan.summary}?"
+            logger.info("Agent YELLOW confirm (%s): %r -> %s", source, text, plan.summary)
+            self._emit(AppState.IDLE, message=msg)
+            return {
+                "action": "agent_confirm",
+                "safety": "yellow",
+                "summary": plan.summary,
+                "tier": plan.tier,
+                "steps": [list(s.keys) for s in plan.steps],
+                "raw_text": text,
+            }
+
+        self._run_agent_plan_steps(plan, source=source, duration_s=duration_s)
+        summary_str = f"⚡ {plan.summary}"
+        with self._lock:
+            self._last_transcript = summary_str
+        logger.info(
+            "Agent EXECUTED (%s, %s): %r -> %s",
+            source,
+            plan.tier,
+            text,
+            plan.summary,
+        )
+        self._emit(
+            AppState.IDLE,
+            message=f"⚡ Đã bấm {plan.summary}",
+            last_transcript=summary_str,
+        )
+        return {
+            "action": "agent_executed",
+            "safety": "green",
+            "summary": plan.summary,
+            "tier": plan.tier,
+            "steps": [list(s.keys) for s in plan.steps],
+            "raw_text": text,
+        }
+
+    def confirm_pending_agent_action(self) -> dict[str, Any]:
+        """Execute a Yellow-tier Agent plan explicitly approved by the user."""
+        with self._lock:
+            plan = self._pending_yellow_plan
+            self._clear_pending_yellow_locked()
+            cur_state = self._state
+        if plan is None:
+            return {"action": "noop"}
+        self._run_agent_plan_steps(plan, source="pc", duration_s=0.0)
+        summary_str = f"⚡ {plan.summary}"
+        with self._lock:
+            self._last_transcript = summary_str
+        logger.info("Agent YELLOW confirmed & executed: %s", plan.summary)
+        self._emit(
+            cur_state,
+            message=f"⚡ Đã bấm {plan.summary}",
+            last_transcript=summary_str,
+        )
+        return {
+            "action": "agent_executed",
+            "safety": "yellow",
+            "summary": plan.summary,
+            "steps": [list(s.keys) for s in plan.steps],
+        }
+
+    def dismiss_pending_agent_action(self) -> bool:
+        """Cancel a pending Yellow-tier Agent confirmation without firing keys."""
+        with self._lock:
+            had_pending = self._pending_yellow_plan is not None
+            self._clear_pending_yellow_locked()
+            cur_state = self._state
+        if had_pending:
+            self._emit(cur_state, message="Đã hủy lệnh")
+        return had_pending
+
     def unload_ai_models(self) -> dict[str, bool]:
         """Release loaded STT and Tiny AI models from RAM on demand."""
         stt_unloaded = False
@@ -934,9 +1166,15 @@ class DesktopCompanionController:
         *,
         sample_rate: int = 16000,
         language: str | None = None,
+        mode: str | None = None,
     ) -> dict[str, Any]:
         """Begin buffering raw IMA-ADPCM voice frames streamed from locked Android."""
         sr = int(sample_rate) if 8000 <= int(sample_rate) <= 48000 else 16000
+        resolved_mode = (
+            mode.strip().lower()
+            if isinstance(mode, str) and mode.strip().lower() in VALID_CAPTURE_MODES
+            else self._capture_mode
+        )
         with self._lock:
             self._cancel_phone_finish_timer_locked()
             lang = (
@@ -949,16 +1187,24 @@ class DesktopCompanionController:
             self._phone_audio_samples = 0
             self._phone_audio_sample_rate = sr
             self._phone_audio_language = lang
+            self._phone_audio_mode = resolved_mode
             self._phone_audio_started_at = self._clock()
             self._phone_recording_started_at = self._phone_audio_started_at
             self._state = AppState.RECORDING
             self._active_capture_source = "phone"
+            self._capture_mode = resolved_mode
             self._last_error = ""
             self._idle_event.clear()
 
-        logger.info("Started lock-screen phone audio stream: sr=%dHz lang=%s", sr, lang)
-        self._emit(AppState.RECORDING, message="⏹ ĐT đang nghe (khóa)...")
-        return {"ok": True, "sample_rate": sr, "language": lang}
+        logger.info(
+            "Started lock-screen phone audio stream: sr=%dHz lang=%s mode=%s",
+            sr,
+            lang,
+            resolved_mode,
+        )
+        msg = "⏹ ⚡ Lệnh ĐT (khóa)..." if resolved_mode == "agent" else "⏹ ĐT đang nghe (khóa)..."
+        self._emit(AppState.RECORDING, message=msg)
+        return {"ok": True, "sample_rate": sr, "language": lang, "mode": resolved_mode}
 
     def append_phone_audio_chunk(
         self,
@@ -1004,6 +1250,7 @@ class DesktopCompanionController:
             chunks = list(self._phone_audio_chunks)
             capture_sr = self._phone_audio_sample_rate
             language = self._phone_audio_language
+            capture_mode = self._phone_audio_mode
             started_at = self._phone_audio_started_at
             self._phone_audio_active = False
             self._phone_audio_chunks = []
@@ -1013,6 +1260,7 @@ class DesktopCompanionController:
                 if self._active_capture_source == "phone":
                     self._state = AppState.IDLE
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                     self._phone_recording_started_at = None
                     self._idle_event.set()
                 current_state = self._state
@@ -1020,6 +1268,7 @@ class DesktopCompanionController:
             else:
                 self._state = AppState.TRANSCRIBING
                 self._active_capture_source = "phone"
+                self._capture_mode = capture_mode
                 self._idle_event.clear()
                 current_state = self._state
                 should_transcribe = True
@@ -1057,7 +1306,7 @@ class DesktopCompanionController:
 
         worker = threading.Thread(
             target=self._transcribe_and_inject,
-            args=(wav_bytes, language, "phone", duration_s),
+            args=(wav_bytes, language, "phone", duration_s, capture_mode),
             name="pockethid-phone-stt-worker",
             daemon=True,
         )
@@ -1132,6 +1381,8 @@ class DesktopCompanionController:
         cmd = self._phone_session.poll(timeout_s=timeout_s, clamp=True)
         with self._lock:
             language = self.config.language
+        if cmd == "start_agent":
+            return {"command": "start_voice", "language": language, "mode": "agent"}
         return {"command": cmd, "language": language}
 
     def update_phone_status(
@@ -1215,6 +1466,7 @@ class DesktopCompanionController:
     def _begin_recorder_capture(self) -> str:
         with self._lock:
             self._pc_recording_started_at = self._clock()
+            capture_mode = self._capture_mode
         try:
             self.recorder.start()
         except Exception as exc:
@@ -1222,13 +1474,15 @@ class DesktopCompanionController:
             with self._lock:
                 self._state = AppState.ERROR
                 self._active_capture_source = None
+                self._capture_mode = "dictation"
                 self._pc_recording_started_at = None
                 self._last_error = str(exc)
                 self._idle_event.set()
             self._emit(AppState.ERROR, message="Mic error", error=str(exc))
             return AppState.ERROR.value
 
-        self._emit(AppState.RECORDING, message="⏹ PC đang nghe...")
+        msg = "⏹ ⚡ Lệnh PC..." if capture_mode == "agent" else "⏹ PC đang nghe..."
+        self._emit(AppState.RECORDING, message=msg)
         return AppState.RECORDING.value
 
     def stop_recording(self) -> str:
@@ -1272,6 +1526,11 @@ class DesktopCompanionController:
         return self._finish_capture_and_spawn_stt(language)
 
     def _finish_capture_and_spawn_stt(self, language: str) -> str:
+        with self._lock:
+            pc_started = self._pc_recording_started_at
+            self._pc_recording_started_at = None
+            capture_mode = self._capture_mode
+
         model_not_loaded = getattr(self.stt_engine, "is_loaded", True) is False
         if model_not_loaded:
             status_msg = (
@@ -1279,13 +1538,11 @@ class DesktopCompanionController:
                 if is_phowhisper_model(self.config.whisper_model)
                 else "⏳ Đang tải model Whisper..."
             )
+        elif capture_mode == "agent":
+            status_msg = "⚡ Đang xử lý lệnh..."
         else:
             status_msg = "⏳ PC đang dịch..."
         self._emit(AppState.TRANSCRIBING, message=status_msg)
-
-        with self._lock:
-            pc_started = self._pc_recording_started_at
-            self._pc_recording_started_at = None
 
         try:
             wav_bytes = self.recorder.stop()
@@ -1294,6 +1551,7 @@ class DesktopCompanionController:
             with self._lock:
                 self._state = AppState.ERROR
                 self._active_capture_source = None
+                self._capture_mode = "dictation"
                 self._last_error = str(exc)
                 self._idle_event.set()
             self._emit(AppState.ERROR, message="Stop mic error", error=str(exc))
@@ -1323,7 +1581,7 @@ class DesktopCompanionController:
 
         worker = threading.Thread(
             target=self._transcribe_and_inject,
-            args=(wav_bytes, language, "pc", duration_s),
+            args=(wav_bytes, language, "pc", duration_s, capture_mode),
             name="pockethid-stt-worker",
             daemon=True,
         )
@@ -1332,17 +1590,25 @@ class DesktopCompanionController:
         worker.start()
         return AppState.TRANSCRIBING.value
 
-    def toggle_recording(self) -> str:
-        """Atomically toggle dictation using the active mic source (Phone or PC).
+    def toggle_agent_recording(self) -> str:
+        """Toggle voice recording in AI Control / Agent mode (``mode="agent"``)."""
+        return self.toggle_recording(mode="agent")
+
+    def toggle_recording(self, *, mode: str = "dictation") -> str:
+        """Atomically toggle dictation or Agent control using the active mic source.
 
         - Step 1 checks any in-flight ``RECORDING`` (BOTH ``"pc"`` and ``"phone"``)
           or ``TRANSCRIBING`` state FIRST: stopping an active Phone session sends
           ``"finish_voice"`` (commit & output immediately) and enters
           ``TRANSCRIBING`` with a 3s watchdog!
-        - Step 2 dispatches ``start_voice`` to the connected Android phone when
-          Phone Mic is active.
+        - Step 2 dispatches ``start_voice`` / ``start_agent`` to the connected
+          Android phone when Phone Mic is active.
         - Step 3 falls back seamlessly to the local PC microphone + ``faster-whisper``.
         """
+        target_mode = mode.strip().lower() if isinstance(mode, str) else "dictation"
+        if target_mode not in VALID_CAPTURE_MODES:
+            target_mode = "dictation"
+
         # 1. Handle ANY active recording/transcribing state FIRST (both PC and Phone).
         with self._lock:
             if self._state == AppState.RECORDING:
@@ -1378,6 +1644,7 @@ class DesktopCompanionController:
                 self._cancel_phone_finish_timer_locked()
                 self._state = AppState.IDLE
                 self._active_capture_source = None
+                self._capture_mode = "dictation"
                 self._phone_recording_started_at = None
                 self._idle_event.set()
             self._emit(AppState.IDLE, message="")
@@ -1393,6 +1660,7 @@ class DesktopCompanionController:
                 with self._lock:
                     self._state = AppState.ERROR
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                     self._last_error = err_msg
                     self._idle_event.set()
                 self._emit(AppState.ERROR, message=err_msg, error=err_msg)
@@ -1418,22 +1686,26 @@ class DesktopCompanionController:
                     self._cancel_phone_finish_timer_locked()
                     self._state = AppState.IDLE
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                     self._idle_event.set()
                 self._emit(AppState.IDLE, message="")
                 return AppState.IDLE.value
 
+            start_cmd = "start_agent" if target_mode == "agent" else "start_voice"
             delivered = self._phone_session.send_command(
-                "start_voice", language=language
+                start_cmd, language=language
             )
             if delivered:
                 with self._lock:
                     self._cancel_phone_finish_timer_locked()
                     self._state = AppState.RECORDING
                     self._active_capture_source = "phone"
+                    self._capture_mode = target_mode
                     self._phone_recording_started_at = self._clock()
                     self._last_error = ""
                     self._idle_event.clear()
-                self._emit(AppState.RECORDING, message="⏹ ĐT đang nghe...")
+                msg = "⏹ ⚡ Lệnh ĐT..." if target_mode == "agent" else "⏹ ĐT đang nghe..."
+                self._emit(AppState.RECORDING, message=msg)
                 return AppState.RECORDING.value
 
             # Push failed (e.g. Bluetooth socket closed remotely): session is already
@@ -1443,6 +1715,7 @@ class DesktopCompanionController:
                 with self._lock:
                     self._state = AppState.ERROR
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                     self._last_error = err_msg
                     self._idle_event.set()
                 self._emit(AppState.ERROR, message=err_msg, error=err_msg)
@@ -1456,6 +1729,7 @@ class DesktopCompanionController:
             if self._state in (AppState.IDLE, AppState.ERROR):
                 self._state = AppState.RECORDING
                 self._active_capture_source = "pc"
+                self._capture_mode = target_mode
                 self._last_error = ""
                 self._idle_event.clear()
                 action = "start_pc"
@@ -1509,6 +1783,7 @@ class DesktopCompanionController:
             self._pc_recording_started_at = None
             self._state = AppState.IDLE
             self._active_capture_source = None
+            self._capture_mode = "dictation"
             self._idle_event.set()
 
         if was_phone:
@@ -1528,13 +1803,29 @@ class DesktopCompanionController:
         language: str,
         source: str = "pc",
         duration_s: float = 0.0,
+        capture_mode: str = "dictation",
     ) -> None:
         try:
             if not wav_bytes:
                 with self._lock:
                     self._state = AppState.IDLE
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                 self._emit(AppState.IDLE, message="Không có âm thanh")
+                return
+
+            if capture_mode == "agent":
+                try:
+                    raw_text = self.stt_engine.transcribe(
+                        wav_bytes,
+                        language=language,
+                        initial_prompt_override=AGENT_INITIAL_PROMPT,
+                    )
+                except TypeError:
+                    raw_text = self.stt_engine.transcribe(wav_bytes, language=language)
+                self.execute_agent_utterance(
+                    raw_text, source=source, duration_s=duration_s
+                )
                 return
 
             raw_text = self.stt_engine.transcribe(wav_bytes, language=language)
@@ -1544,6 +1835,7 @@ class DesktopCompanionController:
                 with self._lock:
                     self._state = AppState.IDLE
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                 self._emit(AppState.IDLE, message="Không nhận diện được lời nói")
                 return
 
@@ -1606,18 +1898,33 @@ class DesktopCompanionController:
             self._idle_event.set()
 
     def inject_remote_text(
-        self, text: str, auto_commands: bool = True
+        self,
+        text: str,
+        auto_commands: bool = True,
+        *,
+        mode: str | None = None,
     ) -> dict[str, Any]:
         """Inject Vietnamese Unicode text sent by PocketHID Android over BT/LAN.
 
-        Applies inline punctuation rules AND optional Tiny AI editing on PC before
-        typing via Win32 ``SendInput`` so phone voice gets full PC AI quality with
-        0 MB extra RAM on the phone.
+        When ``mode == "agent"`` (or active phone capture mode is ``"agent"``),
+        routes the spoken command straight into ``execute_agent_utterance()``
+        so it fires safe Windows shortcuts instead of typing literal text.
         """
         if not isinstance(text, str):
             raise TypeError(f"text must be str, got {type(text).__name__}.")
 
         phone_duration_s = self._consume_phone_recording_duration()
+        with self._lock:
+            active_mode = self._capture_mode
+        effective_mode = (
+            mode.strip().lower()
+            if isinstance(mode, str) and mode.strip().lower() in VALID_CAPTURE_MODES
+            else active_mode
+        )
+        if effective_mode == "agent":
+            return self.execute_agent_utterance(
+                text, source="phone", duration_s=phone_duration_s
+            )
         parser = VoiceCommandParser(
             enable_commands=auto_commands,
             append_trailing_space=self.config.append_trailing_space,

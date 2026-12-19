@@ -203,7 +203,16 @@ class PocketStringsTest {
             "settingsStatsSectionTitle" to { PocketStrings.settingsStatsSectionTitle(it) },
             "settingsStatsPhoneLabel" to { PocketStrings.settingsStatsPhoneLabel(it) },
             "settingsStatsLaptopLabel" to { PocketStrings.settingsStatsLaptopLabel(it) },
-            "settingsStatsResetBtn" to { PocketStrings.settingsStatsResetBtn(it) }
+            "settingsStatsResetBtn" to { PocketStrings.settingsStatsResetBtn(it) },
+            // v2.1.0 AI Control / Agent Mode
+            "oneHandAgentButton" to { PocketStrings.oneHandAgentButton(it) },
+            "voiceBtnRunAgent" to { PocketStrings.voiceBtnRunAgent(it) },
+            "notifActionAgent" to { PocketStrings.notifActionAgent(it) },
+            "notifAgentListeningLocked" to { PocketStrings.notifAgentListening(it, true) },
+            "notifAgentListeningUnlocked" to { PocketStrings.notifAgentListening(it, false) },
+            "agentCommandSent" to { PocketStrings.agentCommandSent(it) },
+            "agentHidExecuted" to { PocketStrings.agentHidExecuted(it, "Win + V") },
+            "agentUnmatched" to { PocketStrings.agentUnmatched(it) }
         )
 
         for ((name, evaluator) in stringEvaluators) {

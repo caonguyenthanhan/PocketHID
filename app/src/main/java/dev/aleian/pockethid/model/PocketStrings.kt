@@ -897,4 +897,40 @@ object PocketStrings {
         AppLanguage.ENGLISH -> "Reset Usage Stats"
         AppLanguage.VIETNAMESE -> "Đặt lại thống kê sử dụng"
     }
+
+    // --- v2.1.0 AI Control / Agent Mode ---
+    fun oneHandAgentButton(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "Agent"
+        AppLanguage.VIETNAMESE -> "Lệnh AI"
+    }
+
+    fun voiceBtnRunAgent(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "⚡ Run Command"
+        AppLanguage.VIETNAMESE -> "⚡ Chạy lệnh"
+    }
+
+    fun notifActionAgent(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "⚡ Agent"
+        AppLanguage.VIETNAMESE -> "⚡ Lệnh"
+    }
+
+    fun notifAgentListening(lang: AppLanguage, lockScreenStream: Boolean) = when (lang) {
+        AppLanguage.ENGLISH -> if (lockScreenStream) "⚡ Streaming Agent command (locked)..." else "⚡ Listening for Agent command..."
+        AppLanguage.VIETNAMESE -> if (lockScreenStream) "⚡ Đang thu lệnh Agent (khóa màn hình)..." else "⚡ Đang nghe lệnh Agent..."
+    }
+
+    fun agentCommandSent(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "⚡ Sent command to PC Agent"
+        AppLanguage.VIETNAMESE -> "⚡ Đã gửi lệnh tới Agent PC"
+    }
+
+    fun agentHidExecuted(lang: AppLanguage, summary: String) = when (lang) {
+        AppLanguage.ENGLISH -> "⚡ Pressed $summary"
+        AppLanguage.VIETNAMESE -> "⚡ Đã bấm $summary"
+    }
+
+    fun agentUnmatched(lang: AppLanguage) = when (lang) {
+        AppLanguage.ENGLISH -> "⚡ Command not recognized"
+        AppLanguage.VIETNAMESE -> "⚡ Chưa nhận diện được lệnh"
+    }
 }

@@ -512,6 +512,21 @@ def run_self_test() -> int:
             batt.get("battery_pct"),
         )
 
+        # 10. v2.1.0 checks: 2-tier AI Control / Agent Engine + multi-key Win32 chord builder
+        from pockethid_desktop.agent_engine import AgentCommandEngine, AgentSafetyLevel
+        from pockethid_desktop.win32_injector import build_hotkey_inputs
+
+        agent_eng = AgentCommandEngine()
+        win_v_plan = agent_eng.plan("mở windows v")
+        if not win_v_plan.steps or win_v_plan.steps[0].keys != ("win", "v"):
+            raise RuntimeError(f"Agent failed to plan 'mở windows v': {win_v_plan}")
+        if win_v_plan.safety != AgentSafetyLevel.GREEN:
+            raise RuntimeError(f"Unexpected safety for Win+V: {win_v_plan.safety}")
+        chord_events = build_hotkey_inputs(("win", "v"))
+        if len(chord_events) != 4:
+            raise RuntimeError(f"Unexpected Win+V event count: {len(chord_events)}")
+        logger.info("Self-test v2.1.0 Agent Engine OK (Win+V events=%d)", len(chord_events))
+
         logger.info("SELF_TEST_OK")
         _safe_print("SELF_TEST_OK")
         return 0
@@ -802,6 +817,7 @@ def _run_companion(
             )
 
     hotkey_listener: GlobalHotkeyListener | None = None
+    agent_hotkey_listener: GlobalHotkeyListener | None = None
     hotkey_error: str | None = None
     try:
         hotkey_listener = GlobalHotkeyListener(
@@ -818,6 +834,20 @@ def _run_companion(
             if bt_server is not None:
                 bt_server.stop()
             return 1
+
+    try:
+        agent_hotkey_listener = GlobalHotkeyListener(
+            config.agent_hotkey,
+            callback=controller.toggle_agent_recording,
+        )
+        agent_hotkey_listener.start()
+    except Exception as exc:
+        logger.warning(
+            "Could not register Agent hotkey '%s' (%s); pill ⚡ button remains available.",
+            config.agent_hotkey,
+            exc,
+        )
+        agent_hotkey_listener = None
 
     lan_error: str | None = None
     if config.lan_enabled:
@@ -891,6 +921,8 @@ def _run_companion(
             instance_guard.stop_wake_listener()
         if hotkey_listener is not None:
             hotkey_listener.stop()
+        if agent_hotkey_listener is not None:
+            agent_hotkey_listener.stop()
         if bt_server is not None:
             bt_server.stop()
         with lan_lock:

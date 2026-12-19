@@ -29,7 +29,7 @@ sealed class BridgeResult {
 }
 
 sealed class PhonePollCommand {
-    data class StartVoice(val language: String) : PhonePollCommand()
+    data class StartVoice(val language: String, val mode: String = "dictation") : PhonePollCommand()
     data object FinishVoice : PhonePollCommand()
     data object CancelVoice : PhonePollCommand()
     data object StopVoice : PhonePollCommand()
@@ -159,7 +159,9 @@ object DesktopLanBridgeClient {
                     ?.lowercase(Locale.ROOT)
                     ?.ifBlank { "auto" }
                     ?: "auto"
-                PhonePollCommand.StartVoice(language)
+                val rawMode = (fields["mode"] as? String)?.trim()?.lowercase(Locale.ROOT)
+                val mode = if (rawMode == "agent") "agent" else "dictation"
+                PhonePollCommand.StartVoice(language, mode)
             }
             "finish_voice" -> PhonePollCommand.FinishVoice
             "cancel_voice" -> PhonePollCommand.CancelVoice
@@ -217,6 +219,40 @@ object DesktopLanBridgeClient {
             method = "POST",
             path = "/trigger/toggle",
             jsonBody = "{}"
+        )
+    }
+
+    suspend fun toggleAgentRecording(host: String, port: Int, token: String): BridgeResult {
+        return executeRequest(
+            host = host,
+            port = port,
+            token = token,
+            method = "POST",
+            path = "/trigger/agent",
+            jsonBody = "{}"
+        )
+    }
+
+    suspend fun sendAgentCommand(
+        host: String,
+        port: Int,
+        token: String,
+        text: String
+    ): BridgeResult {
+        if (text.isBlank()) {
+            return BridgeResult.Failure("Text is empty")
+        }
+        val sb = StringBuilder(text.length + 24)
+        sb.append("{\"text\":")
+        appendJsonString(sb, text)
+        sb.append('}')
+        return executeRequest(
+            host = host,
+            port = port,
+            token = token,
+            method = "POST",
+            path = "/agent/execute",
+            jsonBody = sb.toString()
         )
     }
 

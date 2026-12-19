@@ -101,6 +101,7 @@ class FakeTextInjector:
         self.error = error
         self.texts: list[str] = []
         self.commands: list[VoiceCommand] = []
+        self.hotkeys: list[tuple[str, ...]] = []
 
     def inject_text(self, text: str) -> None:
         if self.error is not None:
@@ -111,6 +112,11 @@ class FakeTextInjector:
         if self.error is not None:
             raise self.error
         self.commands.append(cmd)
+
+    def inject_hotkey(self, keys: tuple[str, ...] | list[str]) -> None:
+        if self.error is not None:
+            raise self.error
+        self.hotkeys.append(tuple(keys))
 
 
 @pytest.fixture

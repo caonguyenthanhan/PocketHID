@@ -17,6 +17,7 @@ Safety guarantees:
 from __future__ import annotations
 
 import gc
+import json
 import logging
 import os
 from pathlib import Path
@@ -86,6 +87,32 @@ _SYSTEM_PROMPT_POLISH_EN: str = (
     "into '- ...' bullet lines without adding new ideas or explanations. "
     "Output ONLY the edited text."
 )
+
+
+_SYSTEM_PROMPT_AGENT: str = (
+    "You convert a Vietnamese or English spoken Windows desktop control command into "
+    "a compact JSON object with a 'steps' array of keyboard hotkeys. "
+    "Allowed modifiers: ctrl, alt, shift, win. "
+    "Allowed keys: a-z, 0-9, f1-f12, enter, tab, escape, space, backspace, delete, "
+    "home, end, pageup, pagedown, left, right, up, down, plus, minus, period, "
+    "volume_up, volume_down, volume_mute, media_play_pause, media_next, media_prev. "
+    "Example input: 'mở lại tab vừa tắt' -> "
+    "{\"steps\":[{\"keys\":[\"ctrl\",\"shift\",\"t\"],\"label\":\"Mở lại tab vừa đóng\"}]}. "
+    "Example input: 'chọn hết rồi copy' -> "
+    "{\"steps\":[{\"keys\":[\"ctrl\",\"a\"],\"label\":\"Chọn tất cả\"},"
+    "{\"keys\":[\"ctrl\",\"c\"],\"label\":\"Sao chép\"}]}. "
+    "If the request is unsafe, destructive (shutdown/format/delete system), or not a "
+    "valid keyboard shortcut, output {\"steps\":[]}. Output ONLY valid JSON, nothing else."
+)
+
+
+def build_agent_plan_prompt(utterance: str) -> str:
+    """Build a ChatML prompt for structured Windows hotkey planning."""
+    return (
+        f"<|im_start|>system\n{_SYSTEM_PROMPT_AGENT}<|im_end|>\n"
+        f"<|im_start|>user\n{utterance.strip()}<|im_end|>\n"
+        f"<|im_start|>assistant\n"
+    )
 
 
 def build_tiny_ai_prompt(
@@ -420,3 +447,107 @@ class TinyAiEditor:
                 exc,
             )
             return text
+
+    def plan_agent_steps(
+        self,
+        utterance: str,
+        *,
+        local_only: bool = True,
+    ) -> list[dict[str, Any]] | None:
+        """Translate a natural-language desktop command into validated JSON hotkey steps.
+
+        Reuses the same offline ``ctranslate2.Generator`` + ``Tokenizer`` as ``edit()``
+        so zero additional model memory is allocated. When ``local_only=True`` (default),
+        only runs if the Tiny AI model is already cached locally (never blocks a live
+        command with a surprise multi-hundred-MB download).
+
+        Returns:
+            List of raw step dicts (``{"keys": [...], "label": "..."}``) or ``None``
+            when unavailable / invalid JSON / empty.
+        """
+        if not isinstance(utterance, str) or not utterance.strip():
+            return None
+
+        t0 = time.perf_counter()
+        try:
+            loaded = self._ensure_loaded(local_only=local_only)
+            if loaded is None:
+                return None
+            generator, tokenizer = loaded
+
+            prompt = build_agent_plan_prompt(utterance)
+            encoded = tokenizer.encode(prompt, add_special_tokens=False)
+            prompt_tokens = list(getattr(encoded, "tokens", ()))
+            if not prompt_tokens:
+                return None
+
+            results = generator.generate_batch(
+                [prompt_tokens],
+                beam_size=1,
+                sampling_topk=1,
+                sampling_temperature=0.0,
+                repetition_penalty=1.02,
+                max_length=160,
+                end_token=["<|im_end|>", "<|endoftext|>"],
+                include_prompt_in_result=False,
+            )
+            if not results:
+                return None
+
+            first = results[0]
+            raw_json = ""
+            seq_ids = getattr(first, "sequences_ids", None)
+            if seq_ids and seq_ids[0]:
+                raw_json = tokenizer.decode(seq_ids[0], skip_special_tokens=True)
+            else:
+                seqs = getattr(first, "sequences", None)
+                if seqs and seqs[0]:
+                    ids = [
+                        tid
+                        for tok in seqs[0]
+                        if (tid := tokenizer.token_to_id(tok)) is not None
+                    ]
+                    raw_json = (
+                        tokenizer.decode(ids, skip_special_tokens=True)
+                        if ids
+                        else "".join(seqs[0])
+                    )
+
+            cleaned = _CHATML_TOKEN_RE.sub("", raw_json).strip()
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start < 0 or end <= start:
+                return None
+            parsed = json.loads(cleaned[start : end + 1])
+            steps = parsed.get("steps") if isinstance(parsed, dict) else None
+            if not isinstance(steps, list) or not steps:
+                return None
+
+            valid_steps: list[dict[str, Any]] = []
+            for item in steps[:5]:
+                if not isinstance(item, dict):
+                    continue
+                keys = item.get("keys")
+                if not isinstance(keys, list) or not keys:
+                    continue
+                str_keys = [str(k).strip().lower() for k in keys if str(k).strip()]
+                if not str_keys:
+                    continue
+                label = str(item.get("label") or "").strip()
+                valid_steps.append({"keys": str_keys, "label": label})
+
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            logger.info(
+                "Tiny AI Agent planned %d step(s) in %.0fms for %r",
+                len(valid_steps),
+                elapsed_ms,
+                utterance[:60],
+            )
+            return valid_steps if valid_steps else None
+        except Exception as exc:
+            logger.warning(
+                "Tiny AI Agent planning failed after %.0fms (%s).",
+                (time.perf_counter() - t0) * 1000.0,
+                exc,
+            )
+            return None

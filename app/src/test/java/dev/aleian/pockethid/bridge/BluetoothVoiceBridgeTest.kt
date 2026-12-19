@@ -92,6 +92,18 @@ class BluetoothVoiceBridgeTest {
             BluetoothVoiceBridge.parseIncomingFrame("{\"cmd\":\"stop_voice\"}\r\n")
         )
         assertEquals(
+            BtVoiceCommand.StartVoice("vi", "agent"),
+            BluetoothVoiceBridge.parseIncomingFrame("{\"cmd\":\"start_voice\",\"language\":\"vi\",\"mode\":\"agent\"}\n")
+        )
+        assertEquals(
+            "{\"cmd\":\"inject_agent\",\"text\":\"mở windows v\"}\n",
+            BluetoothVoiceBridge.buildInjectAgentFrame("mở windows v")
+        )
+        assertEquals(
+            "{\"cmd\":\"audio_start\",\"codec\":\"ima_adpcm\",\"sample_rate\":16000,\"language\":\"vi\",\"mode\":\"agent\"}\n",
+            BluetoothVoiceBridge.buildAudioStartFrame(16000, "vi", "agent")
+        )
+        assertEquals(
             BtVoiceCommand.FinishVoice,
             BluetoothVoiceBridge.parseIncomingFrame("{\"cmd\":\"finish_voice\"}\n")
         )

@@ -11,7 +11,7 @@ import ctypes
 from ctypes import wintypes
 import sys
 import time
-from typing import Protocol, runtime_checkable
+from typing import Protocol, Sequence, runtime_checkable
 
 from pockethid_desktop.voice_commands import VoiceCommand
 
@@ -20,6 +20,7 @@ INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 INPUT_HARDWARE = 2
 
+KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 
@@ -27,12 +28,125 @@ KEYEVENTF_UNICODE = 0x0004
 VK_BACK = 0x08
 VK_TAB = 0x09
 VK_RETURN = 0x0D
+VK_SHIFT = 0x10
 VK_CONTROL = 0x11
+VK_MENU = 0x12  # Alt
 VK_ESCAPE = 0x1B
+VK_SPACE = 0x20
+VK_PRIOR = 0x21  # Page Up
+VK_NEXT = 0x22   # Page Down
+VK_END = 0x23
+VK_HOME = 0x24
+VK_LEFT = 0x25
+VK_UP = 0x26
+VK_RIGHT = 0x27
+VK_DOWN = 0x28
+VK_SNAPSHOT = 0x2C  # Print Screen
+VK_INSERT = 0x2D
+VK_DELETE = 0x2E
 VK_A = 0x41
 VK_C = 0x43
 VK_V = 0x56
 VK_Z = 0x5A
+VK_LWIN = 0x5B
+VK_VOLUME_MUTE = 0xAD
+VK_VOLUME_DOWN = 0xAE
+VK_VOLUME_UP = 0xAF
+VK_MEDIA_NEXT_TRACK = 0xB0
+VK_MEDIA_PREV_TRACK = 0xB1
+VK_MEDIA_PLAY_PAUSE = 0xB3
+VK_OEM_PLUS = 0xBB
+VK_OEM_COMMA = 0xBC
+VK_OEM_MINUS = 0xBD
+VK_OEM_PERIOD = 0xBE
+
+MODIFIER_KEYS: frozenset[str] = frozenset({"ctrl", "alt", "shift", "win"})
+
+_EXTENDED_VKS: frozenset[int] = frozenset(
+    {
+        VK_LWIN,
+        VK_PRIOR,
+        VK_NEXT,
+        VK_END,
+        VK_HOME,
+        VK_LEFT,
+        VK_UP,
+        VK_RIGHT,
+        VK_DOWN,
+        VK_SNAPSHOT,
+        VK_INSERT,
+        VK_DELETE,
+    }
+)
+
+SUPPORTED_HOTKEY_VK: dict[str, int] = {
+    "ctrl": VK_CONTROL,
+    "alt": VK_MENU,
+    "shift": VK_SHIFT,
+    "win": VK_LWIN,
+    "backspace": VK_BACK,
+    "tab": VK_TAB,
+    "enter": VK_RETURN,
+    "escape": VK_ESCAPE,
+    "space": VK_SPACE,
+    "pageup": VK_PRIOR,
+    "pagedown": VK_NEXT,
+    "end": VK_END,
+    "home": VK_HOME,
+    "left": VK_LEFT,
+    "up": VK_UP,
+    "right": VK_RIGHT,
+    "down": VK_DOWN,
+    "printscreen": VK_SNAPSHOT,
+    "insert": VK_INSERT,
+    "delete": VK_DELETE,
+    "volume_mute": VK_VOLUME_MUTE,
+    "volume_down": VK_VOLUME_DOWN,
+    "volume_up": VK_VOLUME_UP,
+    "media_next": VK_MEDIA_NEXT_TRACK,
+    "media_prev": VK_MEDIA_PREV_TRACK,
+    "media_play_pause": VK_MEDIA_PLAY_PAUSE,
+    "plus": VK_OEM_PLUS,
+    "comma": VK_OEM_COMMA,
+    "minus": VK_OEM_MINUS,
+    "period": VK_OEM_PERIOD,
+    **{chr(ord("a") + i): 0x41 + i for i in range(26)},
+    **{str(i): 0x30 + i for i in range(10)},
+    **{f"f{i}": 0x70 + (i - 1) for i in range(1, 13)},
+}
+
+_KEY_DISPLAY_LABELS: dict[str, str] = {
+    "ctrl": "Ctrl",
+    "alt": "Alt",
+    "shift": "Shift",
+    "win": "Win",
+    "enter": "Enter",
+    "tab": "Tab",
+    "escape": "Esc",
+    "space": "Space",
+    "backspace": "Backspace",
+    "delete": "Delete",
+    "insert": "Insert",
+    "home": "Home",
+    "end": "End",
+    "pageup": "PgUp",
+    "pagedown": "PgDn",
+    "left": "←",
+    "right": "→",
+    "up": "↑",
+    "down": "↓",
+    "printscreen": "PrtSc",
+    "plus": "+",
+    "minus": "-",
+    "period": ".",
+    "comma": ",",
+    "volume_up": "Vol+",
+    "volume_down": "Vol-",
+    "volume_mute": "Mute",
+    "media_play_pause": "Play/Pause",
+    "media_next": "Next",
+    "media_prev": "Prev",
+}
 
 ULONG_PTR = (
     ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
@@ -152,11 +266,92 @@ def utf16_code_units(text: str) -> list[int]:
 
 
 def _make_vk_input(vk: int, *, key_up: bool = False) -> INPUT:
-    flags = KEYEVENTF_KEYUP if key_up else 0
+    flags = KEYEVENTF_EXTENDEDKEY if vk in _EXTENDED_VKS else 0
+    if key_up:
+        flags |= KEYEVENTF_KEYUP
     return INPUT(
         type=INPUT_KEYBOARD,
         ki=KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0),
     )
+
+
+def normalize_key_name(key: str) -> str:
+    """Normalize a canonical hotkey name or common synonym to a ``SUPPORTED_HOTKEY_VK`` key."""
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("Key name must be a non-empty string.")
+    k = key.strip().lower().replace("-", "_").replace(" ", "_")
+    synonyms = {
+        "control": "ctrl",
+        "lctrl": "ctrl",
+        "rctrl": "ctrl",
+        "windows": "win",
+        "window": "win",
+        "lwin": "win",
+        "meta": "win",
+        "super": "win",
+        "esc": "escape",
+        "return": "enter",
+        "del": "delete",
+        "bs": "backspace",
+        "pgup": "pageup",
+        "pgdn": "pagedown",
+        "prtsc": "printscreen",
+        "+": "plus",
+        "=": "plus",
+        "-": "minus",
+        ".": "period",
+        ",": "comma",
+    }
+    resolved = synonyms.get(k, k)
+    if resolved not in SUPPORTED_HOTKEY_VK:
+        raise ValueError(f"Unsupported key name: {key!r}")
+    return resolved
+
+
+def format_hotkey_label(keys: Sequence[str]) -> str:
+    """Format a normalized hotkey sequence into a clean user-facing badge (e.g. ``Win + V``)."""
+    parts: list[str] = []
+    for raw in keys:
+        k = normalize_key_name(raw)
+        if k in _KEY_DISPLAY_LABELS:
+            parts.append(_KEY_DISPLAY_LABELS[k])
+        else:
+            parts.append(k.upper())
+    return " + ".join(parts)
+
+
+def build_hotkey_inputs(keys: Sequence[str]) -> list[INPUT]:
+    """Build Win32 ``INPUT`` keyboard events for an arbitrary safe key chord (e.g. ``Win+V``)."""
+    if not keys:
+        raise ValueError("keys must contain at least one key.")
+    normalized = [normalize_key_name(k) for k in keys]
+    if len(normalized) > 4:
+        raise ValueError(f"Too many keys in single hotkey chord ({len(normalized)} > 4).")
+
+    mod_order = {"ctrl": 0, "win": 1, "alt": 2, "shift": 3}
+    mods: list[str] = []
+    primaries: list[str] = []
+    for k in normalized:
+        if k in MODIFIER_KEYS:
+            if k not in mods:
+                mods.append(k)
+        else:
+            primaries.append(k)
+    mods.sort(key=lambda m: mod_order[m])
+
+    if not primaries:
+        # Single modifier tap (e.g. ["win"])
+        primaries = [mods.pop()]
+
+    events: list[INPUT] = []
+    for m in mods:
+        events.append(_make_vk_input(SUPPORTED_HOTKEY_VK[m], key_up=False))
+    for p in primaries:
+        events.append(_make_vk_input(SUPPORTED_HOTKEY_VK[p], key_up=False))
+        events.append(_make_vk_input(SUPPORTED_HOTKEY_VK[p], key_up=True))
+    for m in reversed(mods):
+        events.append(_make_vk_input(SUPPORTED_HOTKEY_VK[m], key_up=True))
+    return events
 
 
 def _make_unicode_input(code_unit: int, *, key_up: bool = False) -> INPUT:
@@ -274,3 +469,7 @@ class Win32TextInjector:
             cmd: Voice command enum value.
         """
         self._send_events(build_command_inputs(cmd))
+
+    def inject_hotkey(self, keys: Sequence[str]) -> None:
+        """Send an arbitrary validated virtual-key chord (e.g. ``('win', 'v')``)."""
+        self._send_events(build_hotkey_inputs(keys))

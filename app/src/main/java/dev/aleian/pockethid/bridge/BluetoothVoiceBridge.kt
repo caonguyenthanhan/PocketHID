@@ -32,7 +32,7 @@ import java.util.Locale
 import java.util.UUID
 
 sealed class BtVoiceCommand {
-    data class StartVoice(val language: String) : BtVoiceCommand()
+    data class StartVoice(val language: String, val mode: String = "dictation") : BtVoiceCommand()
     data object FinishVoice : BtVoiceCommand()
     data object CancelVoice : BtVoiceCommand()
     data object StopVoice : BtVoiceCommand()
@@ -92,6 +92,9 @@ object BluetoothVoiceBridge {
     private val _remoteVoiceState = MutableStateFlow("idle")
     val remoteVoiceState: StateFlow<String> = _remoteVoiceState.asStateFlow()
 
+    private val _remoteVoiceMode = MutableStateFlow("dictation")
+    val remoteVoiceMode: StateFlow<String> = _remoteVoiceMode.asStateFlow()
+
     private val _remotePartialText = MutableStateFlow("")
     val remotePartialText: StateFlow<String> = _remotePartialText.asStateFlow()
 
@@ -142,6 +145,17 @@ object BluetoothVoiceBridge {
     }
 
     /**
+     * Builds an `inject_agent` frame routing spoken control commands to PC's 2-tier Agent Engine.
+     */
+    fun buildInjectAgentFrame(text: String): String {
+        val sb = StringBuilder(text.length + 36)
+        sb.append("{\"cmd\":\"inject_agent\",\"text\":")
+        appendJsonString(sb, text)
+        sb.append("}\n")
+        return sb.toString()
+    }
+
+    /**
      * Builds a line-delimited (`\n`-terminated) keepalive ping JSON frame.
      */
     fun buildPingFrame(): String = "{\"cmd\":\"ping\"}\n"
@@ -149,12 +163,19 @@ object BluetoothVoiceBridge {
     /**
      * Builds an `audio_start` frame initiating a lock-screen IMA-ADPCM 4:1 audio stream to PC STT.
      */
-    fun buildAudioStartFrame(sampleRate: Int = 16000, language: String = "vi"): String {
-        val sb = StringBuilder(96)
+    fun buildAudioStartFrame(
+        sampleRate: Int = 16000,
+        language: String = "vi",
+        mode: String = "dictation"
+    ): String {
+        val sb = StringBuilder(112)
         sb.append("{\"cmd\":\"audio_start\",\"codec\":\"ima_adpcm\",\"sample_rate\":")
         sb.append(sampleRate)
         sb.append(",\"language\":")
         appendJsonString(sb, language)
+        if (mode.equals("agent", ignoreCase = true)) {
+            sb.append(",\"mode\":\"agent\"")
+        }
         sb.append("}\n")
         return sb.toString()
     }
@@ -264,7 +285,9 @@ object BluetoothVoiceBridge {
                     ?.lowercase(Locale.ROOT)
                     ?.ifBlank { "auto" }
                     ?: "auto"
-                BtVoiceCommand.StartVoice(language)
+                val rawMode = (fields["mode"] as? String)?.trim()?.lowercase(Locale.ROOT)
+                val mode = if (rawMode == "agent") "agent" else "dictation"
+                BtVoiceCommand.StartVoice(language, mode)
             }
             "finish_voice" -> BtVoiceCommand.FinishVoice
             "cancel_voice" -> BtVoiceCommand.CancelVoice
@@ -336,6 +359,18 @@ object BluetoothVoiceBridge {
         return sendFrame(buildInjectTextFrame(text = text, autoCommands = autoCommands))
     }
 
+    fun setRemoteVoiceMode(mode: String) {
+        _remoteVoiceMode.value = if (mode.equals("agent", ignoreCase = true)) "agent" else "dictation"
+    }
+
+    /**
+     * Sends an `inject_agent` frame over the active Bluetooth RFCOMM socket for PC AI Control / Agent.
+     */
+    suspend fun sendAgentCommand(text: String): Boolean {
+        if (text.isBlank()) return false
+        return sendFrame(buildInjectAgentFrame(text = text))
+    }
+
     /**
      * Sends a `ping` frame over the active Bluetooth RFCOMM socket.
      */
@@ -343,8 +378,12 @@ object BluetoothVoiceBridge {
         return sendFrame(buildPingFrame())
     }
 
-    suspend fun sendAudioStart(sampleRate: Int = 16000, language: String = "vi"): Boolean {
-        return sendFrame(buildAudioStartFrame(sampleRate = sampleRate, language = language))
+    suspend fun sendAudioStart(
+        sampleRate: Int = 16000,
+        language: String = "vi",
+        mode: String = "dictation"
+    ): Boolean {
+        return sendFrame(buildAudioStartFrame(sampleRate = sampleRate, language = language, mode = mode))
     }
 
     suspend fun sendAudioChunk(
@@ -395,6 +434,7 @@ object BluetoothVoiceBridge {
         }
         _bridgeState.value = BtBridgeState.DISCONNECTED
         _remoteVoiceState.value = "idle"
+        _remoteVoiceMode.value = "dictation"
         _remotePartialText.value = ""
         _pcTelemetry.value = null
     }
@@ -534,6 +574,7 @@ object BluetoothVoiceBridge {
         }
         _bridgeState.value = BtBridgeState.DISCONNECTED
         _remoteVoiceState.value = "idle"
+        _remoteVoiceMode.value = "dictation"
         _remotePartialText.value = ""
         _pcTelemetry.value = null
     }

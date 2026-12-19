@@ -61,6 +61,7 @@ class LockScreenAudioStreamer(
     @SuppressLint("MissingPermission")
     suspend fun start(
         language: String = "vi",
+        mode: String = "dictation",
         onAutoStopped: (suspend (Long) -> Unit)? = null
     ): Boolean {
         if (!hasMicPermission()) return false
@@ -86,7 +87,8 @@ class LockScreenAudioStreamer(
 
         val startedOnPc = BluetoothVoiceBridge.sendAudioStart(
             sampleRate = SAMPLE_RATE_HZ,
-            language = language
+            language = language,
+            mode = mode
         )
         if (!startedOnPc) {
             runCatching { recorder.release() }

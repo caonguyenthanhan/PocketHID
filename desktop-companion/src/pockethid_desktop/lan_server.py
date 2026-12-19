@@ -524,6 +524,60 @@ class DesktopLanServer:
                     self._send_json(HTTPStatus.OK, {"ok": True, **result})
                     return
 
+                if route == "/trigger/agent":
+                    agent_fn = getattr(target, "toggle_agent_recording", None)
+                    if not callable(agent_fn):
+                        self._send_json(
+                            HTTPStatus.NOT_IMPLEMENTED,
+                            {"ok": False, "error": "agent_unsupported"},
+                        )
+                        return
+                    state = agent_fn()
+                    self._send_json(HTTPStatus.OK, {"ok": True, "state": state})
+                    return
+
+                if route == "/agent/execute":
+                    ok, body = self._read_json_body(required=True)
+                    if not ok or body is None:
+                        return
+                    text = body.get("text")
+                    if not isinstance(text, str):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_text_must_be_string"},
+                        )
+                        return
+                    exec_fn = getattr(target, "execute_agent_utterance", None)
+                    if not callable(exec_fn):
+                        self._send_json(
+                            HTTPStatus.NOT_IMPLEMENTED,
+                            {"ok": False, "error": "agent_unsupported"},
+                        )
+                        return
+                    try:
+                        result = exec_fn(text=text, source="phone")
+                    except Exception as exc:
+                        logger.exception("Failed to execute agent utterance")
+                        self._send_json(
+                            HTTPStatus.INTERNAL_SERVER_ERROR,
+                            {"ok": False, "error": "agent_failed", "detail": str(exc)},
+                        )
+                        return
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    return
+
+                if route == "/agent/confirm":
+                    confirm_fn = getattr(target, "confirm_pending_agent_action", None)
+                    res = confirm_fn() if callable(confirm_fn) else {"action": "noop"}
+                    self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                    return
+
+                if route == "/agent/dismiss":
+                    dismiss_fn = getattr(target, "dismiss_pending_agent_action", None)
+                    dismissed = bool(dismiss_fn()) if callable(dismiss_fn) else False
+                    self._send_json(HTTPStatus.OK, {"ok": True, "dismissed": dismissed})
+                    return
+
                 if route == "/inject/command":
                     ok, body = self._read_json_body(required=True)
                     if not ok or body is None:

@@ -33,6 +33,11 @@ from pockethid_desktop.config import (
 logger = logging.getLogger(__name__)
 
 VIETNAMESE_INITIAL_PROMPT: str = DEFAULT_WHISPER_INITIAL_PROMPT
+AGENT_INITIAL_PROMPT: str = (
+    "Lệnh phím tắt Windows: Windows V, Win V, Ctrl C, Ctrl V, Ctrl X, Ctrl Z, Ctrl Y, "
+    "Ctrl A, Ctrl S, Ctrl F, Ctrl W, Ctrl T, Ctrl Shift T, Alt Tab, Alt F4, "
+    "Win Shift S, Win D, Win E, Win L, F5, F11, Escape, Enter, Tab, Backspace, Delete."
+)
 DEFAULT_VAD_PARAMETERS: dict[str, int] = {
     "min_silence_duration_ms": 450,
     "speech_pad_ms": 300,
@@ -54,7 +59,13 @@ class SpeechToTextEngine(Protocol):
         """Human-readable backend identifier."""
         ...
 
-    def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
+    def transcribe(
+        self,
+        wav_bytes: bytes,
+        language: str = "vi",
+        *,
+        initial_prompt_override: str | None = None,
+    ) -> str:
         """Transcribe 16-bit PCM WAV audio bytes into text.
 
         Args:
@@ -230,7 +241,13 @@ class FasterWhisperEngine:
             logger.info("Unloaded STT model %r from RAM.", self.model_size)
         return was_loaded
 
-    def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
+    def transcribe(
+        self,
+        wav_bytes: bytes,
+        language: str = "vi",
+        *,
+        initial_prompt_override: str | None = None,
+    ) -> str:
         """Transcribe WAV bytes locally using ``faster-whisper``.
 
         Uses deterministic decoding (``temperature=0.0``), anti-hallucination
@@ -254,11 +271,15 @@ class FasterWhisperEngine:
         buffer.name = "recording.wav"
 
         with self._load_lock:
-            prompt_text = self.initial_prompt
+            prompt_text = (
+                initial_prompt_override.strip()
+                if isinstance(initial_prompt_override, str) and initial_prompt_override.strip()
+                else self.initial_prompt
+            )
             active_model_name = self.model_size
 
         use_vi_prompt = (
-            lang == "vi"
+            (lang == "vi" or bool(initial_prompt_override))
             and not is_phowhisper_model(active_model_name)
             and bool(prompt_text)
         )
@@ -396,7 +417,13 @@ class OpenAICompatibleSTTEngine:
             f"model={self.model!r}, api_key='***')"
         )
 
-    def transcribe(self, wav_bytes: bytes, language: str = "vi") -> str:
+    def transcribe(
+        self,
+        wav_bytes: bytes,
+        language: str = "vi",
+        *,
+        initial_prompt_override: str | None = None,
+    ) -> str:
         """Upload WAV bytes to ``/audio/transcriptions`` and return recognized text.
 
         Args:

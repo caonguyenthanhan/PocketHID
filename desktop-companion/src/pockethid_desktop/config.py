@@ -6,7 +6,7 @@ persistence of ``~/.pockethid/desktop_config.json``.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import os
 from pathlib import Path
@@ -50,6 +50,7 @@ MIN_SAMPLE_RATE: int = 8000
 MAX_SAMPLE_RATE: int = 48000
 
 DEFAULT_HOTKEY: str = "ctrl+alt+space"
+DEFAULT_AGENT_HOTKEY: str = "ctrl+alt+a"
 DEFAULT_LANGUAGE: str = "vi"
 DEFAULT_MIC_SOURCE: str = "auto"
 DEFAULT_STT_BACKEND: str = "faster_whisper"
@@ -172,6 +173,9 @@ class DesktopConfig:
     """
 
     hotkey: str = DEFAULT_HOTKEY
+    agent_hotkey: str = DEFAULT_AGENT_HOTKEY
+    agent_ai_fallback: bool = True
+    agent_macros: dict[str, str] = field(default_factory=dict)
     language: str = DEFAULT_LANGUAGE
     mic_source: str = DEFAULT_MIC_SOURCE
     stt_backend: str = DEFAULT_STT_BACKEND
@@ -200,6 +204,20 @@ class DesktopConfig:
 
     def __post_init__(self) -> None:
         self.hotkey = self.hotkey.strip()
+        if not isinstance(self.agent_hotkey, str):
+            raise ValueError(
+                f"agent_hotkey must be a string, got {type(self.agent_hotkey).__name__}."
+            )
+        self.agent_hotkey = self.agent_hotkey.strip()
+        if not isinstance(self.agent_macros, dict):
+            raise ValueError(
+                f"agent_macros must be a dict, got {type(self.agent_macros).__name__}."
+            )
+        self.agent_macros = {
+            str(k).strip().lower(): str(v).strip().lower()
+            for k, v in self.agent_macros.items()
+            if str(k).strip() and str(v).strip()
+        }
         self.language = self.language.strip().lower()
         self.mic_source = self.mic_source.strip().lower()
         self.stt_backend = self.stt_backend.strip().lower()
@@ -242,6 +260,10 @@ class DesktopConfig:
         """Validate all configuration invariants, raising ValueError on violation."""
         if not self.hotkey:
             raise ValueError("hotkey must not be empty.")
+        if not self.agent_hotkey:
+            raise ValueError("agent_hotkey must not be empty.")
+        if self.agent_hotkey.lower() == self.hotkey.lower():
+            raise ValueError("agent_hotkey must differ from hotkey.")
         if self.language not in VALID_LANGUAGES:
             raise ValueError(
                 f"language must be one of {sorted(VALID_LANGUAGES)}, got {self.language!r}."
@@ -291,6 +313,7 @@ class DesktopConfig:
             "auto_voice_commands",
             "inline_voice_punctuation",
             "append_trailing_space",
+            "agent_ai_fallback",
             "show_floating_pill",
             "bluetooth_bridge_enabled",
             "lan_enabled",
@@ -383,6 +406,7 @@ def load_config(
     # Apply environment variable overrides
     str_env_map = {
         "POCKETHID_HOTKEY": "hotkey",
+        "POCKETHID_AGENT_HOTKEY": "agent_hotkey",
         "POCKETHID_LANGUAGE": "language",
         "POCKETHID_MIC_SOURCE": "mic_source",
         "POCKETHID_STT_BACKEND": "stt_backend",
@@ -448,6 +472,15 @@ def load_config(
         filtered["inline_voice_punctuation"] = _parse_bool(
             environ["POCKETHID_INLINE_PUNCTUATION"],
             "POCKETHID_INLINE_PUNCTUATION",
+        )
+
+    if (
+        "POCKETHID_AGENT_AI_FALLBACK" in environ
+        and environ["POCKETHID_AGENT_AI_FALLBACK"].strip() != ""
+    ):
+        filtered["agent_ai_fallback"] = _parse_bool(
+            environ["POCKETHID_AGENT_AI_FALLBACK"],
+            "POCKETHID_AGENT_AI_FALLBACK",
         )
 
     explicit_bind_host = (

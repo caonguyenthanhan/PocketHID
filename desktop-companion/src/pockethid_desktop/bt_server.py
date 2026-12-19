@@ -719,6 +719,10 @@ class DesktopBluetoothServer:
         def _push_command(command: str, language: str) -> bool:
             if command == "start_voice":
                 return _send_frame({"cmd": "start_voice", "language": language})
+            if command == "start_agent":
+                return _send_frame(
+                    {"cmd": "start_voice", "language": language, "mode": "agent"}
+                )
             if command in ("finish_voice", "cancel_voice", "stop_voice"):
                 return _send_frame({"cmd": command})
             return _send_frame({"cmd": "stop_voice"})
@@ -899,6 +903,7 @@ class DesktopBluetoothServer:
         if cmd == "inject_text":
             text = msg.get("text")
             auto_commands = msg.get("auto_commands", True)
+            mode = msg.get("mode")
             if not isinstance(text, str):
                 send_frame(
                     {"cmd": "ack", "ok": False, "error": "field_text_must_be_string"}
@@ -914,11 +919,36 @@ class DesktopBluetoothServer:
                 )
                 return
             try:
-                result = self._target.inject_remote_text(
-                    text=text, auto_commands=auto_commands
-                )
+                if isinstance(mode, str) and mode.strip().lower() == "agent":
+                    result = self._target.execute_agent_utterance(
+                        text=text, source="phone"
+                    )
+                else:
+                    result = self._target.inject_remote_text(
+                        text=text, auto_commands=auto_commands
+                    )
             except Exception as exc:
                 logger.exception("Bluetooth inject_text failed")
+                send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
+                return
+            send_frame({"cmd": "ack", "ok": True, **result})
+            return
+
+        if cmd == "inject_agent":
+            text = msg.get("text")
+            if not isinstance(text, str):
+                send_frame(
+                    {"cmd": "ack", "ok": False, "error": "field_text_must_be_string"}
+                )
+                return
+            exec_fn = getattr(self._target, "execute_agent_utterance", None)
+            if not callable(exec_fn):
+                send_frame({"cmd": "ack", "ok": False, "error": "agent_unsupported"})
+                return
+            try:
+                result = exec_fn(text=text, source="phone")
+            except Exception as exc:
+                logger.exception("Bluetooth inject_agent failed")
                 send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
                 return
             send_frame({"cmd": "ack", "ok": True, **result})
@@ -959,10 +989,12 @@ class DesktopBluetoothServer:
             if callable(begin_fn):
                 sample_rate = msg.get("sample_rate", 16000)
                 language = msg.get("language")
+                mode = msg.get("mode")
                 try:
                     res = begin_fn(
                         sample_rate=int(sample_rate),
                         language=language if isinstance(language, str) else None,
+                        mode=mode if isinstance(mode, str) else None,
                     )
                     send_frame({"cmd": "ack", "ok": True, **res})
                 except Exception as exc:

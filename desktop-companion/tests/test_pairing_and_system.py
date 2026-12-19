@@ -238,7 +238,7 @@ def test_brand_ico_asset_and_frozen_path_resolution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert __version__ == "2.0.0"
+    assert __version__ == "2.1.0"
     assert bool(get_pc_display_name())
 
     ico_path = resolve_asset_path("assets/pockethid.ico")

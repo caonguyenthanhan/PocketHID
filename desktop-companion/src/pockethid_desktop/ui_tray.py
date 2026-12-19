@@ -372,6 +372,10 @@ class FloatingMicPill:
         on_click_toggle: Callable[[], None],
         hotkey_label: str,
         visible: bool = True,
+        on_click_agent: Callable[[], None] | None = None,
+        agent_hotkey_label: str = "ctrl+alt+a",
+        on_click_confirm_agent: Callable[[], None] | None = None,
+        on_click_dismiss_agent: Callable[[], None] | None = None,
         on_click_cancel: Callable[[], None] | None = None,
         on_click_switch_source: Callable[[], None] | None = None,
         on_click_settings: Callable[[], None] | None = None,
@@ -387,6 +391,10 @@ class FloatingMicPill:
         self._tk = tk
         self._ttk = ttk
         self._on_click_toggle = on_click_toggle
+        self._on_click_agent = on_click_agent
+        self._agent_hotkey_label = agent_hotkey_label
+        self._on_click_confirm_agent = on_click_confirm_agent
+        self._on_click_dismiss_agent = on_click_dismiss_agent
         self._on_click_cancel = on_click_cancel
         self._on_click_switch_source = on_click_switch_source
         self._on_click_settings = on_click_settings
@@ -406,6 +414,7 @@ class FloatingMicPill:
 
         self._last_state: AppState = AppState.IDLE
         self._active_source: str = "pc"
+        self._capture_mode: str = "dictation"
         self._phone_connected: bool = False
         self._phone_device: str = ""
         self._phone_transport: str = ""
@@ -540,7 +549,29 @@ class FloatingMicPill:
             widget.bind("<Enter>", self._on_record_enter)
             widget.bind("<Leave>", self._on_record_leave)
 
-        # 2b. Inline Cancel button (✕) shown ONLY while RECORDING so main button
+        # 2b. Dedicated AI Control / Agent trigger button (⚡) right next to Mic!
+        self._agent_btn = tk.Label(
+            self._frame,
+            text="⚡",
+            bg="#451A03",
+            fg="#FDE68A",
+            font=("Segoe UI", 9, "bold"),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+        )
+        self._agent_btn.pack(side=tk.LEFT, padx=(4, 0))
+        self._agent_btn.bind(
+            "<Enter>",
+            lambda _e: self._agent_btn.configure(bg="#D97706", fg="#FFFFFF"),
+        )
+        self._agent_btn.bind(
+            "<Leave>",
+            lambda _e: self._apply_agent_btn_visuals(),
+        )
+        self._agent_btn.bind("<ButtonPress-1>", self._on_agent_click)
+
+        # 2c. Inline Cancel button (✕) shown ONLY while RECORDING so main button
         # acts cleanly as "Chốt & Xuất ngay" and ✕ aborts without outputting text.
         self._cancel_btn = tk.Label(
             self._frame,
@@ -562,6 +593,31 @@ class FloatingMicPill:
         )
         self._cancel_btn.bind("<ButtonPress-1>", self._on_cancel_click)
         self._cancel_btn_visible = False
+
+        # 2d. Inline Yellow-tier Agent confirmation buttons (✓ Chạy / ✕)
+        self._confirm_yes_btn = tk.Label(
+            self._frame,
+            text="✓ Chạy",
+            bg="#15803D",
+            fg="#FFFFFF",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+        )
+        self._confirm_yes_btn.bind("<ButtonPress-1>", self._on_confirm_agent_click)
+        self._confirm_no_btn = tk.Label(
+            self._frame,
+            text="✕",
+            bg="#7F1D1D",
+            fg="#FEE2E2",
+            font=("Segoe UI", 8, "bold"),
+            padx=5,
+            pady=2,
+            cursor="hand2",
+        )
+        self._confirm_no_btn.bind("<ButtonPress-1>", self._on_dismiss_agent_click)
+        self._confirm_bar_visible = False
 
         # 3. Right subtle divider + compact ⚙ Settings/QR button + — Hide button
         self._sep = tk.Frame(self._frame, bg=_PILL_BORDER, width=1, height=18)
@@ -624,6 +680,10 @@ class FloatingMicPill:
             command=self._on_click_toggle,
         )
         self._context_menu.add_command(
+            label=f"⚡ Ra lệnh Agent ({self._agent_hotkey_label})",
+            command=self._invoke_agent,
+        )
+        self._context_menu.add_command(
             label="📱 Đổi nhanh Mic (ĐT ↔ PC)",
             command=self._invoke_switch_source,
         )
@@ -658,7 +718,10 @@ class FloatingMicPill:
             self._dot_canvas,
             self._label,
             self._level_canvas,
+            self._agent_btn,
             self._cancel_btn,
+            self._confirm_yes_btn,
+            self._confirm_no_btn,
             self._sep,
             self._settings_btn,
             self._hide_btn,
@@ -692,13 +755,22 @@ class FloatingMicPill:
             )
         self._source_btn.configure(text=badge_text, bg=badge_bg, fg=badge_fg)
 
+    def _apply_agent_btn_visuals(self) -> None:
+        if self._last_state == AppState.RECORDING and self._capture_mode == "agent":
+            self._agent_btn.configure(bg="#D97706", fg="#FFFFFF")
+        else:
+            self._agent_btn.configure(bg="#451A03", fg="#FDE68A")
+
     def _apply_outer_border(self) -> None:
         if self._last_state == AppState.RECORDING:
-            border = (
-                _PILL_BORDER_REC_PHONE
-                if self._active_source == "phone"
-                else _PILL_BORDER_REC_PC
-            )
+            if self._capture_mode == "agent":
+                border = "#F59E0B"
+            else:
+                border = (
+                    _PILL_BORDER_REC_PHONE
+                    if self._active_source == "phone"
+                    else _PILL_BORDER_REC_PC
+                )
         else:
             border = _PILL_BORDER
         self.root.configure(bg=border)
@@ -828,6 +900,34 @@ class FloatingMicPill:
             self._cancel_btn.pack_forget()
             self._cancel_btn_visible = False
 
+    def _set_confirm_bar_visible(self, visible: bool) -> None:
+        if visible and not self._confirm_bar_visible:
+            self._confirm_yes_btn.pack(side=self._tk.LEFT, padx=(4, 0), before=self._sep)
+            self._confirm_no_btn.pack(side=self._tk.LEFT, padx=(3, 0), before=self._sep)
+            self._confirm_bar_visible = True
+        elif not visible and self._confirm_bar_visible:
+            self._confirm_yes_btn.pack_forget()
+            self._confirm_no_btn.pack_forget()
+            self._confirm_bar_visible = False
+
+    def _invoke_agent(self) -> None:
+        if self._on_click_agent is not None:
+            self._on_click_agent()
+
+    def _on_agent_click(self, _event: Any) -> str:
+        self._invoke_agent()
+        return "break"
+
+    def _on_confirm_agent_click(self, _event: Any) -> str:
+        if self._on_click_confirm_agent is not None:
+            self._on_click_confirm_agent()
+        return "break"
+
+    def _on_dismiss_agent_click(self, _event: Any) -> str:
+        if self._on_click_dismiss_agent is not None:
+            self._on_click_dismiss_agent()
+        return "break"
+
     def _invoke_open_log(self) -> None:
         if open_desktop_log_file():
             self.post_toast("Đã mở desktop.log")
@@ -930,6 +1030,8 @@ class FloatingMicPill:
     def _apply_controller_event(self, event: ControllerEvent) -> None:
         prev_state = self._last_state
         self._last_state = event.state
+        self._capture_mode = str(getattr(event, "capture_mode", "dictation") or "dictation")
+        pending_confirm = str(getattr(event, "pending_confirm_label", "") or "")
         self._update_source_state(
             active_source=event.active_source,
             phone_connected=event.phone_connected,
@@ -938,19 +1040,24 @@ class FloatingMicPill:
         )
         self._apply_outer_border()
         self._apply_toggle_surface_bg()
+        self._apply_agent_btn_visuals()
         self._set_cancel_btn_visible(event.state == AppState.RECORDING)
+        self._set_confirm_bar_visible(bool(pending_confirm) and event.state == AppState.IDLE)
 
         if event.state == AppState.RECORDING:
             self._cancel_toast_timer()
             if prev_state != AppState.RECORDING or self._recording_started_at is None:
                 self._recording_started_at = time.monotonic()
-            self._dot_canvas.itemconfig(
-                self._dot_id, fill=_STATE_COLORS[AppState.RECORDING]
-            )
+            dot_col = "#F59E0B" if self._capture_mode == "agent" else _STATE_COLORS[AppState.RECORDING]
+            self._dot_canvas.itemconfig(self._dot_id, fill=dot_col)
             bar_color = (
-                _PILL_BORDER_REC_PHONE
-                if event.active_source == "phone"
-                else _PILL_BORDER_REC_PC
+                "#F59E0B"
+                if self._capture_mode == "agent"
+                else (
+                    _PILL_BORDER_REC_PHONE
+                    if event.active_source == "phone"
+                    else _PILL_BORDER_REC_PC
+                )
             )
             self._level_canvas.itemconfig(self._level_bar_id, fill=bar_color)
             is_partial_preview = bool(
@@ -965,9 +1072,10 @@ class FloatingMicPill:
                 )
             else:
                 elapsed = max(0.0, time.monotonic() - self._recording_started_at)
-                self._label_var.set(
-                    format_recording_timer(event.active_source, elapsed)
-                )
+                timer_str = format_recording_timer(event.active_source, elapsed)
+                if self._capture_mode == "agent":
+                    timer_str = timer_str.replace("⏹ ", "⏹ ⚡ ", 1)
+                self._label_var.set(timer_str)
             if event.active_source == "phone":
                 # Subtle live cyan bar when Android mic is streaming
                 self._level_canvas.coords(self._level_bar_id, 0, 0, 22, 8)
@@ -1069,9 +1177,10 @@ class FloatingMicPill:
             self._dot_canvas.itemconfig(self._dot_id, fill=pulse_color)
             if self._recording_started_at is not None and not self._has_live_partial:
                 elapsed = max(0.0, time.monotonic() - self._recording_started_at)
-                self._label_var.set(
-                    format_recording_timer(self._active_source, elapsed)
-                )
+                timer_str = format_recording_timer(self._active_source, elapsed)
+                if self._capture_mode == "agent":
+                    timer_str = timer_str.replace("⏹ ", "⏹ ⚡ ", 1)
+                self._label_var.set(timer_str)
 
         if self._poll_tick % 33 == 0:  # ~2 seconds
             self._refresh_status_if_idle()
@@ -1627,16 +1736,34 @@ class PairingSettingsDialog:
         self._ai_model_combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._ai_model_combo.bind("<<ComboboxSelected>>", self._handle_ai_model_change)
 
+        self._agent_ai_var = tk.BooleanVar(
+            value=controller.config.agent_ai_fallback
+        )
+        tk.Checkbutton(
+            ai_card,
+            text=f"⚡ AI Control / Agent ({controller.config.agent_hotkey}): dùng Tiny AI khi lệnh phức tạp",
+            variable=self._agent_ai_var,
+            command=self._handle_agent_ai_toggle,
+            bg=card,
+            fg="#FDE68A",
+            activebackground=card,
+            activeforeground="#FFFFFF",
+            selectcolor=bg,
+            font=("Segoe UI", 8),
+            anchor="w",
+            cursor="hand2",
+        ).pack(fill=tk.X, pady=(3, 0))
+
         # Quick Toggles Card (Inline Punctuation + Trailing Space + LAN Bridge)
         toggles_card = tk.Frame(
             right_col,
             bg=card,
             padx=10,
-            pady=6,
+            pady=4,
             highlightbackground=border,
             highlightthickness=1,
         )
-        toggles_card.pack(fill=tk.X, pady=(0, 6))
+        toggles_card.pack(fill=tk.X, pady=(0, 4))
 
         self._inline_punct_var = tk.BooleanVar(
             value=controller.config.inline_voice_punctuation
@@ -1964,6 +2091,11 @@ class PairingSettingsDialog:
         if selected:
             self._controller.set_tiny_ai_model(selected, persist=True)
 
+    def _handle_agent_ai_toggle(self) -> None:
+        self._controller.set_agent_ai_fallback(
+            bool(self._agent_ai_var.get()), persist=True
+        )
+
     def _handle_prompt_save(self, _event: Any = None) -> None:
         new_val = self._prompt_var.get().strip()
         if new_val != self._controller.config.whisper_initial_prompt:
@@ -2039,6 +2171,9 @@ class PairingSettingsDialog:
 
             self._inline_punct_var.set(
                 bool(self._controller.config.inline_voice_punctuation)
+            )
+            self._agent_ai_var.set(
+                bool(self._controller.config.agent_ai_fallback)
             )
             self._trailing_space_var.set(
                 bool(self._controller.config.append_trailing_space)
@@ -2570,6 +2705,10 @@ class TrayApp:
             on_click_toggle=self._handle_toggle_recording,
             hotkey_label=controller.config.hotkey,
             visible=controller.config.show_floating_pill,
+            on_click_agent=self._handle_toggle_agent,
+            agent_hotkey_label=controller.config.agent_hotkey,
+            on_click_confirm_agent=self._handle_confirm_agent,
+            on_click_dismiss_agent=self._handle_dismiss_agent,
             on_click_cancel=self._handle_cancel_recording,
             on_click_switch_source=self._handle_quick_switch_source,
             on_click_settings=self.open_settings,
@@ -2589,6 +2728,15 @@ class TrayApp:
 
     def _handle_toggle_recording(self) -> None:
         self.controller.toggle_recording()
+
+    def _handle_toggle_agent(self) -> None:
+        self.controller.toggle_agent_recording()
+
+    def _handle_confirm_agent(self) -> None:
+        self.controller.confirm_pending_agent_action()
+
+    def _handle_dismiss_agent(self) -> None:
+        self.controller.dismiss_pending_agent_action()
 
     def _handle_cancel_recording(self) -> None:
         self.controller.cancel_recording()
@@ -2764,6 +2912,10 @@ class TrayApp:
                 f"Bật/Tắt Ghi Âm ({self.controller.config.hotkey})",
                 lambda _i, _it: self._handle_toggle_recording(),
                 default=True,
+            ),
+            pystray.MenuItem(
+                f"⚡ Ra lệnh Agent ({self.controller.config.agent_hotkey})",
+                lambda _i, _it: self._handle_toggle_agent(),
             ),
             pystray.MenuItem(
                 "Đổi nhanh Mic (ĐT ↔ PC)",
