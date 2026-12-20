@@ -73,12 +73,16 @@ from pockethid_desktop.voice_commands import (
 )
 from pockethid_desktop.win32_injector import TextInjector, VALID_MOUSE_ACTIONS
 from pockethid_desktop.win32_system import (
+    get_foreground_edit_tail_digest,
     get_foreground_focus_token,
     get_foreground_region_token,
     get_foreground_window_hwnd,
     get_foreground_window_title,
     is_non_text_shell_window,
 )
+
+_RAW_WIN32_HWND = get_foreground_window_hwnd
+_RAW_WIN32_FOCUS_TOKEN = get_foreground_focus_token
 
 logger = logging.getLogger(__name__)
 
@@ -518,7 +522,9 @@ class DesktopCompanionController:
             clock=clock,
         )
         self.live_typer: InPlaceLiveTyper = InPlaceLiveTyper(
+            get_hwnd=self._read_default_hwnd,
             get_region_token=self._read_default_region_token,
+            get_tail_digest=self._read_default_tail_digest,
             require_region_proof=True,
         )
         self.usage_stats: UsageStatsTracker = usage_stats or UsageStatsTracker(
@@ -535,9 +541,10 @@ class DesktopCompanionController:
         self.audio_duck.recover_stale_state()
         self._last_inject_skip_reason: str = ""
         self._stale_partial_guard: tuple[str, tuple[int, int, int, int], float] | None = None
-        self._stale_region_snapshot: dict[str, int | bool | None] | None = None
+        self._stale_region_snapshot: dict[str, int | bool | str | None] | None = None
         self._session_live_type_enabled: bool | None = None
         self._capture_target_token: tuple[int, int, int, int] | None = None
+        self._capture_region_token: tuple[int, int, int, int, int, int, int, int] | None = None
         self._capture_target_blocked_reason: str = ""
         self._session_seq: int = 0
         self._active_session_id: str = ""
@@ -550,9 +557,10 @@ class DesktopCompanionController:
         self._pending_phone_session_is_tagged: bool = False
         self._pending_phone_ambiguous: bool = False
         self._pending_phone_target_token: tuple[int, int, int, int] | None = None
+        self._pending_phone_capture_region_token: tuple[int, int, int, int, int, int, int, int] | None = None
         self._pending_phone_blocked_reason: str = ""
         self._pending_phone_stale_partial: tuple[str, tuple[int, int, int, int], float] | None = None
-        self._pending_phone_region_snapshot: dict[str, int | bool | None] | None = None
+        self._pending_phone_region_snapshot: dict[str, int | bool | str | None] | None = None
         self._pending_phone_live_type_enabled: bool | None = None
         self._canceled_session_ids: deque[str] = deque(maxlen=128)
         self._completed_session_ids: deque[str] = deque(maxlen=128)
@@ -657,25 +665,85 @@ class DesktopCompanionController:
         self._emit(current_state, message="Đã xóa lịch sử", last_transcript="")
 
     @staticmethod
+    def _read_default_hwnd() -> int:
+        """Resolve foreground HWND dynamically so tests can monkeypatch app-level symbol."""
+        return int(get_foreground_window_hwnd() or 0)
+
+    @staticmethod
     def _read_default_region_token() -> tuple[int, int, int, int, int, int, int, int]:
         """Resolve foreground region token dynamically so tests can monkeypatch app-level symbol."""
         return get_foreground_region_token()
 
-    def _current_input_focus_token(self) -> tuple[int, int, int, int]:
-        """Read current foreground ``(top_hwnd, focus_hwnd, caret_hwnd, caret_top)`` for dictation."""
+    @staticmethod
+    def _read_default_tail_digest(
+        expected_hwnd: int,
+        expected_focus: int,
+        sel_end_u16: int,
+        u16_count: int,
+    ) -> str | None:
+        """Resolve foreground edit tail digest dynamically so tests can monkeypatch app-level symbol."""
+        return get_foreground_edit_tail_digest(
+            expected_hwnd, expected_focus, sel_end_u16, u16_count
+        )
+
+    def _current_input_region_token(self) -> tuple[int, int, int, int, int, int, int, int]:
+        """Read current foreground 8-tuple region token honoring custom test mocks."""
         lt = self.live_typer
         if (
             lt._get_focus_token is not None
-            and lt._get_focus_token is not get_foreground_focus_token
-        ) or lt._get_hwnd is not get_foreground_window_hwnd:
-            return lt._resolve_focus_token(None)
+            and lt._get_focus_token is not _RAW_WIN32_FOCUS_TOKEN
+        ):
+            h, f, c, top = lt._resolve_focus_token(None)
+            return (h, f, c, top, 0, 0, -1, -1)
         if (
             lt._get_region_token is not None
             and lt._get_region_token is not self._read_default_region_token
         ):
-            reg = lt._resolve_region_token(None)
-            return (reg[0], reg[1], reg[2], reg[3])
-        return self._capture_agent_focus_token()
+            return lt._resolve_region_token(None)
+        if (
+            lt._get_hwnd is not self._read_default_hwnd
+            and lt._get_hwnd is not _RAW_WIN32_HWND
+        ):
+            h, f, c, top = lt._resolve_focus_token(None)
+            return (h, f, c, top, 0, 0, -1, -1)
+        reg = self._read_default_region_token()
+        if reg and int(reg[0] or 0) != 0:
+            return tuple(int(v) for v in reg[:8])  # type: ignore[return-value]
+        h, f, c, top = self._capture_agent_focus_token()
+        return (h, f, c, top, 0, 0, -1, -1)
+
+    def _current_input_focus_token(self) -> tuple[int, int, int, int]:
+        """Read current foreground ``(top_hwnd, focus_hwnd, caret_hwnd, caret_top)`` for dictation."""
+        reg = self._current_input_region_token()
+        return (reg[0], reg[1], reg[2], reg[3])
+
+    @staticmethod
+    def _region_target_drift_reason(
+        bound: tuple[int, int, int, int, int, int, int, int],
+        current: tuple[int, int, int, int, int, int, int, int],
+    ) -> str:
+        """Return non-empty drift reason if caret, selection, focus, or window changed."""
+        b_hwnd, b_focus, b_caret, b_top, b_left, b_right, b_sel_s, b_sel_e = bound
+        c_hwnd, c_focus, c_caret, c_top, c_left, c_right, c_sel_s, c_sel_e = current
+        if b_hwnd == 0:
+            return "target_unknown"
+        if c_hwnd != b_hwnd:
+            return "window_switched"
+        if b_focus != 0 and (c_focus == 0 or c_focus != b_focus):
+            return "focus_changed"
+        if b_caret != 0 and (c_caret == 0 or c_caret != b_caret or c_top != b_top):
+            return "focus_changed"
+        if b_sel_s >= 0 and b_sel_e >= 0:
+            if c_sel_s < 0 or c_sel_e < 0:
+                return "region_unverified"
+            if c_sel_s != c_sel_e:
+                return "selection_changed"
+            if c_sel_s != b_sel_s or c_sel_e != b_sel_e:
+                return "caret_moved"
+        if b_caret != 0 and (b_left != 0 or b_right != 0):
+            if c_left != b_left or c_right != b_right:
+                return "caret_moved"
+        return ""
 
     @staticmethod
     def _target_drift_reason(
@@ -700,6 +768,7 @@ class DesktopCompanionController:
         self._pending_phone_session_is_tagged = False
         self._pending_phone_ambiguous = False
         self._pending_phone_target_token = None
+        self._pending_phone_capture_region_token = None
         self._pending_phone_blocked_reason = ""
         self._pending_phone_stale_partial = None
         self._pending_phone_region_snapshot = None
@@ -773,6 +842,7 @@ class DesktopCompanionController:
             self._stale_region_snapshot = None
             self._session_live_type_enabled = None
             self._capture_target_token = None
+            self._capture_region_token = None
             self._capture_target_blocked_reason = ""
 
     def _adopt_awaiting_phone_session_locked(self, sid: str) -> bool:
@@ -910,15 +980,17 @@ class DesktopCompanionController:
     def _begin_capture_target_binding(
         self, *, source: str = "pc", session_id: str = ""
     ) -> str:
-        """Open a fresh session identity, snapshot Live-Type setting, and latch focus target."""
+        """Open a fresh session identity, snapshot Live-Type setting, and latch full region target."""
         self.live_typer.reset()
-        tok = self._current_input_focus_token()
+        reg = self._current_input_region_token()
+        tok = (reg[0], reg[1], reg[2], reg[3])
         with self._lock:
             sid = self._open_session_locked(source, external_id=session_id)
             self._stale_partial_guard = None
             self._stale_region_snapshot = None
             self._session_live_type_enabled = bool(self.config.live_type_enabled)
             self._capture_target_token = tok
+            self._capture_region_token = reg
             self._capture_target_blocked_reason = "target_unknown" if tok[0] == 0 else ""
             return sid
 
@@ -927,6 +999,7 @@ class DesktopCompanionController:
         self._stale_region_snapshot = None
         self._session_live_type_enabled = None
         self._capture_target_token = None
+        self._capture_region_token = None
         self._capture_target_blocked_reason = ""
 
     def _consume_target_state_with_meta(
@@ -941,7 +1014,7 @@ class DesktopCompanionController:
         str,
         tuple[str, tuple[int, int, int, int], float] | None,
         bool,
-        dict[str, int | bool | None] | None,
+        dict[str, int | bool | str | None] | None,
     ]:
         """Validate session target binding atomically and return snapshotted Live-Type metadata."""
         if manual:
@@ -988,6 +1061,7 @@ class DesktopCompanionController:
                 return False, "stale_session", None, False, None
             if use_pending:
                 bound_token = self._pending_phone_target_token
+                bound_region = self._pending_phone_capture_region_token
                 latched_reason = self._pending_phone_blocked_reason
                 stale_guard = self._pending_phone_stale_partial
                 stale_region = self._pending_phone_region_snapshot
@@ -1000,6 +1074,7 @@ class DesktopCompanionController:
                 self._clear_pending_phone_locked()
             else:
                 bound_token = self._capture_target_token
+                bound_region = self._capture_region_token
                 latched_reason = self._capture_target_blocked_reason
                 stale_guard = self._stale_partial_guard
                 stale_region = self._stale_region_snapshot
@@ -1010,6 +1085,7 @@ class DesktopCompanionController:
                 )
                 consumed_sid = sid or self._active_session_id
                 self._capture_target_token = None
+                self._capture_region_token = None
                 self._capture_target_blocked_reason = ""
                 self._stale_partial_guard = None
                 self._stale_region_snapshot = None
@@ -1028,7 +1104,20 @@ class DesktopCompanionController:
             return False, latched_reason, None, session_live_type, None
         if use_live_typer and self.live_typer.session_blocked_reason:
             return False, self.live_typer.session_blocked_reason, None, session_live_type, None
-        if bound_token is not None:
+        has_live_partial = bool(
+            use_live_typer
+            and session_live_type
+            and (
+                self.live_typer.has_active_text
+                or (stale_guard is not None and bool(stale_guard[0]))
+            )
+        )
+        if not has_live_partial and bound_region is not None:
+            cur_reg = self._current_input_region_token()
+            reg_drift = self._region_target_drift_reason(bound_region, cur_reg)
+            if reg_drift:
+                return False, reg_drift, None, session_live_type, None
+        elif bound_token is not None:
             cur_tok = self._current_input_focus_token()
             drift = self._target_drift_reason(bound_token, cur_tok)
             if drift:
@@ -1140,7 +1229,10 @@ class DesktopCompanionController:
                 if stale_region and stale_region.get("has_region"):
                     cur_reg = self.live_typer._resolve_region_token(None)
                     reg_drift = InPlaceLiveTyper.region_drift_reason_for_snapshot(
-                        stale_region, cur_reg, active_text=stale_text
+                        stale_region,
+                        cur_reg,
+                        active_text=stale_text,
+                        get_tail_digest=self.live_typer._get_tail_digest,
                     )
                     if reg_drift:
                         return _skip_with_fallback(reg_drift)
@@ -3219,8 +3311,11 @@ class DesktopCompanionController:
                 pc_active = self._active_capture_source == "pc"
                 if not pc_active:
                     self._capture_target_token = None
+                    self._capture_region_token = None
                     self._capture_target_blocked_reason = ""
                     self._stale_partial_guard = None
+                    self._stale_region_snapshot = None
+                    self._session_live_type_enabled = None
                     self._state = AppState.ERROR
                     self._active_capture_source = None
                     self._capture_mode = "dictation"
@@ -3261,6 +3356,7 @@ class DesktopCompanionController:
                     else:
                         self._invalidate_session_locked(source="phone")
                     self._capture_target_token = None
+                    self._capture_region_token = None
                     self._capture_target_blocked_reason = ""
                     self._stale_partial_guard = None
                     self._stale_region_snapshot = None
@@ -3320,6 +3416,7 @@ class DesktopCompanionController:
                         self._pending_phone_session_is_tagged = self._active_session_is_tagged
                         self._pending_phone_ambiguous = self._active_session_ambiguous
                         self._pending_phone_target_token = self._capture_target_token
+                        self._pending_phone_capture_region_token = self._capture_region_token
                         self._pending_phone_blocked_reason = blocked
                         self._pending_phone_stale_partial = stale_partial
                         self._pending_phone_region_snapshot = stale_region
@@ -3333,6 +3430,7 @@ class DesktopCompanionController:
                         self._pending_phone_region_snapshot = stale_region
                         self._pending_phone_live_type_enabled = self._session_live_type_enabled
                     self._capture_target_token = None
+                    self._capture_region_token = None
                     self._capture_target_blocked_reason = ""
                     self._stale_partial_guard = None
                     self._stale_region_snapshot = None

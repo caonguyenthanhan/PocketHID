@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import hashlib
 import logging
 from pathlib import Path
 import socket
 import sys
 from typing import Any, Protocol, Sequence, runtime_checkable
+import unicodedata
 
 logger = logging.getLogger(__name__)
 
@@ -374,29 +376,157 @@ def get_foreground_focus_token() -> tuple[int, int, int, int]:
 _GWL_STYLE: int = -16
 _ES_PASSWORD: int = 0x0020
 _EM_GETSEL: int = 0x00B0
+_EM_GETLINE: int = 0x00C4
+_EM_LINEINDEX: int = 0x00BB
+_EM_LINELENGTH: int = 0x00C1
+_EM_LINEFROMCHAR: int = 0x00C9
+_WM_GETTEXT: int = 0x000D
+_WM_GETTEXTLENGTH: int = 0x000E
 _SMTO_ABORTIFHUNG: int = 0x0002
+_MAX_EDIT_TAIL_U16: int = 1024
+_MAX_EDIT_LINE_U16: int = 4096
+_MAX_RICHEDIT_TEXT_U16: int = 65536
 
 
-def _is_non_password_win32_edit(user32: Any, hwnd: int) -> bool:
-    """Return True only for classic non-password Win32 Edit/RichEdit controls."""
+def _get_win32_edit_class(user32: Any, hwnd: int) -> str:
+    """Return lowercased class name for non-password Win32 Edit/RichEdit controls, else ''."""
     if not hwnd:
-        return False
+        return ""
     try:
         buf = ctypes.create_unicode_buffer(64)
         user32.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
         user32.GetClassNameW.restype = ctypes.c_int
         copied = int(user32.GetClassNameW(hwnd, buf, 64))
         if copied <= 0:
-            return False
+            return ""
         cls_lower = buf.value.strip().lower()
         if cls_lower != "edit" and not cls_lower.startswith("richedit"):
-            return False
+            return ""
         user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
         user32.GetWindowLongW.restype = ctypes.c_long
         style = int(user32.GetWindowLongW(hwnd, _GWL_STYLE))
-        return (style & _ES_PASSWORD) == 0
+        if (style & _ES_PASSWORD) != 0:
+            return ""
+        return cls_lower
     except Exception:
-        return False
+        return ""
+
+
+def _is_non_password_win32_edit(user32: Any, hwnd: int) -> bool:
+    """Return True only for classic non-password Win32 Edit/RichEdit controls."""
+    return bool(_get_win32_edit_class(user32, hwnd))
+
+
+def get_foreground_edit_tail_digest(
+    expected_hwnd: int,
+    expected_focus: int,
+    sel_end_u16: int,
+    u16_count: int,
+) -> str | None:
+    """Return SHA-256 hex digest of the NFC tail slice ending at ``sel_end_u16``.
+
+    Uses only Windows-marshaled messages (``EM_GETLINE`` on classic ``Edit``,
+    bounded ``WM_GETTEXT`` on ``RichEdit``) on non-password controls — never
+    uses cross-process raw pointers, never logs or stores plaintext, and returns
+    ``None`` whenever exact text content cannot be verified (fail closed).
+    """
+    if sys.platform != "win32":
+        return None
+    if not expected_hwnd or not expected_focus:
+        return None
+    if u16_count < 0 or u16_count > _MAX_EDIT_TAIL_U16 or sel_end_u16 < u16_count:
+        return None
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.argtypes = ()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        hwnd = int(user32.GetForegroundWindow() or 0)
+        if hwnd != int(expected_hwnd):
+            return None
+        user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        tid = user32.GetWindowThreadProcessId(hwnd, None)
+        if not tid:
+            return None
+        info = _GuiThreadInfo()
+        info.cbSize = ctypes.sizeof(_GuiThreadInfo)
+        user32.GetGUIThreadInfo.argtypes = (wintypes.DWORD, ctypes.POINTER(_GuiThreadInfo))
+        user32.GetGUIThreadInfo.restype = wintypes.BOOL
+        if not user32.GetGUIThreadInfo(tid, ctypes.byref(info)):
+            return None
+        focus_hwnd = int(info.hwndFocus or 0)
+        if focus_hwnd != int(expected_focus):
+            return None
+        cls_lower = _get_win32_edit_class(user32, focus_hwnd)
+        if not cls_lower:
+            return None
+        if u16_count == 0:
+            return hashlib.sha256(b"").hexdigest()
+
+        user32.SendMessageTimeoutW.argtypes = (
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+            wintypes.UINT,
+            wintypes.UINT,
+            ctypes.POINTER(ctypes.c_size_t),
+        )
+        user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+
+        def _send(msg: int, wparam: int, lparam: int) -> tuple[bool, int]:
+            res = ctypes.c_size_t(0)
+            ok = user32.SendMessageTimeoutW(
+                focus_hwnd, msg, wparam, lparam, _SMTO_ABORTIFHUNG, 50, ctypes.byref(res)
+            )
+            return bool(ok), int(res.value)
+
+        if cls_lower == "edit":
+            ok, line_idx = _send(_EM_LINEFROMCHAR, sel_end_u16, 0)
+            if not ok:
+                return None
+            ok, line_start = _send(_EM_LINEINDEX, line_idx, 0)
+            if not ok or line_start < 0 or sel_end_u16 < line_start:
+                return None
+            offset_in_line = sel_end_u16 - line_start
+            if offset_in_line < u16_count or offset_in_line > _MAX_EDIT_LINE_U16:
+                return None
+            ok, line_len = _send(_EM_LINELENGTH, sel_end_u16, 0)
+            if not ok or line_len > _MAX_EDIT_LINE_U16:
+                return None
+            cap = max(offset_in_line, line_len) + 2
+            buf = ctypes.create_unicode_buffer(cap)
+            ctypes.cast(buf, ctypes.POINTER(wintypes.WORD))[0] = min(cap, 65535)
+            ok, copied = _send(_EM_GETLINE, line_idx, ctypes.addressof(buf))
+            if not ok or copied < offset_in_line:
+                return None
+            line_u16 = "".join(buf[:copied]).encode("utf-16-le")
+            end_b = offset_in_line * 2
+            start_b = end_b - u16_count * 2
+            if start_b < 0 or end_b > len(line_u16):
+                return None
+            tail_str = line_u16[start_b:end_b].decode("utf-16-le", errors="strict")
+        else:
+            ok, total_len = _send(_WM_GETTEXTLENGTH, 0, 0)
+            if not ok or total_len < sel_end_u16 or total_len > _MAX_RICHEDIT_TEXT_U16:
+                return None
+            cap = total_len + 2
+            buf = ctypes.create_unicode_buffer(cap)
+            ok, copied = _send(_WM_GETTEXT, cap, ctypes.addressof(buf))
+            if not ok or copied < sel_end_u16:
+                return None
+            all_u16 = "".join(buf[:copied]).encode("utf-16-le")
+            end_b = sel_end_u16 * 2
+            start_b = end_b - u16_count * 2
+            if start_b < 0 or end_b > len(all_u16):
+                return None
+            tail_str = all_u16[start_b:end_b].decode("utf-16-le", errors="strict")
+
+        tail_nfc = unicodedata.normalize("NFC", tail_str)
+        return hashlib.sha256(tail_nfc.encode("utf-8")).hexdigest()
+    except Exception:
+        logger.debug("Failed to read foreground edit tail digest", exc_info=True)
+        return None
 
 
 def get_foreground_region_token() -> tuple[int, int, int, int, int, int, int, int]:

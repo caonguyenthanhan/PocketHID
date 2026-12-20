@@ -688,7 +688,7 @@ object DesktopLanBridgeClient {
             BridgeResult.Failure("Connection timed out", transportSent = requestSent)
         } catch (_: ConnectException) {
             currentCoroutineContext().ensureActive()
-            BridgeResult.Failure("Connection refused", transportSent = false)
+            BridgeResult.Failure("Connection refused", transportSent = requestSent)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             BridgeResult.Failure(
@@ -728,7 +728,7 @@ object DesktopLanBridgeClient {
         } catch (_: SocketTimeoutException) {
             BridgeResult.Failure("Connection timed out", transportSent = requestSent)
         } catch (_: ConnectException) {
-            BridgeResult.Failure("Connection refused", transportSent = false)
+            BridgeResult.Failure("Connection refused", transportSent = requestSent)
         } catch (e: Exception) {
             BridgeResult.Failure(
                 reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,

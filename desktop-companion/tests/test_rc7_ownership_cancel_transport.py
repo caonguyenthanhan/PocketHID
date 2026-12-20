@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from typing import Any
+import unicodedata
 
 import pytest
 
@@ -48,6 +50,17 @@ class CaretAwareEditor:
         e = self._u16(self.sel_end)
         left = 10 + s * 8
         return (self.hwnd, self.focus, self.caret_hwnd, self.caret_top, left, left + 2, s, e)
+
+    def tail_digest(self, hwnd: int, focus: int, sel_end_u16: int, u16_count: int) -> str | None:
+        if not self.exposes_region or hwnd != self.hwnd or focus != self.focus:
+            return None
+        u16_bytes = self.text.encode("utf-16-le")
+        end_b = sel_end_u16 * 2
+        start_b = end_b - u16_count * 2
+        if start_b < 0 or end_b > len(u16_bytes):
+            return None
+        tail = unicodedata.normalize("NFC", u16_bytes[start_b:end_b].decode("utf-16-le"))
+        return hashlib.sha256(tail.encode("utf-8")).hexdigest()
 
     def move_caret(self, pos: int) -> None:
         self.cursor = max(0, min(len(self.text), pos))
@@ -105,6 +118,7 @@ def _make_ctrl(
     monkeypatch.setattr("pockethid_desktop.app.get_foreground_window_hwnd", lambda: editor.hwnd)
     monkeypatch.setattr("pockethid_desktop.app.get_foreground_focus_token", editor.focus_token)
     monkeypatch.setattr("pockethid_desktop.app.get_foreground_region_token", editor.region_token)
+    monkeypatch.setattr("pockethid_desktop.app.get_foreground_edit_tail_digest", editor.tail_digest)
     return DesktopCompanionController(
         config=cfg,
         recorder=FakeAudioRecorder(),

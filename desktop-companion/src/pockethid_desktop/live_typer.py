@@ -8,12 +8,14 @@ foreground-window (HWND) and maximum-backspace safety guards.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 from typing import Callable
 import unicodedata
 
 from pockethid_desktop.win32_system import (
+    get_foreground_edit_tail_digest,
     get_foreground_focus_token,
     get_foreground_region_token,
     get_foreground_window_hwnd,
@@ -23,11 +25,17 @@ MAX_LIVE_BACKSPACES: int = 120
 MAX_LIVE_PARTIAL_CHARS: int = 500
 
 RegionToken = tuple[int, int, int, int, int, int, int, int]
+TailDigestFn = Callable[[int, int, int, int], str | None]
 
 
 def _utf16_len(text: str) -> int:
     """Return UTF-16 code-unit length matching Win32 ``EM_GETSEL`` offsets."""
     return len(text.encode("utf-16-le")) // 2
+
+
+def _tail_digest(text: str) -> str:
+    """Return SHA-256 hex digest of NFC text without retaining plaintext."""
+    return hashlib.sha256(unicodedata.normalize("NFC", text).encode("utf-8")).hexdigest()
 
 _NEWLINES_RE = re.compile(r"[\r\n]+")
 
@@ -95,6 +103,7 @@ class InPlaceLiveTyper:
         get_hwnd: Callable[[], int] = get_foreground_window_hwnd,
         get_focus_token: Callable[[], tuple[int, int, int, int]] | None = None,
         get_region_token: Callable[[], RegionToken] | None = None,
+        get_tail_digest: TailDigestFn | None = None,
         require_region_proof: bool = False,
         max_backspaces: int = MAX_LIVE_BACKSPACES,
     ) -> None:
@@ -110,6 +119,15 @@ class InPlaceLiveTyper:
             if get_region_token is not None
             else (
                 get_foreground_region_token
+                if (get_focus_token is None and get_hwnd is get_foreground_window_hwnd)
+                else None
+            )
+        )
+        self._get_tail_digest: TailDigestFn | None = (
+            get_tail_digest
+            if get_tail_digest is not None
+            else (
+                get_foreground_edit_tail_digest
                 if (get_focus_token is None and get_hwnd is get_foreground_window_hwnd)
                 else None
             )
@@ -147,8 +165,8 @@ class InPlaceLiveTyper:
             )
 
     @property
-    def active_region_snapshot(self) -> dict[str, int | bool | None]:
-        """Return exact ownership snapshot for stale-partial guards after early ``idle``."""
+    def active_region_snapshot(self) -> dict[str, int | bool | str | None]:
+        """Return exact ownership + digest snapshot for stale-partial guards after early ``idle``."""
         with self._lock:
             return {
                 "has_region": self._active_has_region,
@@ -160,6 +178,8 @@ class InPlaceLiveTyper:
                 "caret_right": self._active_caret_right,
                 "expected_sel": self._expected_sel,
                 "post_verified": self._post_inject_verified,
+                "text_digest": _tail_digest(self._active_text) if self._active_text else "",
+                "text_u16_len": _utf16_len(self._active_text) if self._active_text else 0,
             }
 
     @property
@@ -246,12 +266,13 @@ class InPlaceLiveTyper:
 
     @staticmethod
     def region_drift_reason_for_snapshot(
-        snapshot: dict[str, int | bool | None] | None,
+        snapshot: dict[str, int | bool | str | None] | None,
         reg: RegionToken,
         *,
         active_text: str = "",
+        get_tail_digest: TailDigestFn | None = None,
     ) -> str:
-        """Return drift reason if ``reg`` no longer proves ownership of ``snapshot``."""
+        """Return drift reason if ``reg`` or tail digest no longer proves ownership."""
         if not snapshot or not snapshot.get("has_region"):
             return ""
         cur_hwnd, cur_focus, cur_caret, cur_top, cur_left, cur_right, sel_start, sel_end = reg
@@ -283,6 +304,22 @@ class InPlaceLiveTyper:
                 return "caret_moved"
             if b_right is not None and cur_right != int(b_right):
                 return "caret_moved"
+        expected_digest = str(snapshot.get("text_digest") or "")
+        u16_len = int(snapshot.get("text_u16_len") or 0)
+        if not expected_digest and active_text:
+            expected_digest = _tail_digest(active_text)
+            u16_len = _utf16_len(active_text)
+        if expected_digest and u16_len > 0:
+            if get_tail_digest is None:
+                return "content_unverified"
+            try:
+                actual_digest = get_tail_digest(cur_hwnd, cur_focus, sel_start, u16_len)
+            except Exception:
+                actual_digest = None
+            if not actual_digest:
+                return "content_unverified"
+            if actual_digest != expected_digest:
+                return "external_edit"
         return ""
 
     def _region_drift_reason_locked(self, reg: RegionToken) -> str:
@@ -307,16 +344,28 @@ class InPlaceLiveTyper:
                     return "caret_moved"
                 if self._active_caret_right is not None and cur_right != self._active_caret_right:
                     return "caret_moved"
+            if self._require_region_proof or self._get_tail_digest is not None:
+                if self._get_tail_digest is None:
+                    return "content_unverified"
+                try:
+                    actual_digest = self._get_tail_digest(
+                        cur_hwnd,
+                        cur_focus,
+                        sel_start,
+                        _utf16_len(self._active_text),
+                    )
+                except Exception:
+                    actual_digest = None
+                if not actual_digest:
+                    return "content_unverified"
+                if actual_digest != _tail_digest(self._active_text):
+                    return "external_edit"
         elif self._require_region_proof:
             return "region_unverified"
         return ""
 
     def record_post_inject(self, *, hwnd: int | None = None) -> None:
-        """Capture post-injection caret coordinates after ``_apply_live_replace_locked``.
-
-        Verifies ``EM_GETSEL`` reached the exact expected UTF-16 offset and records
-        horizontal ``rcCaret.left`` / ``rcCaret.right`` for the next ownership check.
-        """
+        """Capture post-injection caret coordinates and verify tail digest after inject."""
         reg = self._resolve_region_token(hwnd)
         cur_hwnd, cur_focus, cur_caret, cur_top, cur_left, cur_right, sel_start, sel_end = reg
         with self._lock:
@@ -344,6 +393,21 @@ class InPlaceLiveTyper:
                 and self._expected_sel is not None
                 and sel_start == self._expected_sel
             ):
+                if self._get_tail_digest is not None:
+                    try:
+                        actual_digest = self._get_tail_digest(
+                            cur_hwnd,
+                            cur_focus,
+                            sel_start,
+                            _utf16_len(self._active_text),
+                        )
+                    except Exception:
+                        actual_digest = None
+                    if actual_digest is not None and actual_digest != _tail_digest(self._active_text):
+                        self._clear_active_locked()
+                        self._session_blocked_reason = "external_edit"
+                        self.last_commit_skipped_reason = "external_edit"
+                        return
                 self._active_caret_top = cur_top
                 self._active_caret_left = cur_left
                 self._active_caret_right = cur_right
@@ -384,6 +448,16 @@ class InPlaceLiveTyper:
                         return 0, ""
                     if sel_start != sel_end:
                         self.last_commit_skipped_reason = "selection_changed"
+                        return 0, ""
+                    if self._get_tail_digest is None:
+                        self.last_commit_skipped_reason = "content_unverified"
+                        return 0, ""
+                    try:
+                        cap_digest = self._get_tail_digest(cur_hwnd, cur_focus, sel_start, 0)
+                    except Exception:
+                        cap_digest = None
+                    if cap_digest is None:
+                        self.last_commit_skipped_reason = "content_unverified"
                         return 0, ""
             else:
                 drift = self._region_drift_reason_locked(reg)

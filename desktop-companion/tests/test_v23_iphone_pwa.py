@@ -176,20 +176,41 @@ def test_lan_server_serves_static_iphone_pwa_and_authenticates_mouse_endpoint() 
 def test_controller_in_place_live_type_partial_commit_command_and_cancel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    buf_pos = [0]
+    import hashlib
+    import unicodedata
+
+    buf_text = [""]
     injector = _MouseRecordingInjector()
     orig_replace = injector.replace_text
 
     def _tracked_replace(backspaces: int, text: str) -> None:
         orig_replace(backspaces, text)
-        buf_pos[0] = max(0, buf_pos[0] - backspaces) + len(text.encode("utf-16-le")) // 2
+        cur = unicodedata.normalize("NFC", buf_text[0])
+        if backspaces > 0:
+            cur = cur[:-backspaces] if backspaces <= len(cur) else ""
+        buf_text[0] = unicodedata.normalize("NFC", cur + text)
+
+    def _u16_len() -> int:
+        return len(buf_text[0].encode("utf-16-le")) // 2
+
+    def _tail_digest(hwnd: int, focus: int, sel_end_u16: int, u16_count: int) -> str | None:
+        if hwnd != 4242 or focus != 4243:
+            return None
+        u16_bytes = buf_text[0].encode("utf-16-le")
+        end_b = sel_end_u16 * 2
+        start_b = end_b - u16_count * 2
+        if start_b < 0 or end_b > len(u16_bytes):
+            return None
+        tail = unicodedata.normalize("NFC", u16_bytes[start_b:end_b].decode("utf-16-le"))
+        return hashlib.sha256(tail.encode("utf-8")).hexdigest()
 
     monkeypatch.setattr(injector, "replace_text", _tracked_replace)
     monkeypatch.setattr("pockethid_desktop.app.get_foreground_window_hwnd", lambda: 4242)
     monkeypatch.setattr(
         "pockethid_desktop.app.get_foreground_region_token",
-        lambda: (4242, 4243, 4243, 100, 10 + buf_pos[0] * 8, 12 + buf_pos[0] * 8, buf_pos[0], buf_pos[0]),
+        lambda: (4242, 4243, 4243, 100, 10 + _u16_len() * 8, 12 + _u16_len() * 8, _u16_len(), _u16_len()),
     )
+    monkeypatch.setattr("pockethid_desktop.app.get_foreground_edit_tail_digest", _tail_digest)
     cfg = DesktopConfig(
         live_type_enabled=True,
         glossary_enabled=True,
