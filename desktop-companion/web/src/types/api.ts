@@ -70,6 +70,7 @@ export interface DesktopConfigPayload {
   agent_ai_fallback: boolean;
   audio_duck_mode?: AudioDuckMode;
   audio_duck_exclude_headphones?: boolean;
+  eval_logging_enabled?: boolean;
   startup_enabled?: boolean;
   hotkey?: string;
   agent_hotkey?: string;
@@ -122,6 +123,56 @@ export interface TranscriptEntry {
   window_title: string;
   char_count: number;
   unfocused_fallback: boolean;
+}
+
+export type EvalUserStatus = 'pending' | 'accepted' | 'edited' | 'rejected_undo';
+
+export interface EvalShadowProposal {
+  would_abstain?: boolean;
+  candidate?: string;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface EvalTraceEntry {
+  trace_id: string;
+  timestamp: number;
+  source: string;
+  capture_mode: string;
+  app_class: string;
+  decision: string;
+  stt_model?: string;
+  stt_elapsed_ms?: number;
+  stt_avg_logprob?: number | null;
+  stt_hypotheses?: string[];
+  raw_text: string;
+  after_glossary: string;
+  after_punctuation?: string;
+  after_tiny_ai: string;
+  tiny_ai_mode: string;
+  tiny_ai_model?: string;
+  tiny_ai_elapsed_ms?: number;
+  tiny_ai_reject_reason?: string;
+  final_text: string;
+  shadow_proposal?: EvalShadowProposal | null;
+  user_status: EvalUserStatus;
+  user_edited?: string;
+  feedback_reason?: string;
+  user_feedback_ts?: number;
+  ttcr_ms?: number;
+  total_ms?: number;
+}
+
+export interface EvalTracesResponse {
+  ok: boolean;
+  enabled: boolean;
+  items: EvalTraceEntry[];
+}
+
+export interface EvalFeedbackPayload {
+  user_status: EvalUserStatus;
+  user_edited?: string;
+  feedback_reason?: string;
 }
 
 export interface UsageAggregate {

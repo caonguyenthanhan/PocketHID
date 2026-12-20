@@ -1,5 +1,7 @@
 import type {
   DesktopConfigPayload,
+  EvalFeedbackPayload,
+  EvalTracesResponse,
   FullStateSnapshot,
   GlossaryState,
   PairingMode,
@@ -162,6 +164,24 @@ export class PocketHidApiClient {
 
   clearHistory(): Promise<{ ok: boolean }> {
     return this.request('/api/history', { method: 'DELETE' });
+  }
+
+  getEvalTraces(limit = 100): Promise<EvalTracesResponse> {
+    return this.request(`/api/eval-traces?limit=${encodeURIComponent(String(limit))}`);
+  }
+
+  submitEvalFeedback(
+    traceId: string,
+    payload: EvalFeedbackPayload,
+  ): Promise<{ ok: boolean; trace_id: string; user_status: string; feedback_reason: string }> {
+    return this.request(`/api/eval-traces/${encodeURIComponent(traceId)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  clearEvalTraces(): Promise<{ ok: boolean }> {
+    return this.request('/api/eval-traces', { method: 'DELETE' });
   }
 
   getStats(): Promise<UsageStatsSummary> {

@@ -29,6 +29,8 @@ import type {
   ControllerSseEvent,
   DesktopConfigPayload,
   DesktopStatus,
+  EvalFeedbackPayload,
+  EvalTraceEntry,
   FullStateSnapshot,
   GlossaryState,
   PairingMode,
@@ -80,6 +82,13 @@ export function HubApp() {
   const [restoringGlossary, setRestoringGlossary] = useState(false);
   const [refreshingHistory, setRefreshingHistory] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
+  const [evalTraces, setEvalTraces] = useState<EvalTraceEntry[]>([]);
+  const [evalEnabled, setEvalEnabled] = useState(false);
+  const [evalLoading, setEvalLoading] = useState(false);
+  const [evalClearing, setEvalClearing] = useState(false);
+  const [evalSavingToggle, setEvalSavingToggle] = useState(false);
+  const [busyTraceId, setBusyTraceId] = useState<string | null>(null);
+  const [addingKeyword, setAddingKeyword] = useState(false);
   const [unloadingAi, setUnloadingAi] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [resettingStats, setResettingStats] = useState(false);
@@ -130,11 +139,19 @@ export function HubApp() {
     try {
       const snap = await api.getState();
       setStateData(snap);
+      setEvalEnabled(Boolean(snap.config.eval_logging_enabled));
       if (snap.pairing) {
         setPairingPayload(snap.pairing);
         setPairingMode(snap.pairing.mode || 'android');
       }
       prevAppStateRef.current = snap.status.state;
+      void api
+        .getEvalTraces(100)
+        .then((res) => {
+          setEvalEnabled(Boolean(res.enabled));
+          setEvalTraces(res.items ?? []);
+        })
+        .catch(() => {});
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : 'Không tải được trạng thái từ dịch vụ cục bộ.',
@@ -176,7 +193,11 @@ export function HubApp() {
   const refreshHistoryAndStats = useCallback(async () => {
     if (!api) return;
     try {
-      const [hist, stats] = await Promise.all([api.getHistory(), api.getStats()]);
+      const [hist, stats, traces] = await Promise.all([
+        api.getHistory(),
+        api.getStats(),
+        api.getEvalTraces(100),
+      ]);
       setStateData((prev) =>
         prev
           ? {
@@ -186,6 +207,8 @@ export function HubApp() {
             }
           : prev,
       );
+      setEvalEnabled(Boolean(traces.enabled));
+      setEvalTraces(traces.items ?? []);
     } catch {
       // Non-blocking background sync
     }
@@ -496,11 +519,128 @@ export function HubApp() {
     try {
       await api.clearHistory();
       setStateData((prev) => (prev ? { ...prev, history: [] } : prev));
+      setEvalTraces([]);
       showNotice('success', 'Đã xoá lịch sử văn bản lưu cục bộ.');
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : 'Không xoá được lịch sử.');
     } finally {
       setClearingHistory(false);
+    }
+  };
+
+  const handleRefreshEvalTraces = async () => {
+    if (!api) return;
+    setEvalLoading(true);
+    try {
+      const res = await api.getEvalTraces(100);
+      setEvalEnabled(Boolean(res.enabled));
+      setEvalTraces(res.items ?? []);
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Không tải được log đối chiếu AI.');
+    } finally {
+      setEvalLoading(false);
+    }
+  };
+
+  const handleToggleEvalEnabled = async (next: boolean) => {
+    if (!api) return;
+    setEvalSavingToggle(true);
+    try {
+      const res = await api.updateSettings({ eval_logging_enabled: next });
+      const active = Boolean(res.config.eval_logging_enabled ?? next);
+      setEvalEnabled(active);
+      setStateData((prev) => (prev ? { ...prev, config: res.config } : prev));
+      showNotice(
+        'success',
+        active
+          ? 'Đã bật ghi đối chiếu AI cục bộ (tối đa 500 câu / 14 ngày).'
+          : 'Đã tắt ghi đối chiếu AI cục bộ.',
+      );
+      await handleRefreshEvalTraces();
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Không đổi được trạng thái ghi đối chiếu.');
+    } finally {
+      setEvalSavingToggle(false);
+    }
+  };
+
+  const handleClearEvalTraces = async () => {
+    if (!api) return;
+    setEvalClearing(true);
+    try {
+      await api.clearEvalTraces();
+      setEvalTraces([]);
+      showNotice('success', 'Đã xoá toàn bộ log đối chiếu trước/sau AI.');
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Không xoá được log đối chiếu.');
+    } finally {
+      setEvalClearing(false);
+    }
+  };
+
+  const handleSubmitEvalFeedback = async (
+    traceId: string,
+    payload: EvalFeedbackPayload,
+  ) => {
+    if (!api) return;
+    setBusyTraceId(traceId);
+    try {
+      await api.submitEvalFeedback(traceId, payload);
+      setEvalTraces((prev) =>
+        prev.map((item) =>
+          item.trace_id === traceId
+            ? {
+                ...item,
+                user_status: payload.user_status,
+                user_edited: payload.user_status === 'edited' ? (payload.user_edited ?? '') : '',
+                feedback_reason:
+                  payload.user_status === 'rejected_undo' ? (payload.feedback_reason ?? '') : '',
+              }
+            : item,
+        ),
+      );
+      const label =
+        payload.user_status === 'accepted'
+          ? 'Đã đánh dấu Đúng.'
+          : payload.user_status === 'rejected_undo'
+            ? 'Đã đánh dấu Sai nghĩa.'
+            : 'Đã lưu bản sửa của bạn.';
+      showNotice('success', label, 2500);
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Không lưu được đánh giá.');
+    } finally {
+      setBusyTraceId(null);
+    }
+  };
+
+  const handleQuickAddKeyword = async (keyword: string): Promise<boolean> => {
+    if (!api || !stateData) return false;
+    const clean = keyword.trim();
+    if (!clean) return false;
+    const current = stateData.glossary;
+    const exists = current.user_keywords.some(
+      (k) => k.trim().toLowerCase() === clean.toLowerCase(),
+    );
+    if (exists) {
+      showNotice('info', `Từ khóa "${clean}" đã có trong Từ điển ngữ cảnh.`, 2500);
+      return true;
+    }
+    setAddingKeyword(true);
+    try {
+      const updated = await api.saveGlossary({
+        glossary_enabled: current.glossary_enabled,
+        domain_context_enabled: current.domain_context_enabled,
+        user_keywords: [...current.user_keywords, clean],
+        user_aliases: current.user_aliases,
+      });
+      setStateData((prev) => (prev ? { ...prev, glossary: updated } : prev));
+      showNotice('success', `Đã thêm từ khóa "${clean}" vào ngữ cảnh AI.`, 3000);
+      return true;
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Không thêm được từ khóa.');
+      return false;
+    } finally {
+      setAddingKeyword(false);
     }
   };
 
@@ -916,6 +1056,20 @@ export function HubApp() {
                 clearing={clearingHistory}
                 onRefresh={handleRefreshHistory}
                 onClear={handleClearHistory}
+                evalTraces={evalTraces}
+                evalEnabled={evalEnabled}
+                evalLoading={evalLoading}
+                evalClearing={evalClearing}
+                evalSavingToggle={evalSavingToggle}
+                busyTraceId={busyTraceId}
+                glossary={stateData.glossary}
+                addingKeyword={addingKeyword}
+                onToggleEvalEnabled={handleToggleEvalEnabled}
+                onRefreshEvalTraces={handleRefreshEvalTraces}
+                onClearEvalTraces={handleClearEvalTraces}
+                onSubmitEvalFeedback={handleSubmitEvalFeedback}
+                onAddKeyword={handleQuickAddKeyword}
+                onOpenGlossaryTab={() => setActiveTab('glossary')}
               />
             )}
 

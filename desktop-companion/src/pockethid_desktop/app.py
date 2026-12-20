@@ -1120,6 +1120,46 @@ class DesktopCompanionController:
             save_config(self.config, config_path=self.config_path)
         self._emit(current_state, message=f"Loại trừ tai nghe: {'BẬT' if flag else 'TẮT'}")
 
+    def set_eval_logging_enabled(self, enabled: bool, *, persist: bool = True) -> None:
+        """Toggle opt-in local 6-stage AI comparison trace logging (default OFF)."""
+        flag = bool(enabled)
+        with self._lock:
+            self.config.eval_logging_enabled = flag
+            self.eval_logger.enabled = flag
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(
+            current_state,
+            message=f"Ghi đối chiếu AI cục bộ: {'BẬT' if flag else 'TẮT'}",
+        )
+
+    def list_eval_traces(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Return newest-first non-expired local evaluation traces (bounded)."""
+        cap = max(1, min(500, int(limit)))
+        entries = self.eval_logger.list_entries()
+        return list(reversed(entries[-cap:]))
+
+    def submit_eval_feedback(
+        self,
+        trace_id: str,
+        *,
+        user_status: str,
+        user_edited: str = "",
+        feedback_reason: str = "",
+    ) -> bool:
+        """Attach user review feedback (accepted / rejected_undo / edited) to a trace."""
+        return self.eval_logger.record_feedback(
+            trace_id,
+            user_status=user_status,
+            user_edited=user_edited,
+            feedback_reason=feedback_reason,
+        )
+
+    def clear_eval_traces(self) -> None:
+        """Delete all locally saved opt-in evaluation traces immediately."""
+        self.eval_logger.clear()
+
     def set_agent_macros(
         self, macros: Mapping[str, str], *, persist: bool = True
     ) -> None:
@@ -2648,6 +2688,7 @@ class DesktopCompanionController:
                     decision="text" if injected_ok else f"skipped:{self._last_inject_skip_reason or 'unfocused'}",
                     raw_text=raw_text,
                     after_glossary=glossed_text,
+                    after_punctuation=parsed.text,
                     after_tiny_ai=final_text if ai_edited else "",
                     final_text=final_text,
                     stt_model=self.config.whisper_model,
@@ -2804,6 +2845,7 @@ class DesktopCompanionController:
             decision="text" if injected_ok else f"skipped:{skip_reason or 'unfocused'}",
             raw_text=text,
             after_glossary=glossed_remote,
+            after_punctuation=parsed.text,
             after_tiny_ai=final_text if ai_edited else "",
             final_text=final_text,
             stt_model=f"phone:{self.phone_transport or 'remote'}",

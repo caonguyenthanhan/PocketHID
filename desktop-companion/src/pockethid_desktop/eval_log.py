@@ -135,6 +135,7 @@ class EvalTraceEntry:
     stt_hypotheses: list[str] = field(default_factory=list)
     raw_text: str = ""
     after_glossary: str = ""
+    after_punctuation: str = ""
     after_tiny_ai: str = ""
     tiny_ai_mode: str = "off"
     tiny_ai_model: str = ""
@@ -144,6 +145,7 @@ class EvalTraceEntry:
     shadow_proposal: dict[str, Any] | None = None
     user_status: str = "pending"
     user_edited: str = ""
+    feedback_reason: str = ""
     user_feedback_ts: int = 0
     ttcr_ms: float = 0.0
     total_ms: float = 0.0
@@ -185,6 +187,7 @@ class EvalTraceLogger:
         decision: str,
         raw_text: str,
         after_glossary: str = "",
+        after_punctuation: str = "",
         after_tiny_ai: str = "",
         final_text: str = "",
         stt_model: str = "",
@@ -228,6 +231,7 @@ class EvalTraceLogger:
                 stt_hypotheses=clean_hyps,
                 raw_text=_clamp_text(raw_text),
                 after_glossary=_clamp_text(after_glossary),
+                after_punctuation=_clamp_text(after_punctuation),
                 after_tiny_ai=_clamp_text(after_tiny_ai),
                 tiny_ai_mode=str(tiny_ai_mode or "off"),
                 tiny_ai_model=str(tiny_ai_model or ""),
@@ -249,6 +253,7 @@ class EvalTraceLogger:
         *,
         user_status: str,
         user_edited: str = "",
+        feedback_reason: str = "",
         feedback_ts: int | None = None,
         ttcr_ms: float | None = None,
     ) -> bool:
@@ -281,6 +286,11 @@ class EvalTraceLogger:
                 if item.get("trace_id") == clean_id:
                     item["user_status"] = status
                     item["user_edited"] = _clamp_text(user_edited) if status == "edited" else ""
+                    item["feedback_reason"] = (
+                        _clamp_text(feedback_reason)[:64]
+                        if status == "rejected_undo"
+                        else ""
+                    )
                     item["user_feedback_ts"] = now_ts
                     if ttcr_ms is not None:
                         item["ttcr_ms"] = round(max(0.0, float(ttcr_ms)), 2)

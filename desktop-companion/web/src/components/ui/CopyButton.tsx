@@ -8,9 +8,16 @@ export interface CopyButtonProps {
   label: string;
   compact?: boolean;
   disabled?: boolean;
+  className?: string;
 }
 
-export function CopyButton({ value, label, compact = true, disabled = false }: CopyButtonProps) {
+export function CopyButton({
+  value,
+  label,
+  compact = true,
+  disabled = false,
+  className = '',
+}: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -28,6 +35,7 @@ export function CopyButton({ value, label, compact = true, disabled = false }: C
         aria-label={copied ? `Đã chép ${label}` : `Chép ${label}`}
         title={copied ? 'Đã chép' : `Chép ${label}`}
         disabled={disabled || !value}
+        className={className}
         onClick={() => void handleCopy()}
       >
         {copied ? (
@@ -43,6 +51,7 @@ export function CopyButton({ value, label, compact = true, disabled = false }: C
     <Button
       variant="secondary"
       disabled={disabled || !value}
+      className={className}
       onClick={() => void handleCopy()}
     >
       {copied ? (

@@ -371,7 +371,14 @@ class SettingsUpdateRequest(BaseModel):
     agent_ai_fallback: StrictBool | None = None
     audio_duck_mode: str | None = None
     audio_duck_exclude_headphones: StrictBool | None = None
+    eval_logging_enabled: StrictBool | None = None
     startup_enabled: StrictBool | None = None
+
+
+class EvalFeedbackRequest(BaseModel):
+    user_status: str
+    user_edited: str = ""
+    feedback_reason: str = ""
 
 
 class GlossaryUpdateRequest(BaseModel):
@@ -443,6 +450,8 @@ def _validate_settings_payload(payload: SettingsUpdateRequest) -> dict[str, Any]
         validated["audio_duck_mode"] = norm_duck
     if payload.audio_duck_exclude_headphones is not None:
         validated["audio_duck_exclude_headphones"] = bool(payload.audio_duck_exclude_headphones)
+    if payload.eval_logging_enabled is not None:
+        validated["eval_logging_enabled"] = bool(payload.eval_logging_enabled)
     if payload.startup_enabled is not None:
         validated["startup_enabled"] = bool(payload.startup_enabled)
     return validated
@@ -828,6 +837,11 @@ def create_service_app(
                 validated["audio_duck_exclude_headphones"], persist=False
             )
             persist_needed = True
+        if "eval_logging_enabled" in validated:
+            controller.set_eval_logging_enabled(
+                validated["eval_logging_enabled"], persist=False
+            )
+            persist_needed = True
 
         if persist_needed:
             save_config(controller.config, config_path=resolved_config_path)
@@ -880,6 +894,53 @@ def create_service_app(
     @app.delete("/api/history")
     async def delete_history() -> dict[str, Any]:
         controller.clear_recent_transcripts()
+        return {"ok": True}
+
+    @app.get("/api/eval-traces")
+    async def get_eval_traces(
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "enabled": bool(controller.config.eval_logging_enabled),
+            "items": controller.list_eval_traces(limit=limit),
+        }
+
+    @app.post("/api/eval-traces/{trace_id}/feedback")
+    async def post_eval_feedback(
+        trace_id: str, body: EvalFeedbackRequest
+    ) -> JSONResponse:
+        if not controller.config.eval_logging_enabled:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": "Chế độ ghi đối chiếu đang tắt. Hãy bật để lưu đánh giá.",
+                },
+                status_code=409,
+            )
+        updated = controller.submit_eval_feedback(
+            trace_id,
+            user_status=body.user_status,
+            user_edited=body.user_edited,
+            feedback_reason=body.feedback_reason,
+        )
+        if not updated:
+            return JSONResponse(
+                {"ok": False, "error": "Không tìm thấy bản ghi đối chiếu."},
+                status_code=404,
+            )
+        return JSONResponse(
+            {
+                "ok": True,
+                "trace_id": trace_id,
+                "user_status": body.user_status.strip().lower(),
+                "feedback_reason": body.feedback_reason.strip(),
+            }
+        )
+
+    @app.delete("/api/eval-traces")
+    async def delete_eval_traces() -> dict[str, Any]:
+        controller.clear_eval_traces()
         return {"ok": True}
 
     @app.get("/api/stats")
