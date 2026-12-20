@@ -1,7 +1,7 @@
 [package]
 name = "pockethid-desktop"
-version = "3.1.2"
-description = "PocketHID Desktop v3.1.2 Tauri v2 Shell"
+version = "3.1.3-rc.1"
+description = "PocketHID Desktop v3.1.3-rc.1 Tauri v2 Shell"
 authors = ["PocketHID"]
 edition = "2021"
 

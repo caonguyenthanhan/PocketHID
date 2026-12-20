@@ -210,4 +210,35 @@ class GlossarySyncHelperTest {
         assertEquals("Agent", parsedLegacy.userAliases["azern"])
         assertEquals(GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION, parsedLegacy.migrationVersion)
     }
+
+    @Test
+    fun fromSettings_doesNotClaimMigratedWhenVersionZero_andResolveLwwBreaksTieByMigrationVersion() {
+        val unmigratedSettings = AppSettings(
+            glossaryAliases = "áp = app\nazern = Agent",
+            glossaryUpdatedAtSec = 150L,
+            glossaryMigrationVersion = 0
+        )
+        val outgoing = GlossarySyncHelper.fromSettings(unmigratedSettings)
+        // R01: never falsely stamp migration_version = 1 on unmigrated legacy data
+        assertEquals(0, outgoing.migrationVersion)
+        assertFalse(outgoing.userAliases.containsKey("áp"))
+        assertEquals("Agent", outgoing.userAliases["azern"])
+
+        // Equal updatedAt: higher migrationVersion wins deterministically
+        val localOld = GlossarySyncPayload(
+            glossaryEnabled = true,
+            domainContextEnabled = true,
+            userKeywords = listOf("PSCAD"),
+            userAliases = mapOf("áp" to "app"),
+            updatedAt = 200L,
+            migrationVersion = 0
+        )
+        val remoteMigrated = localOld.copy(
+            userAliases = mapOf("azern" to "Agent"),
+            migrationVersion = 1
+        )
+        val winner = GlossarySyncHelper.resolveLastWriteWins(localOld, remoteMigrated)
+        assertEquals(1, winner.migrationVersion)
+        assertEquals(mapOf("azern" to "Agent"), winner.userAliases)
+    }
 }

@@ -310,6 +310,67 @@ def get_foreground_window_hwnd() -> int:
         return 0
 
 
+class _CaretRect(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+class _GuiThreadInfo(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", _CaretRect),
+    ]
+
+
+def get_foreground_focus_token() -> tuple[int, int, int, int]:
+    """Return ``(top_hwnd, focus_hwnd, caret_hwnd, caret_top)`` for focus/caret guards.
+
+    Detects switching input controls or moving the caret to another line inside
+    the same top-level window when Win32 exposes child focus / caret metadata.
+    Returns ``(0, 0, 0, 0)`` on non-Windows or if unavailable.
+    """
+    if sys.platform != "win32":
+        return (0, 0, 0, 0)
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.argtypes = ()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return (0, 0, 0, 0)
+        user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        tid = user32.GetWindowThreadProcessId(hwnd, None)
+        if not tid:
+            return (int(hwnd), 0, 0, 0)
+        info = _GuiThreadInfo()
+        info.cbSize = ctypes.sizeof(_GuiThreadInfo)
+        user32.GetGUIThreadInfo.argtypes = (wintypes.DWORD, ctypes.POINTER(_GuiThreadInfo))
+        user32.GetGUIThreadInfo.restype = wintypes.BOOL
+        if not user32.GetGUIThreadInfo(tid, ctypes.byref(info)):
+            return (int(hwnd), 0, 0, 0)
+        return (
+            int(hwnd),
+            int(info.hwndFocus or 0),
+            int(info.hwndCaret or 0),
+            int(info.rcCaret.top),
+        )
+    except Exception:
+        logger.debug("Failed to read foreground focus token", exc_info=True)
+        return (0, 0, 0, 0)
+
+
 def get_foreground_window_title(max_chars: int = 64) -> str:
     """Return the title of the current active foreground window (local-only, 0 MB).
 

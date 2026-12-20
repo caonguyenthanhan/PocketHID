@@ -146,7 +146,22 @@ object GitHubAppUpdater {
                 }
                 is HttpBytesResult.Success -> {
                     val json = fetchResult.bytes.toString(Charsets.UTF_8)
-                    val release = AppUpdateContract.parseLatestReleaseJson(json)
+                    var release = AppUpdateContract.parseLatestReleaseJson(json)
+                    if (release == null) {
+                        // Fallback when /releases/latest is a Desktop-only release without an APK asset.
+                        val listResult = withContext(Dispatchers.IO) {
+                            fetchBytesWithStrictRedirects(
+                                initialUrl = AppUpdateContract.RELEASES_LIST_API_URL,
+                                maxBytes = AppUpdateContract.MAX_API_JSON_BYTES,
+                                accept = "application/vnd.github+json"
+                            )
+                        }
+                        if (listResult is HttpBytesResult.Success) {
+                            release = AppUpdateContract.parseLatestAndroidReleaseFromListJson(
+                                listResult.bytes.toString(Charsets.UTF_8)
+                            )
+                        }
+                    }
                     if (release == null) {
                         if (force) {
                             UpdateUiState.Error("Release metadata or SHA-256 asset is missing or untrusted")

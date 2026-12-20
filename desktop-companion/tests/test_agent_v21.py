@@ -231,10 +231,11 @@ def test_agent_tier2_tiny_ai_fallback_validates_and_classifies() -> None:
     assert p1.tier == "tier1_instant"
     assert editor._generator.calls == 0
 
-    # Complex natural request falls back cleanly to Tier-2 Tiny AI
+    # Complex natural request falls back cleanly to Tier-2 Tiny AI and MUST require
+    # YELLOW confirmation (R06: never auto-execute AI-guessed Agent hotkeys).
     p2 = engine.plan("lấy lại cái trang web hồi nãy mới bấm nhầm dấu x")
     assert p2.tier == "tier2_tiny_ai"
-    assert p2.safety == AgentSafetyLevel.GREEN
+    assert p2.safety == AgentSafetyLevel.YELLOW
     assert [s.keys for s in p2.steps] == [("ctrl", "shift", "t")]
     assert editor._generator.calls == 1
 

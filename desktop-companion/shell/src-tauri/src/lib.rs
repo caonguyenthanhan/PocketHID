@@ -21,7 +21,7 @@ const SERVICE_START_TIMEOUT: Duration = Duration::from_secs(30);
 const MAIN_WINDOW_LABEL: &str = "main";
 const PILL_WINDOW_LABEL: &str = "pill";
 const MAIN_WINDOW_TITLE: &str = "PocketHID Desktop";
-const PILL_DEFAULT_WIDTH: f64 = 390.0;
+const PILL_DEFAULT_WIDTH: f64 = 440.0;
 const PILL_DEFAULT_HEIGHT: f64 = 52.0;
 const PILL_MARGIN_LOGICAL: f64 = 16.0;
 

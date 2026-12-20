@@ -1383,7 +1383,11 @@ class AgentCommandEngine:
         # Cap total steps & insert natural inter-step pauses for chained actions
         capped = planned_steps[:MAX_CHAIN_STEPS]
         final_steps: list[AgentStep] = []
-        overall_safety = AgentSafetyLevel.GREEN
+        overall_safety = (
+            AgentSafetyLevel.YELLOW
+            if used_tier == "tier2_tiny_ai"
+            else AgentSafetyLevel.GREEN
+        )
         for idx, step in enumerate(capped):
             step_safety = classify_hotkey_safety(step.keys)
             if step_safety == AgentSafetyLevel.YELLOW:

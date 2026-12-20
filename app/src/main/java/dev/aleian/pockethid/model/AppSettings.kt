@@ -33,6 +33,7 @@ data class AppSettings(
     val glossaryKeywords: String = "",
     val glossaryAliases: String = "",
     val glossaryUpdatedAtSec: Long = 0L,
+    val glossaryMigrationVersion: Int = 0,
     // Screen Behavior & Timeout Settings
     val keepScreenAwake: Boolean = false, // false = Allow screen to sleep (Default), true = Keep screen awake while PocketHID is open
     val screenSleepTimeoutMinutes: Int = 10, // 10 minutes inactivity timeout (Default)
@@ -128,6 +129,7 @@ object SettingsRepository {
     private const val KEY_GLOSSARY_KEYWORDS = "glossary_keywords"
     private const val KEY_GLOSSARY_ALIASES = "glossary_aliases"
     private const val KEY_GLOSSARY_UPDATED_AT_SEC = "glossary_updated_at_sec"
+    private const val KEY_GLOSSARY_MIGRATION_VERSION = "glossary_migration_version"
 
     fun clampVoiceSilenceTimeoutMs(rawMs: Int): Int {
         return if (rawMs <= 0) {
@@ -185,8 +187,45 @@ object SettingsRepository {
             glossaryEnabled = sp.getBoolean(KEY_GLOSSARY_ENABLED, true),
             domainContextEnabled = sp.getBoolean(KEY_DOMAIN_CONTEXT_ENABLED, true),
             glossaryKeywords = sp.getString(KEY_GLOSSARY_KEYWORDS, "") ?: "",
-            glossaryAliases = sp.getString(KEY_GLOSSARY_ALIASES, "") ?: "",
+            glossaryAliases = run {
+                val rawAliases = sp.getString(KEY_GLOSSARY_ALIASES, "") ?: ""
+                val migVer = sp.getInt(KEY_GLOSSARY_MIGRATION_VERSION, 0)
+                if (migVer < GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION && rawAliases.isNotBlank()) {
+                    val parsed = GlossarySyncHelper.parseAliases(rawAliases)
+                    val cleaned = GlossarySyncHelper.stripDeprecatedDefaultAliases(parsed)
+                    if (cleaned.size != parsed.size) {
+                        val formatted = GlossarySyncHelper.formatAliases(cleaned)
+                        sp.edit()
+                            .putString(KEY_GLOSSARY_ALIASES, formatted)
+                            .putInt(
+                                KEY_GLOSSARY_MIGRATION_VERSION,
+                                GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION
+                            )
+                            .apply()
+                        formatted
+                    } else {
+                        sp.edit()
+                            .putInt(
+                                KEY_GLOSSARY_MIGRATION_VERSION,
+                                GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION
+                            )
+                            .apply()
+                        rawAliases
+                    }
+                } else {
+                    if (migVer < GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION) {
+                        sp.edit()
+                            .putInt(
+                                KEY_GLOSSARY_MIGRATION_VERSION,
+                                GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION
+                            )
+                            .apply()
+                    }
+                    rawAliases
+                }
+            },
             glossaryUpdatedAtSec = sp.getLong(KEY_GLOSSARY_UPDATED_AT_SEC, 0L).coerceAtLeast(0L),
+            glossaryMigrationVersion = GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION,
             keepScreenAwake = sp.getBoolean(KEY_KEEP_SCREEN_AWAKE, false),
             screenSleepTimeoutMinutes = sp.getInt(KEY_SCREEN_SLEEP_TIMEOUT, 10),
             hostOs = HostOs.fromString(sp.getString(KEY_HOST_OS, "WINDOWS") ?: "WINDOWS"),
@@ -276,6 +315,7 @@ object SettingsRepository {
             putString(KEY_GLOSSARY_KEYWORDS, finalSettings.glossaryKeywords)
             putString(KEY_GLOSSARY_ALIASES, finalSettings.glossaryAliases)
             putLong(KEY_GLOSSARY_UPDATED_AT_SEC, finalSettings.glossaryUpdatedAtSec)
+            putInt(KEY_GLOSSARY_MIGRATION_VERSION, finalSettings.glossaryMigrationVersion)
             putBoolean(KEY_KEEP_SCREEN_AWAKE, finalSettings.keepScreenAwake)
             putInt(KEY_SCREEN_SLEEP_TIMEOUT, finalSettings.screenSleepTimeoutMinutes)
             putString(KEY_HOST_OS, finalSettings.hostOs.name)
@@ -319,7 +359,9 @@ object SettingsRepository {
     fun applyGlossarySync(incoming: GlossarySyncPayload): Boolean {
         val current = _settings.value
         val local = GlossarySyncHelper.fromSettings(current)
-        if (incoming.updatedAt <= local.updatedAt) {
+        val isNewer = incoming.updatedAt > local.updatedAt ||
+            (incoming.updatedAt == local.updatedAt && incoming.migrationVersion > local.migrationVersion)
+        if (!isNewer) {
             return false
         }
         val winner = GlossarySyncHelper.resolveLastWriteWins(local, incoming)
