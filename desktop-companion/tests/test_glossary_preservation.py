@@ -132,6 +132,9 @@ def test_merge_glossary_sync_blocks_old_phone_defaults_but_allows_migrated_peer(
     for bad in ("áp", "asen", "asian", "cái lốc", "like option"):
         assert bad not in ctrl.config.user_aliases
     assert ctrl.config.user_aliases["azern"] == "Agent"
+    # Stripping deprecated aliases from legacy payload bumps updated_at > incoming_ts
+    # so Android immediately pulls the cleaned glossary instead of seeing in_sync.
+    assert ctrl.config.glossary_updated_at == 201
 
     # 2. Migrated peer explicitly sending migration_version >= 1 keeps deliberate choice
     ctrl.merge_glossary_sync(

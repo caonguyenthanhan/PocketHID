@@ -185,9 +185,10 @@ def test_live_typer_window_switch_safety_guard() -> None:
     assert typer.plan_partial("lỗi mới") == (0, "lỗi mới")
     assert typer.active_text == "lỗi mới"
 
-    # 2. Window switch during plan_commit -> 0 backspaces in new window!
+    # 2. Window switch during plan_commit -> skip injecting into new window (saved to history!)
     state["hwnd"] = 3333
-    assert typer.plan_commit("Lời mới. ") == (0, "Lời mới. ")
+    assert typer.plan_commit("Lời mới. ") == (0, "")
+    assert typer.last_commit_skipped_reason == "window_switched"
     assert not typer.has_active_text
 
     # 3. Window switch during plan_erase -> 0 backspaces in new window!
@@ -206,9 +207,10 @@ def test_live_typer_max_backspaces_cap_truncation_and_reset() -> None:
     assert typer.plan_partial("xyz") == (0, "")
     assert typer.active_text == ""
 
-    # Commit exceeding max_backspaces emits 0 backspaces + full final text
+    # Commit exceeding max_backspaces returns (0, "") so duplicate text is NOT appended
     assert typer.plan_partial("abcdefghi") == (0, "abcdefghi")
-    assert typer.plan_commit("XYZ. ") == (0, "XYZ. ")
+    assert typer.plan_commit("XYZ. ") == (0, "")
+    assert typer.last_commit_skipped_reason == "diff_too_large"
     assert not typer.has_active_text
 
     # Erase exceeding max_backspaces caps at max_backspaces

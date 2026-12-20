@@ -88,7 +88,7 @@ export function PillApp() {
   const copyTimerRef = useRef<number | null>(null);
 
   const handleCopyLastTranscript = () => {
-    const text = (status.last_transcript || '').trim();
+    const text = (status.latest_transcript ?? '').trim();
     if (!text) return;
     void copyToClipboard(text).then((ok) => {
       if (!ok) return;
@@ -203,6 +203,8 @@ export function PillApp() {
               ev.audio_ducked !== undefined ? ev.audio_ducked : prev.audio_ducked,
             last_transcript:
               ev.last_transcript !== undefined ? ev.last_transcript : prev.last_transcript,
+            latest_transcript:
+              ev.latest_transcript !== undefined ? ev.latest_transcript : prev.latest_transcript,
           }));
         } else if (msg.event === 'status_snapshot' && msg.data && typeof msg.data === 'object') {
           const payload = msg.data as Record<string, unknown>;
@@ -460,14 +462,14 @@ export function PillApp() {
 
         <button
           type="button"
-          disabled={!status.last_transcript?.trim()}
+          disabled={!status.latest_transcript?.trim()}
           onClick={handleCopyLastTranscript}
           aria-label="Sao chép đoạn hội thoại gần nhất"
           title={
             copiedLast
               ? 'Đã sao chép!'
-              : status.last_transcript?.trim()
-                ? `Sao chép gần nhất: ${status.last_transcript.trim().slice(0, 60)}`
+              : status.latest_transcript?.trim()
+                ? `Sao chép gần nhất: ${status.latest_transcript.trim().slice(0, 60)}`
                 : 'Chưa có nội dung để sao chép'
           }
           className={`w-8 h-8 rounded-md border inline-flex items-center justify-center shrink-0 transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40 ${

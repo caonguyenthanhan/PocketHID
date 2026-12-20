@@ -167,7 +167,7 @@ _YELLOW_CHORDS: frozenset[frozenset[str]] = frozenset(
 _PHONETIC_PHRASE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?<!\w)(?:phím\s+)?(?:cửa\s+sổ\s+)?(?:windows|window|win\s+đô|uyn\s+đô|uyn|win)(?!\w)", re.IGNORECASE), " win "),
     (re.compile(r"(?<!\w)(?:phím\s+)?(?:control|côn\s+trôn|căn\s+trôn|cần\s+trôn|con\s+trol|kân\s+trôn|ctrl)(?!\w)", re.IGNORECASE), " ctrl "),
-    (re.compile(r"(?<!\w)(?:phím\s+)?(?:shift|síp|xíp|sip|xip|sếp)(?!\w)", re.IGNORECASE), " shift "),
+    (re.compile(r"(?<!\w)(?:phím\s+)?(?:shift|ship|síp|xíp|sip|xip|sếp)(?!\w)", re.IGNORECASE), " shift "),
     (re.compile(r"(?<!\w)(?:phím\s+)?(?:alt|ôn)(?!\w)", re.IGNORECASE), " alt "),
     (re.compile(r"(?<!\w)(?:vê\s+kép|vê\s+đúp|đúp\s+bờ\s+liu)(?!\w)", re.IGNORECASE), " w "),
     (re.compile(r"(?<!\w)(?:e\s+rờ|a\s+rờ)(?!\w)", re.IGNORECASE), " r "),
@@ -861,7 +861,7 @@ _TONELESS_PHONETIC_PHRASE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] 
         ),
         " ctrl ",
     ),
-    (re.compile(r"(?<!\w)(?:phim\s+)?(?:shift|sip|xip|sep)(?!\w)"), " shift "),
+    (re.compile(r"(?<!\w)(?:phim\s+)?(?:shift|ship|sip|xip|sep)(?!\w)"), " shift "),
     (re.compile(r"(?<!\w)(?:phim\s+)?(?:alt|an|on)(?!\w)"), " alt "),
     (re.compile(r"(?<!\w)(?:ve\s+kep|ve\s+dup|dup\s+bo\s+liu|dap\s+liu)(?!\w)"), " w "),
     (re.compile(r"(?<!\w)(?:e\s+ro|a\s+ro)(?!\w)"), " r "),

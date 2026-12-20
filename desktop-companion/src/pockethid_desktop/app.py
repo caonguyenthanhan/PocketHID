@@ -127,6 +127,7 @@ class ControllerEvent:
     pending_confirm_label: str = ""
     live_caption: str = ""
     audio_ducked: bool = False
+    latest_transcript: str = ""
 
 
 StateListener = Callable[[ControllerEvent], None]
@@ -735,6 +736,7 @@ class DesktopCompanionController:
             pending_confirm_label=pending_label,
             live_caption=live_caption,
             audio_ducked=self.audio_duck.is_active,
+            latest_transcript=self.get_latest_transcript_text(),
         )
         for listener in listeners:
             try:
@@ -769,6 +771,7 @@ class DesktopCompanionController:
                     else ""
                 ),
                 "last_transcript": self._last_transcript,
+                "latest_transcript": self.get_latest_transcript_text(),
                 "audio_ducked": self.audio_duck.is_active,
                 "version": __version__,
                 "phone_connected": phone_connected,
@@ -1207,19 +1210,24 @@ class DesktopCompanionController:
             incoming_mig = int(raw_mig) if not isinstance(raw_mig, bool) else 0
         except (TypeError, ValueError):
             incoming_mig = 0
+        removed_aliases: list[str] = []
         if raw_al is not None and incoming_mig < CURRENT_GLOSSARY_MIGRATION_VERSION:
-            raw_al, _removed = strip_deprecated_default_aliases(raw_al)
+            raw_al, removed_aliases = strip_deprecated_default_aliases(raw_al)
 
+        effective_ts = incoming_ts + 1 if removed_aliases else incoming_ts
         self.set_glossary_settings(
             glossary_enabled=raw_g_en,
             domain_context_enabled=raw_d_en,
             user_keywords=raw_kw,
             user_aliases=raw_al,
-            updated_at=incoming_ts,
+            updated_at=effective_ts,
             persist=persist,
             push_remote=False,
         )
-        return {"action": "updated", "glossary": self.get_glossary_sync_payload()}
+        return {
+            "action": "migrated" if removed_aliases else "updated",
+            "glossary": self.get_glossary_sync_payload(),
+        }
 
     def get_glossary_state(self) -> dict[str, Any]:
         """Return live Personal Glossary & Domain Context Window snapshot for UI."""

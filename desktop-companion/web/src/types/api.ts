@@ -53,6 +53,7 @@ export interface DesktopStatus {
   error?: string;
   live_caption?: string;
   audio_ducked?: boolean;
+  latest_transcript?: string;
 }
 
 export interface DesktopConfigPayload {
@@ -222,6 +223,7 @@ export interface ControllerSseEvent {
   pending_confirm_label?: string;
   live_caption?: string;
   audio_ducked?: boolean;
+  latest_transcript?: string;
   mic_busy?: boolean;
 }
 

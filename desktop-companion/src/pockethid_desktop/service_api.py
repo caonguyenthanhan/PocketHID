@@ -216,6 +216,7 @@ def _serialize_controller_event(event: ControllerEvent) -> dict[str, Any]:
         "pending_confirm_label": event.pending_confirm_label,
         "live_caption": event.live_caption,
         "audio_ducked": event.audio_ducked,
+        "latest_transcript": event.latest_transcript,
         "ts": time.time(),
     }
 

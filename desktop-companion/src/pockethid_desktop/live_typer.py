@@ -173,19 +173,29 @@ class InPlaceLiveTyper:
         cur_hwnd = self._resolve_hwnd(hwnd)
 
         with self._lock:
-            if (
+            window_switched = bool(
                 self._active_text
                 and self._active_hwnd != 0
                 and cur_hwnd != 0
                 and cur_hwnd != self._active_hwnd
-            ):
+            )
+            if window_switched:
+                # Never dump the final text into a different window after partial live-typing.
                 self._active_text = ""
+                self._active_hwnd = 0
+                self.last_commit_skipped_reason = "window_switched"
+                return 0, ""
 
             backspaces, insert_text = compute_lcp_diff(self._active_text, final_nfc)
             if backspaces > self._max_backspaces:
-                backspaces = 0
-                insert_text = final_nfc
+                # Never append a duplicate copy when the live-typed prefix exceeds max_backspaces.
+                # Caller keeps final_nfc in transcript history so the user can Copy safely.
+                self._active_text = ""
+                self._active_hwnd = 0
+                self.last_commit_skipped_reason = "diff_too_large"
+                return 0, ""
 
+            self.last_commit_skipped_reason = ""
             self._active_text = ""
             self._active_hwnd = 0
             return backspaces, insert_text

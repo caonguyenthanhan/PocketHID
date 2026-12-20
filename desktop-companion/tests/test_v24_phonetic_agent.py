@@ -81,6 +81,7 @@ def test_intent_tables_have_no_conflicting_toneless_collisions() -> None:
         ("cận tình về.", [("ctrl", "v")]),
         ("sếp inter", [("shift", "enter")]),
         ("shift inter", [("shift", "enter")]),
+        ("ship enter", [("shift", "enter")]),
         ("xíp in tơ", [("shift", "enter")]),
         ("sip inter. of.........", [("shift", "enter")]),
         ("nhấn nút sếp và nút inter.", [("shift", "enter")]),
