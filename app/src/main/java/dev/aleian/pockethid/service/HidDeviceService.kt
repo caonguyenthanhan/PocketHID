@@ -186,6 +186,10 @@ class HidDeviceService : Service() {
 
     private var isTier1SessionActive: Boolean = false
     private var isTier2StreamActive: Boolean = false
+    @Volatile
+    private var activeSessionId: String = ""
+    @Volatile
+    private var tier2SessionId: String = ""
     private var activeVoiceMode: String = "dictation"
     private var activeVoiceLocale: String = "vi-VN"
     private var effectiveSilenceTimeoutMs: Long = MANUAL_STT_SILENCE_HINT_MS
@@ -327,9 +331,10 @@ class HidDeviceService : Service() {
     }
 
     private suspend fun reportMicBusy(reason: String, appLang: AppLanguage) {
+        val sid = activeSessionId
         activeVoiceMode = "dictation"
         BluetoothVoiceBridge.setRemoteVoiceMode("dictation")
-        BluetoothVoiceBridge.sendStatus(state = "mic_busy", error = reason)
+        BluetoothVoiceBridge.sendStatus(state = "mic_busy", error = reason, sessionId = sid)
         val msg = if (appLang == AppLanguage.VIETNAMESE) {
             "Mic ĐT đang bận — chuyển sang Mic PC"
         } else {
@@ -572,6 +577,8 @@ class HidDeviceService : Service() {
             if (isTier1SessionActive && voiceController.isFinishingForCommit) {
                 val rescued = voiceController.commitPendingPartialIfNeeded()
                 if (!rescued) {
+                    val sid = activeSessionId
+                    activeSessionId = ""
                     continuousSessionActive = false
                     isManualDictationActive = false
                     isAutoContinuingClause = false
@@ -579,7 +586,7 @@ class HidDeviceService : Service() {
                     cancelContinuousRestart()
                     isTier1SessionActive = false
                     voiceController.cancel()
-                    BluetoothVoiceBridge.sendStatus("idle")
+                    BluetoothVoiceBridge.sendStatus("idle", sessionId = sid)
                     updateNotification(
                         lastStatusNotificationText.ifBlank {
                             PocketStrings.notifReady(SettingsRepository.settings.value.language)
@@ -599,6 +606,8 @@ class HidDeviceService : Service() {
         cancelContinuousRestart()
         finishRescueJob?.cancel()
         finishRescueJob = null
+        val sid = activeSessionId
+        activeSessionId = ""
         if (isTier1SessionActive) {
             isTier1SessionActive = false
             withContext(Dispatchers.Main.immediate) {
@@ -607,7 +616,7 @@ class HidDeviceService : Service() {
         }
         activeVoiceMode = "dictation"
         BluetoothVoiceBridge.setRemoteVoiceMode("dictation")
-        BluetoothVoiceBridge.sendStatus("idle")
+        BluetoothVoiceBridge.sendStatus("idle", sessionId = sid)
         updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
     }
 
@@ -632,6 +641,8 @@ class HidDeviceService : Service() {
             activeVoiceMode = "dictation"
             isManualDictationActive = manualMode
             effectiveSilenceTimeoutMs = resolveEffectiveSilenceTimeoutMs("dictation")
+            val nextSid = dev.aleian.pockethid.voice.VoiceSessionId.next("bt")
+            activeSessionId = nextSid
             isTier1SessionActive = true
             isAutoContinuingClause = true
             voiceSessionStartMs = SystemMonotonicClock.elapsedRealtimeMs()
@@ -645,7 +656,7 @@ class HidDeviceService : Service() {
                     startSilenceWatchdog()
                 }
                 scope.launch {
-                    BluetoothVoiceBridge.sendStatus("listening", partialText = "")
+                    BluetoothVoiceBridge.sendStatus("listening", partialText = "", sessionId = nextSid)
                 }
             } else {
                 isTier1SessionActive = false
@@ -686,15 +697,19 @@ class HidDeviceService : Service() {
 
         if (isTier2StreamActive) {
             isTier2StreamActive = false
+            tier2SessionId = ""
             lockScreenStreamer.stop(commit = false)
         }
         if (isTier1SessionActive) {
             isTier1SessionActive = false
+            activeSessionId = ""
             withContext(Dispatchers.Main.immediate) { voiceController.cancel() }
         }
 
         activeVoiceMode = resolvedMode
         BluetoothVoiceBridge.setRemoteVoiceMode(resolvedMode)
+        val sessionId = dev.aleian.pockethid.voice.VoiceSessionId.next("bt")
+        activeSessionId = sessionId
 
         val normalizedLang = when (requestedLang.lowercase(Locale.ROOT)) {
             "vi", "vi-vn" -> "vi"
@@ -720,7 +735,7 @@ class HidDeviceService : Service() {
 
         // Tier-2 Lock-Screen AudioRecord -> IMA-ADPCM -> PC STT when screen is locked/off
         if (isScreenLocked() && BluetoothVoiceBridge.isConnected) {
-            startTier2LockScreenStream(normalizedLang, appLang, resolvedMode)
+            startTier2LockScreenStream(normalizedLang, appLang, resolvedMode, sessionId)
             return
         }
 
@@ -750,7 +765,7 @@ class HidDeviceService : Service() {
             if (!isManualDictationActive) {
                 startSilenceWatchdog()
             }
-            BluetoothVoiceBridge.sendStatus("listening")
+            BluetoothVoiceBridge.sendStatus("listening", sessionId = sessionId)
             val notifMsg = if (resolvedMode == "agent") {
                 PocketStrings.notifAgentListening(appLang, lockScreenStream = false)
             } else {
@@ -764,10 +779,11 @@ class HidDeviceService : Service() {
             stopSilenceWatchdog()
             // Fallback seamlessly to Tier-2 if BT RFCOMM bridge is connected
             if (BluetoothVoiceBridge.isConnected) {
-                startTier2LockScreenStream(normalizedLang, appLang, resolvedMode)
+                startTier2LockScreenStream(normalizedLang, appLang, resolvedMode, sessionId)
             } else {
                 val errMsg = "Speech recognizer unavailable"
-                BluetoothVoiceBridge.sendStatus("error", error = errMsg)
+                BluetoothVoiceBridge.sendStatus("error", error = errMsg, sessionId = sessionId)
+                activeSessionId = ""
                 _voiceFeedback.tryEmit(errMsg)
             }
         }
@@ -776,21 +792,28 @@ class HidDeviceService : Service() {
     private suspend fun startTier2LockScreenStream(
         language: String,
         appLang: AppLanguage,
-        mode: String = "dictation"
+        mode: String = "dictation",
+        sessionId: String = ""
     ) {
+        val sid = sessionId.trim().ifBlank { dev.aleian.pockethid.voice.VoiceSessionId.next("aud") }
+        tier2SessionId = sid
+        activeSessionId = sid
         var reportedMicBusy = false
         val started = lockScreenStreamer.start(
             language = language,
             mode = mode,
+            sessionId = sid,
             onAutoStopped = { autoDurSec ->
                 isTier2StreamActive = false
+                if (tier2SessionId == sid) tier2SessionId = ""
                 UsageStatsStore.recordVoiceStreamDuration(autoDurSec, committed = true)
-                BluetoothVoiceBridge.sendStatus("processing")
+                BluetoothVoiceBridge.sendStatus("processing", sessionId = sid)
                 updateNotification(PocketStrings.notifVoiceProcessing(appLang))
             },
             onMicBusy = { reason ->
                 reportedMicBusy = true
                 isTier2StreamActive = false
+                if (tier2SessionId == sid) tier2SessionId = ""
                 reportMicBusy(reason, appLang)
             }
         )
@@ -800,7 +823,7 @@ class HidDeviceService : Service() {
             // Keep partialText empty during Tier-2 lock-screen raw audio stream so PC
             // In-Place Live-Type never injects a status banner into the user's cursor
             // (PC already shows "⏹ ĐT đang nghe (khóa)..." upon receiving audio_start).
-            BluetoothVoiceBridge.sendStatus("listening", partialText = "")
+            BluetoothVoiceBridge.sendStatus("listening", partialText = "", sessionId = sid)
             val notifMsg = if (mode == "agent") {
                 PocketStrings.notifAgentListening(appLang, lockScreenStream = true)
             } else {
@@ -809,12 +832,14 @@ class HidDeviceService : Service() {
             updateNotification(notifMsg)
         } else if (!reportedMicBusy) {
             isTier2StreamActive = false
+            if (tier2SessionId == sid) tier2SessionId = ""
+            if (activeSessionId == sid) activeSessionId = ""
             val errMsg = if (appLang == AppLanguage.VIETNAMESE) {
                 "Không thể mở micro khi khóa màn hình"
             } else {
                 "Unable to capture lock-screen audio"
             }
-            BluetoothVoiceBridge.sendStatus("error", error = errMsg)
+            BluetoothVoiceBridge.sendStatus("error", error = errMsg, sessionId = sid)
             _voiceFeedback.tryEmit(errMsg)
         }
     }
@@ -829,10 +854,13 @@ class HidDeviceService : Service() {
         cancelContinuousRestart()
 
         if (isTier2StreamActive) {
+            val sid = tier2SessionId
             isTier2StreamActive = false
+            tier2SessionId = ""
+            if (activeSessionId == sid) activeSessionId = ""
             val durSec = lockScreenStreamer.stop(commit = true)
             UsageStatsStore.recordVoiceStreamDuration(durSec, committed = true)
-            BluetoothVoiceBridge.sendStatus("processing")
+            BluetoothVoiceBridge.sendStatus("processing", sessionId = sid)
             updateNotification(PocketStrings.notifVoiceProcessing(appLang))
             delay(800L)
             if (!isTier1SessionActive && !isTier2StreamActive && !continuousSessionActive) {
@@ -842,7 +870,8 @@ class HidDeviceService : Service() {
         }
 
         if (isTier1SessionActive) {
-            BluetoothVoiceBridge.sendStatus("processing")
+            val sid = activeSessionId
+            BluetoothVoiceBridge.sendStatus("processing", sessionId = sid)
             updateNotification(PocketStrings.notifVoiceProcessing(appLang))
             withContext(Dispatchers.Main.immediate) {
                 voiceController.finishListening()
@@ -851,7 +880,9 @@ class HidDeviceService : Service() {
             return
         }
 
-        BluetoothVoiceBridge.sendStatus("idle")
+        val sid = activeSessionId
+        activeSessionId = ""
+        BluetoothVoiceBridge.sendStatus("idle", sessionId = sid)
         updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
     }
 
@@ -865,8 +896,10 @@ class HidDeviceService : Service() {
         finishRescueJob?.cancel()
         finishRescueJob = null
 
+        val cancelSid = if (isTier2StreamActive) tier2SessionId else activeSessionId
         if (isTier2StreamActive) {
             isTier2StreamActive = false
+            tier2SessionId = ""
             lockScreenStreamer.stop(commit = false)
         }
         if (isTier1SessionActive) {
@@ -875,9 +908,10 @@ class HidDeviceService : Service() {
                 voiceController.cancel()
             }
         }
+        activeSessionId = ""
         activeVoiceMode = "dictation"
         BluetoothVoiceBridge.setRemoteVoiceMode("dictation")
-        BluetoothVoiceBridge.sendStatus("idle")
+        BluetoothVoiceBridge.sendStatus("idle", sessionId = cancelSid)
         updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
     }
 
@@ -886,11 +920,12 @@ class HidDeviceService : Service() {
         durSec: Long,
         currentSettings: dev.aleian.pockethid.model.AppSettings,
         appLang: AppLanguage,
-        notifyIdle: Boolean
+        notifyIdle: Boolean,
+        sessionId: String = ""
     ) {
         if (transcript.isBlank()) {
             if (notifyIdle) {
-                BluetoothVoiceBridge.sendStatus("idle")
+                BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
             }
             return
         }
@@ -901,11 +936,12 @@ class HidDeviceService : Service() {
         )
         val sentViaBtRfcomm = BluetoothVoiceBridge.sendUnicodeText(
             text = transcript,
-            autoCommands = true
+            autoCommands = true,
+            sessionId = sessionId
         )
         if (sentViaBtRfcomm) {
             if (notifyIdle) {
-                BluetoothVoiceBridge.sendStatus("idle")
+                BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
             }
             _voiceFeedback.tryEmit(PocketStrings.oneHandVoiceLanSent(appLang))
         } else if (transport.isConnected) {
@@ -928,10 +964,10 @@ class HidDeviceService : Service() {
             }
             _voiceFeedback.tryEmit(formatted.take(36))
             if (notifyIdle) {
-                BluetoothVoiceBridge.sendStatus("idle")
+                BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
             }
         } else if (notifyIdle) {
-            BluetoothVoiceBridge.sendStatus("idle")
+            BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
         }
     }
 
@@ -965,12 +1001,13 @@ class HidDeviceService : Service() {
                 if (elapsed < PARTIAL_STREAM_THROTTLE_MS) {
                     delay(PARTIAL_STREAM_THROTTLE_MS - elapsed)
                 }
-                if (!isTier1SessionActive || voiceController.state.value != VoiceState.LISTENING) return@collect
+                val latestSid = activeSessionId
+                if (!isTier1SessionActive || voiceController.state.value != VoiceState.LISTENING || latestSid.isBlank()) return@collect
                 val latest = voiceController.partialTranscript.value.trim()
                 if (latest.isBlank() || latest == lastPartialSentText) return@collect
                 lastPartialSentMs = SystemMonotonicClock.elapsedRealtimeMs()
                 lastPartialSentText = latest
-                BluetoothVoiceBridge.sendStatus("listening", partialText = latest)
+                BluetoothVoiceBridge.sendStatus("listening", partialText = latest, sessionId = latestSid)
             }
         }
 
@@ -987,7 +1024,7 @@ class HidDeviceService : Service() {
                     VoiceState.PROCESSING -> {
                         if (isTier1SessionActive) {
                             stopSilenceWatchdog()
-                            BluetoothVoiceBridge.sendStatus("processing")
+                            BluetoothVoiceBridge.sendStatus("processing", sessionId = activeSessionId)
                             updateNotification(PocketStrings.notifVoiceProcessing(appLang))
                         }
                     }
@@ -1004,6 +1041,8 @@ class HidDeviceService : Service() {
                             1L
                         }
                         val wasSessionActive = isTier1SessionActive
+                        val sessionId = activeSessionId
+                        activeSessionId = ""
                         val completedMode = activeVoiceMode
                         val wasManual = isManualDictationActive
                         val shouldContinue = continuousSessionActive &&
@@ -1034,9 +1073,9 @@ class HidDeviceService : Service() {
                                     durationSeconds = durSec,
                                     isCommand = true
                                 )
-                                val sentAgent = BluetoothVoiceBridge.sendAgentCommand(transcript)
+                                val sentAgent = BluetoothVoiceBridge.sendAgentCommand(transcript, sessionId = sessionId)
                                 if (sentAgent) {
-                                    BluetoothVoiceBridge.sendStatus("idle")
+                                    BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
                                     _voiceFeedback.tryEmit(PocketStrings.agentCommandSent(appLang))
                                 } else if (transport.isConnected) {
                                     val summary = VoiceAgentHidFallback.execute(transcript, transport)
@@ -1048,10 +1087,10 @@ class HidDeviceService : Service() {
                                         }
                                     )
                                     if (wasSessionActive) {
-                                        BluetoothVoiceBridge.sendStatus("idle")
+                                        BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
                                     }
                                 } else if (wasSessionActive) {
-                                    BluetoothVoiceBridge.sendStatus("idle")
+                                    BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
                                 }
                             } else {
                                 commitDictationTranscript(
@@ -1059,7 +1098,8 @@ class HidDeviceService : Service() {
                                     durSec = durSec,
                                     currentSettings = currentSettings,
                                     appLang = appLang,
-                                    notifyIdle = wasSessionActive && !shouldContinue
+                                    notifyIdle = wasSessionActive && !shouldContinue,
+                                    sessionId = sessionId
                                 )
 
                                 if (shouldContinue && continuousSessionActive) {
@@ -1071,7 +1111,7 @@ class HidDeviceService : Service() {
                             lastContinuousActivityMs = SystemMonotonicClock.elapsedRealtimeMs()
                             scheduleContinuousTier1Restart()
                         } else if (wasSessionActive) {
-                            BluetoothVoiceBridge.sendStatus("idle")
+                            BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
                         }
                     }
                     VoiceState.ERROR -> {
@@ -1088,6 +1128,8 @@ class HidDeviceService : Service() {
                             1L
                         }
                         val wasSessionActive = isTier1SessionActive
+                        val sessionId = activeSessionId
+                        activeSessionId = ""
                         val wasContinuous = continuousSessionActive
                         val wasManual = isManualDictationActive
                         val isBenignNoSpeech = lastErrCode == SpeechRecognizer.ERROR_NO_MATCH ||
@@ -1102,7 +1144,8 @@ class HidDeviceService : Service() {
                                     durSec = durSec,
                                     currentSettings = currentSettings,
                                     appLang = appLang,
-                                    notifyIdle = false
+                                    notifyIdle = false,
+                                    sessionId = sessionId
                                 )
                             }
                             lastContinuousActivityMs = SystemMonotonicClock.elapsedRealtimeMs()
@@ -1122,14 +1165,14 @@ class HidDeviceService : Service() {
                             activeVoiceMode = "dictation"
                             BluetoothVoiceBridge.setRemoteVoiceMode("dictation")
                             updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
-                            BluetoothVoiceBridge.sendStatus("idle")
+                            BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
                             return@collect
                         }
 
                         // If screen got locked while starting Tier-1, escalate seamlessly to Tier-2!
                         if (wasSessionActive && isScreenLocked() && BluetoothVoiceBridge.isConnected) {
                             val langCode = if (currentSettings.voiceLanguage == AppLanguage.VIETNAMESE) "vi" else "en"
-                            startTier2LockScreenStream(langCode, appLang, activeVoiceMode)
+                            startTier2LockScreenStream(langCode, appLang, activeVoiceMode, sessionId)
                             return@collect
                         }
 
@@ -1142,7 +1185,7 @@ class HidDeviceService : Service() {
                             if (isVi) "Không nghe rõ (Thử lại)" else "No speech detected"
                         }
                         if (wasSessionActive) {
-                            BluetoothVoiceBridge.sendStatus("error", error = errMsg)
+                            BluetoothVoiceBridge.sendStatus("error", error = errMsg, sessionId = sessionId)
                             _voiceFeedback.tryEmit(errMsg)
                         }
                     }
@@ -1152,13 +1195,15 @@ class HidDeviceService : Service() {
                         finishRescueJob?.cancel()
                         finishRescueJob = null
                         val wasSessionActive = isTier1SessionActive
+                        val sessionId = activeSessionId
+                        activeSessionId = ""
                         continuousSessionActive = false
                         isManualDictationActive = false
                         isAutoContinuingClause = false
                         isTier1SessionActive = false
                         updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
                         if (wasSessionActive) {
-                            BluetoothVoiceBridge.sendStatus("error", error = "Voice unavailable")
+                            BluetoothVoiceBridge.sendStatus("error", error = "Voice unavailable", sessionId = sessionId)
                             _voiceFeedback.tryEmit(if (isVi) "Giọng nói không khả dụng" else "Voice unavailable")
                         }
                     }
@@ -1168,6 +1213,8 @@ class HidDeviceService : Service() {
                             cancelContinuousRestart()
                             finishRescueJob?.cancel()
                             finishRescueJob = null
+                            val sessionId = activeSessionId
+                            activeSessionId = ""
                             val lastErrCode = voiceController.lastErrorCode
                             val pendingText = voiceController.partialTranscript.value.trim()
                                 .ifBlank { voiceController.transcript.value.trim() }
@@ -1187,7 +1234,8 @@ class HidDeviceService : Service() {
                                         durSec = durSec,
                                         currentSettings = currentSettings,
                                         appLang = appLang,
-                                        notifyIdle = false
+                                        notifyIdle = false,
+                                        sessionId = sessionId
                                     )
                                 }
                                 lastContinuousActivityMs = SystemMonotonicClock.elapsedRealtimeMs()
@@ -1201,7 +1249,7 @@ class HidDeviceService : Service() {
                             isTier1SessionActive = false
                             activeVoiceMode = "dictation"
                             BluetoothVoiceBridge.setRemoteVoiceMode("dictation")
-                            BluetoothVoiceBridge.sendStatus("idle")
+                            BluetoothVoiceBridge.sendStatus("idle", sessionId = sessionId)
                             updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
                         }
                     }

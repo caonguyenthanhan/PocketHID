@@ -123,15 +123,20 @@ object BluetoothVoiceBridge {
     fun buildStatusFrame(
         state: String,
         partialText: String = "",
-        error: String = ""
+        error: String = "",
+        sessionId: String = ""
     ): String {
-        val sb = StringBuilder(state.length + partialText.length + error.length + 64)
+        val sb = StringBuilder(state.length + partialText.length + error.length + sessionId.length + 88)
         sb.append("{\"cmd\":\"phone_status\",\"state\":")
         appendJsonString(sb, state)
         sb.append(",\"partial_text\":")
         appendJsonString(sb, partialText)
         sb.append(",\"error\":")
         appendJsonString(sb, error)
+        if (sessionId.isNotBlank()) {
+            sb.append(",\"session_id\":")
+            appendJsonString(sb, sessionId.trim())
+        }
         sb.append("}\n")
         return sb.toString()
     }
@@ -139,12 +144,20 @@ object BluetoothVoiceBridge {
     /**
      * Builds a line-delimited (`\n`-terminated) Unicode text injection JSON frame.
      */
-    fun buildInjectTextFrame(text: String, autoCommands: Boolean = true): String {
-        val sb = StringBuilder(text.length + 56)
+    fun buildInjectTextFrame(
+        text: String,
+        autoCommands: Boolean = true,
+        sessionId: String = ""
+    ): String {
+        val sb = StringBuilder(text.length + sessionId.length + 80)
         sb.append("{\"cmd\":\"inject_text\",\"text\":")
         appendJsonString(sb, text)
         sb.append(",\"auto_commands\":")
         sb.append(autoCommands)
+        if (sessionId.isNotBlank()) {
+            sb.append(",\"session_id\":")
+            appendJsonString(sb, sessionId.trim())
+        }
         sb.append("}\n")
         return sb.toString()
     }
@@ -152,10 +165,14 @@ object BluetoothVoiceBridge {
     /**
      * Builds an `inject_agent` frame routing spoken control commands to PC's 2-tier Agent Engine.
      */
-    fun buildInjectAgentFrame(text: String): String {
-        val sb = StringBuilder(text.length + 36)
+    fun buildInjectAgentFrame(text: String, sessionId: String = ""): String {
+        val sb = StringBuilder(text.length + sessionId.length + 60)
         sb.append("{\"cmd\":\"inject_agent\",\"text\":")
         appendJsonString(sb, text)
+        if (sessionId.isNotBlank()) {
+            sb.append(",\"session_id\":")
+            appendJsonString(sb, sessionId.trim())
+        }
         sb.append("}\n")
         return sb.toString()
     }
@@ -183,15 +200,20 @@ object BluetoothVoiceBridge {
     fun buildAudioStartFrame(
         sampleRate: Int = 16000,
         language: String = "vi",
-        mode: String = "dictation"
+        mode: String = "dictation",
+        sessionId: String = ""
     ): String {
-        val sb = StringBuilder(112)
+        val sb = StringBuilder(136 + sessionId.length)
         sb.append("{\"cmd\":\"audio_start\",\"codec\":\"ima_adpcm\",\"sample_rate\":")
         sb.append(sampleRate)
         sb.append(",\"language\":")
         appendJsonString(sb, language)
         if (mode.equals("agent", ignoreCase = true)) {
             sb.append(",\"mode\":\"agent\"")
+        }
+        if (sessionId.isNotBlank()) {
+            sb.append(",\"session_id\":")
+            appendJsonString(sb, sessionId.trim())
         }
         sb.append("}\n")
         return sb.toString()
@@ -225,8 +247,17 @@ object BluetoothVoiceBridge {
     /**
      * Builds an `audio_end` frame completing or cancelling the active lock-screen audio stream.
      */
-    fun buildAudioEndFrame(commit: Boolean): String {
-        return "{\"cmd\":\"audio_end\",\"commit\":$commit}\n"
+    fun buildAudioEndFrame(commit: Boolean, sessionId: String = ""): String {
+        if (sessionId.isBlank()) {
+            return "{\"cmd\":\"audio_end\",\"commit\":$commit}\n"
+        }
+        val sb = StringBuilder(48 + sessionId.length)
+        sb.append("{\"cmd\":\"audio_end\",\"commit\":")
+        sb.append(commit)
+        sb.append(",\"session_id\":")
+        appendJsonString(sb, sessionId.trim())
+        sb.append("}\n")
+        return sb.toString()
     }
 
     /**
@@ -358,11 +389,19 @@ object BluetoothVoiceBridge {
     suspend fun sendStatus(
         state: String,
         partialText: String = "",
-        error: String = ""
+        error: String = "",
+        sessionId: String = ""
     ): Boolean {
         _remoteVoiceState.value = state
         _remotePartialText.value = if (state == "listening") partialText else ""
-        return sendFrame(buildStatusFrame(state = state, partialText = partialText, error = error))
+        return sendFrame(
+            buildStatusFrame(
+                state = state,
+                partialText = partialText,
+                error = error,
+                sessionId = sessionId
+            )
+        )
     }
 
     /**
@@ -370,10 +409,17 @@ object BluetoothVoiceBridge {
      */
     suspend fun sendUnicodeText(
         text: String,
-        autoCommands: Boolean = true
+        autoCommands: Boolean = true,
+        sessionId: String = ""
     ): Boolean {
         if (text.isEmpty()) return false
-        return sendFrame(buildInjectTextFrame(text = text, autoCommands = autoCommands))
+        return sendFrame(
+            buildInjectTextFrame(
+                text = text,
+                autoCommands = autoCommands,
+                sessionId = sessionId
+            )
+        )
     }
 
     fun setRemoteVoiceMode(mode: String) {
@@ -383,9 +429,9 @@ object BluetoothVoiceBridge {
     /**
      * Sends an `inject_agent` frame over the active Bluetooth RFCOMM socket for PC AI Control / Agent.
      */
-    suspend fun sendAgentCommand(text: String): Boolean {
+    suspend fun sendAgentCommand(text: String, sessionId: String = ""): Boolean {
         if (text.isBlank()) return false
-        return sendFrame(buildInjectAgentFrame(text = text))
+        return sendFrame(buildInjectAgentFrame(text = text, sessionId = sessionId))
     }
 
     /**
@@ -398,9 +444,17 @@ object BluetoothVoiceBridge {
     suspend fun sendAudioStart(
         sampleRate: Int = 16000,
         language: String = "vi",
-        mode: String = "dictation"
+        mode: String = "dictation",
+        sessionId: String = ""
     ): Boolean {
-        return sendFrame(buildAudioStartFrame(sampleRate = sampleRate, language = language, mode = mode))
+        return sendFrame(
+            buildAudioStartFrame(
+                sampleRate = sampleRate,
+                language = language,
+                mode = mode,
+                sessionId = sessionId
+            )
+        )
     }
 
     suspend fun sendAudioChunk(
@@ -421,8 +475,8 @@ object BluetoothVoiceBridge {
         )
     }
 
-    suspend fun sendAudioEnd(commit: Boolean): Boolean {
-        return sendFrame(buildAudioEndFrame(commit = commit))
+    suspend fun sendAudioEnd(commit: Boolean, sessionId: String = ""): Boolean {
+        return sendFrame(buildAudioEndFrame(commit = commit, sessionId = sessionId))
     }
 
     suspend fun sendPhoneTelemetry(snapshot: PhoneTelemetrySnapshot): Boolean {

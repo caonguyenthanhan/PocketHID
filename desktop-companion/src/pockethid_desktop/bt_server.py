@@ -1002,8 +1002,19 @@ class DesktopBluetoothServer:
             if not callable(exec_fn):
                 send_frame({"cmd": "ack", "ok": False, "error": "agent_unsupported"})
                 return
+            raw_sid = msg.get("session_id")
+            session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
+            raw_manual = bool(msg.get("manual", False))
             try:
-                result = exec_fn(text=text, source="phone")
+                try:
+                    result = exec_fn(
+                        text=text,
+                        source="phone",
+                        session_id=session_id or None,
+                        manual=raw_manual,
+                    )
+                except TypeError:
+                    result = exec_fn(text=text, source="phone")
             except Exception as exc:
                 logger.exception("Bluetooth inject_agent failed")
                 send_frame({"cmd": "ack", "ok": False, "error": str(exc)})

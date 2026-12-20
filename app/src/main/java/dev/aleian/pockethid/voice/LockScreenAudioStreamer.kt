@@ -54,6 +54,9 @@ class LockScreenAudioStreamer(
     @Volatile
     private var startElapsedMs: Long = 0L
 
+    @Volatile
+    private var activeSessionId: String = ""
+
     val isStreaming: Boolean
         get() = streaming.get()
 
@@ -68,6 +71,7 @@ class LockScreenAudioStreamer(
     suspend fun start(
         language: String = "vi",
         mode: String = "dictation",
+        sessionId: String = "",
         onAutoStopped: (suspend (Long) -> Unit)? = null,
         onMicBusy: (suspend (String) -> Unit)? = null
     ): Boolean {
@@ -103,10 +107,12 @@ class LockScreenAudioStreamer(
             return false
         }
 
+        val sid = sessionId.trim().ifBlank { VoiceSessionId.next("aud") }
         val startedOnPc = BluetoothVoiceBridge.sendAudioStart(
             sampleRate = SAMPLE_RATE_HZ,
             language = language,
-            mode = mode
+            mode = mode,
+            sessionId = sid
         )
         if (!startedOnPc) {
             runCatching { recorder.release() }
@@ -114,6 +120,7 @@ class LockScreenAudioStreamer(
             return false
         }
 
+        activeSessionId = sid
         audioRecord = recorder
         startElapsedMs = SystemMonotonicClock.elapsedRealtimeMs()
 
@@ -141,8 +148,9 @@ class LockScreenAudioStreamer(
             }
             runCatching { recorder.release() }
             audioRecord = null
+            activeSessionId = ""
             streaming.set(false)
-            BluetoothVoiceBridge.sendAudioEnd(commit = false)
+            BluetoothVoiceBridge.sendAudioEnd(commit = false, sessionId = sid)
             return false
         }
 
@@ -215,12 +223,12 @@ class LockScreenAudioStreamer(
                 val busy = micBusyReason
                 if (busy != null) {
                     withContext(NonCancellable) {
-                        BluetoothVoiceBridge.sendAudioEnd(commit = false)
+                        BluetoothVoiceBridge.sendAudioEnd(commit = false, sessionId = sid)
                         onMicBusy?.invoke(busy)
                     }
                 } else if (reachedMaxDuration) {
                     val durSec = computeDurationSeconds()
-                    BluetoothVoiceBridge.sendAudioEnd(commit = true)
+                    BluetoothVoiceBridge.sendAudioEnd(commit = true, sessionId = sid)
                     onAutoStopped?.invoke(durSec)
                 }
             }
@@ -235,6 +243,8 @@ class LockScreenAudioStreamer(
      */
     suspend fun stop(commit: Boolean): Long {
         val wasStreaming = streaming.getAndSet(false)
+        val sid = activeSessionId
+        activeSessionId = ""
         val job = captureJob
         captureJob = null
         val rec = audioRecord
@@ -257,7 +267,7 @@ class LockScreenAudioStreamer(
         }
         val durationSec = computeDurationSeconds()
         if (wasStreaming) {
-            BluetoothVoiceBridge.sendAudioEnd(commit = commit)
+            BluetoothVoiceBridge.sendAudioEnd(commit = commit, sessionId = sid)
         }
         return durationSec
     }

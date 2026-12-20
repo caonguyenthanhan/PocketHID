@@ -363,6 +363,7 @@ def test_p0_04_agent_late_result_from_canceled_a_preserves_pending_b(
 
     ctrl.update_phone_status("listening", session_id="sA")
     ctrl.cancel_recording()
+    ctrl.update_phone_status("listening", session_id="sB")
     plan_b = ctrl.execute_agent_utterance("đóng cửa sổ", source="phone", session_id="sB")
     assert plan_b["action"] == "agent_confirm"
     pid_b = plan_b["plan_id"]
@@ -573,6 +574,7 @@ def test_bt_forwards_session_id_and_manual_on_status_text_cmd_and_audio() -> Non
         payloads = [
             {"cmd": "inject_text", "text": "Xin chào", "session_id": "bt1", "manual": True},
             {"cmd": "inject_text", "text": "đóng tab", "mode": "agent", "session_id": "bt2"},
+            {"cmd": "inject_agent", "text": "control c", "session_id": "bt2b", "manual": False},
             {"cmd": "inject_command", "command": "enter", "session_id": "bt3", "manual": False},
             {"cmd": "audio_start", "sample_rate": 16000, "session_id": "bt4"},
             {"cmd": "audio_end", "commit": False, "session_id": "bt4"},
@@ -588,6 +590,7 @@ def test_bt_forwards_session_id_and_manual_on_status_text_cmd_and_audio() -> Non
     assert calls[0] == ("status", {"state": "listening", "partial_text": "", "error": "", "session_id": "bt1"})
     assert calls[1] == ("text", {"text": "Xin chào", "auto_commands": True, "session_id": "bt1", "manual": True})
     assert calls[2] == ("agent", {"text": "đóng tab", "source": "phone", "session_id": "bt2", "manual": False})
-    assert calls[3] == ("cmd", {"cmd": "enter", "session_id": "bt3", "manual": False})
-    assert calls[4] == ("audio_start", {"sample_rate": 16000, "language": None, "mode": None, "session_id": "bt4"})
-    assert calls[5] == ("audio_end", {"commit": False, "session_id": "bt4"})
+    assert calls[3] == ("agent", {"text": "control c", "source": "phone", "session_id": "bt2b", "manual": False})
+    assert calls[4] == ("cmd", {"cmd": "enter", "session_id": "bt3", "manual": False})
+    assert calls[5] == ("audio_start", {"sample_rate": 16000, "language": None, "mode": None, "session_id": "bt4"})
+    assert calls[6] == ("audio_end", {"commit": False, "session_id": "bt4"})

@@ -213,6 +213,7 @@ fun OneHandScreen(
     var pendingBtMicPermissionOnly by remember { mutableStateOf(false) }
     var lastPartialSentMs by remember { mutableLongStateOf(0L) }
     var lastPartialSentText by remember { mutableStateOf("") }
+    var activeVoiceSessionId by remember { mutableStateOf("") }
     var lastPartialChangedMs by remember { mutableLongStateOf(0L) }
     var lastObservedPartial by remember { mutableStateOf("") }
 
@@ -228,15 +229,43 @@ fun OneHandScreen(
         }
     }
 
+    fun registerLocalBridgeSession(sid: String) {
+        val cur = SettingsRepository.settings.value
+        val lanOk = cur.desktopBridgeEnabled &&
+            DesktopLanBridgeClient.validateConfig(
+                cur.desktopBridgeHost,
+                cur.desktopBridgePort,
+                cur.desktopBridgeToken
+            ) == null
+        if (BluetoothVoiceBridge.isConnected) {
+            scope.launch { BluetoothVoiceBridge.sendStatus("listening", sessionId = sid) }
+        } else if (lanOk) {
+            scope.launch {
+                DesktopLanBridgeClient.reportPhoneStatus(
+                    host = cur.desktopBridgeHost,
+                    port = cur.desktopBridgePort,
+                    token = cur.desktopBridgeToken,
+                    state = "listening",
+                    sessionId = sid
+                )
+            }
+        }
+    }
+
     fun startLocalDictation() {
         localVoiceMode = "dictation"
         isManualLocalDictation = (settings.voiceSilenceTimeoutMs == SettingsRepository.VOICE_SILENCE_MANUAL_MS)
         isSilentManualRestart = false
+        val sid = dev.aleian.pockethid.voice.VoiceSessionId.next("mob")
+        activeVoiceSessionId = sid
         val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
         voiceController.startListening(
             langCode,
             effectiveLocalSilenceTimeoutMs("dictation", settings.voiceSilenceTimeoutMs)
         )
+        if (voiceController.state.value == VoiceState.LISTENING) {
+            registerLocalBridgeSession(sid)
+        }
     }
 
     val isLanBridgeReady = settings.desktopBridgeEnabled &&
@@ -302,11 +331,16 @@ fun OneHandScreen(
                     localVoiceMode = "agent"
                     isManualLocalDictation = false
                     isSilentManualRestart = false
+                    val sid = dev.aleian.pockethid.voice.VoiceSessionId.next("mob")
+                    activeVoiceSessionId = sid
                     val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
                     voiceController.startListening(
                         langCode,
                         effectiveLocalSilenceTimeoutMs("agent", settings.voiceSilenceTimeoutMs)
                     )
+                    if (voiceController.state.value == VoiceState.LISTENING) {
+                        registerLocalBridgeSession(sid)
+                    }
                 }
             } else {
                 startLocalDictation()
@@ -409,21 +443,26 @@ fun OneHandScreen(
                             )
                             voiceController.state.value == VoiceState.LISTENING
                         }
+                        val sid = dev.aleian.pockethid.voice.VoiceSessionId.next("lan")
+                        activeVoiceSessionId = sid
                         if (started) {
                             DesktopLanBridgeClient.reportPhoneStatus(
                                 host = host,
                                 port = port,
                                 token = token,
-                                state = "listening"
+                                state = "listening",
+                                sessionId = sid
                             )
                         } else {
                             isDeskMicSessionActive = false
+                            activeVoiceSessionId = ""
                             DesktopLanBridgeClient.reportPhoneStatus(
                                 host = host,
                                 port = port,
                                 token = token,
                                 state = "error",
-                                error = "Speech recognizer unavailable or mic permission missing"
+                                error = "Speech recognizer unavailable or mic permission missing",
+                                sessionId = sid
                             )
                         }
                     }
@@ -431,6 +470,7 @@ fun OneHandScreen(
                         deskMicStatusError = null
                         isManualLocalDictation = false
                         isSilentManualRestart = false
+                        val sid = activeVoiceSessionId
                         withContext(Dispatchers.Main.immediate) {
                             voiceController.finishListening()
                         }
@@ -438,7 +478,8 @@ fun OneHandScreen(
                             host = host,
                             port = port,
                             token = token,
-                            state = "processing"
+                            state = "processing",
+                            sessionId = sid
                         )
                         scope.launch {
                             delay(1_200L)
@@ -452,6 +493,8 @@ fun OneHandScreen(
                         isManualLocalDictation = false
                         isSilentManualRestart = false
                         isDeskMicSessionActive = false
+                        val sid = activeVoiceSessionId
+                        activeVoiceSessionId = ""
                         withContext(Dispatchers.Main.immediate) {
                             voiceController.cancel()
                         }
@@ -459,7 +502,8 @@ fun OneHandScreen(
                             host = host,
                             port = port,
                             token = token,
-                            state = "idle"
+                            state = "idle",
+                            sessionId = sid
                         )
                     }
                     PhonePollCommand.Noop -> {
@@ -554,7 +598,8 @@ fun OneHandScreen(
                 port = currentSettings.desktopBridgePort,
                 token = currentSettings.desktopBridgeToken,
                 state = "listening",
-                partialText = textToSend
+                partialText = textToSend,
+                sessionId = activeVoiceSessionId
             )
         }
     }
@@ -584,12 +629,14 @@ fun OneHandScreen(
             VoiceState.PROCESSING -> {
                 triggerFeedback(if (isVi) "Đang xử lý..." else "Processing...", isLightHaptic = false)
                 if (isDeskMicArmed && isDeskMicSessionActive && lanConfigValid) {
+                    val sid = activeVoiceSessionId
                     scope.launch {
                         DesktopLanBridgeClient.reportPhoneStatus(
                             host = currentSettings.desktopBridgeHost,
                             port = currentSettings.desktopBridgePort,
                             token = currentSettings.desktopBridgeToken,
-                            state = "processing"
+                            state = "processing",
+                            sessionId = sid
                         )
                     }
                 }
@@ -599,6 +646,8 @@ fun OneHandScreen(
                 val text = voiceController.transcript.value.trim()
                 val wasDeskMicSession = isDeskMicSessionActive
                 val finishedMode = localVoiceMode
+                val sessionId = activeVoiceSessionId
+                activeVoiceSessionId = ""
                 val shouldRestartManual = isManualLocalDictation &&
                     finishedMode == "dictation" &&
                     !wasDeskMicSession &&
@@ -621,7 +670,7 @@ fun OneHandScreen(
                         val btReady = connectionState is ConnectionState.Connected || transport?.isConnected == true
                         if (finishedMode == "agent") {
                             val sentAgentBt = if (BluetoothVoiceBridge.isConnected) {
-                                BluetoothVoiceBridge.sendAgentCommand(text)
+                                BluetoothVoiceBridge.sendAgentCommand(text, sessionId = sessionId)
                             } else {
                                 false
                             }
@@ -632,7 +681,8 @@ fun OneHandScreen(
                                     host = currentSettings.desktopBridgeHost,
                                     port = currentSettings.desktopBridgePort,
                                     token = currentSettings.desktopBridgeToken,
-                                    text = text
+                                    text = text,
+                                    sessionId = sessionId
                                 )) {
                                     is BridgeResult.Success -> {
                                         triggerFeedback(PocketStrings.agentCommandSent(currentLang))
@@ -641,7 +691,8 @@ fun OneHandScreen(
                                                 host = currentSettings.desktopBridgeHost,
                                                 port = currentSettings.desktopBridgePort,
                                                 token = currentSettings.desktopBridgeToken,
-                                                state = "idle"
+                                                state = "idle",
+                                                sessionId = sessionId
                                             )
                                         }
                                     }
@@ -675,7 +726,11 @@ fun OneHandScreen(
                             return@launch
                         }
                         val sentViaBtRfcomm = if (BluetoothVoiceBridge.isConnected) {
-                            BluetoothVoiceBridge.sendUnicodeText(text = text, autoCommands = true)
+                            BluetoothVoiceBridge.sendUnicodeText(
+                                text = text,
+                                autoCommands = true,
+                                sessionId = sessionId
+                            )
                         } else {
                             false
                         }
@@ -687,7 +742,8 @@ fun OneHandScreen(
                                 host = currentSettings.desktopBridgeHost,
                                 port = currentSettings.desktopBridgePort,
                                 token = currentSettings.desktopBridgeToken,
-                                text = text
+                                text = text,
+                                sessionId = sessionId
                             )) {
                                 is BridgeResult.Success -> {
                                     triggerFeedback(PocketStrings.oneHandVoiceLanSent(currentLang))
@@ -696,7 +752,8 @@ fun OneHandScreen(
                                             host = currentSettings.desktopBridgeHost,
                                             port = currentSettings.desktopBridgePort,
                                             token = currentSettings.desktopBridgeToken,
-                                            state = "idle"
+                                            state = "idle",
+                                            sessionId = sessionId
                                         )
                                     }
                                 }
@@ -725,7 +782,8 @@ fun OneHandScreen(
                                             port = currentSettings.desktopBridgePort,
                                             token = currentSettings.desktopBridgeToken,
                                             state = "error",
-                                            error = res.reason
+                                            error = res.reason,
+                                            sessionId = sessionId
                                         )
                                     }
                                 }
@@ -755,7 +813,8 @@ fun OneHandScreen(
                             host = currentSettings.desktopBridgeHost,
                             port = currentSettings.desktopBridgePort,
                             token = currentSettings.desktopBridgeToken,
-                            state = "idle"
+                            state = "idle",
+                            sessionId = sessionId
                         )
                     }
                 }
@@ -764,8 +823,13 @@ fun OneHandScreen(
                         delay(120L)
                         if (isManualLocalDictation && localVoiceMode == "dictation") {
                             isSilentManualRestart = true
+                            val nextSid = dev.aleian.pockethid.voice.VoiceSessionId.next("mob")
+                            activeVoiceSessionId = nextSid
                             val langCode = if (SettingsRepository.settings.value.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
                             voiceController.startListening(langCode, 5_000L)
+                            if (voiceController.state.value == VoiceState.LISTENING) {
+                                registerLocalBridgeSession(nextSid)
+                            }
                         }
                     }
                 }
@@ -777,12 +841,18 @@ fun OneHandScreen(
                 val isBenignNoSpeech = lastErrCode == SpeechRecognizer.ERROR_NO_MATCH ||
                     lastErrCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (isManualLocalDictation && localVoiceMode == "dictation" && !isDeskMicSessionActive && isBenignNoSpeech) {
+                    val sid = activeVoiceSessionId
+                    activeVoiceSessionId = ""
                     voiceController.cancel()
                     if (pendingText.isNotBlank()) {
                         val btReady = connectionState is ConnectionState.Connected || transport?.isConnected == true
                         scope.launch {
                             val sentViaBtRfcomm = if (BluetoothVoiceBridge.isConnected) {
-                                BluetoothVoiceBridge.sendUnicodeText(text = pendingText, autoCommands = true)
+                                BluetoothVoiceBridge.sendUnicodeText(
+                                    text = pendingText,
+                                    autoCommands = true,
+                                    sessionId = sid
+                                )
                             } else {
                                 false
                             }
@@ -807,12 +877,19 @@ fun OneHandScreen(
                         delay(120L)
                         if (isManualLocalDictation && localVoiceMode == "dictation") {
                             isSilentManualRestart = true
+                            val nextSid = dev.aleian.pockethid.voice.VoiceSessionId.next("mob")
+                            activeVoiceSessionId = nextSid
                             val langCode = if (SettingsRepository.settings.value.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
                             voiceController.startListening(langCode, 5_000L)
+                            if (voiceController.state.value == VoiceState.LISTENING) {
+                                registerLocalBridgeSession(nextSid)
+                            }
                         }
                     }
                     return@LaunchedEffect
                 }
+                val sid = activeVoiceSessionId
+                activeVoiceSessionId = ""
                 isManualLocalDictation = false
                 isSilentManualRestart = false
                 dev.aleian.pockethid.audio.AudioFeedbackManager.play(dev.aleian.pockethid.audio.AudioEvent.VOICE_ERROR)
@@ -835,7 +912,8 @@ fun OneHandScreen(
                             port = currentSettings.desktopBridgePort,
                             token = currentSettings.desktopBridgeToken,
                             state = "error",
-                            error = msg
+                            error = msg,
+                            sessionId = sid
                         )
                     }
                 }
@@ -843,6 +921,8 @@ fun OneHandScreen(
             VoiceState.UNAVAILABLE -> {
                 isManualLocalDictation = false
                 isSilentManualRestart = false
+                val sid = activeVoiceSessionId
+                activeVoiceSessionId = ""
                 triggerFeedback(if (isVi) "Giọng nói không khả dụng" else "Voice unavailable")
                 if (isDeskMicArmed && isDeskMicSessionActive && lanConfigValid) {
                     isDeskMicSessionActive = false
@@ -852,7 +932,8 @@ fun OneHandScreen(
                             port = currentSettings.desktopBridgePort,
                             token = currentSettings.desktopBridgeToken,
                             state = "error",
-                            error = "Voice unavailable"
+                            error = "Voice unavailable",
+                            sessionId = sid
                         )
                     }
                 }
@@ -862,13 +943,19 @@ fun OneHandScreen(
                 val isBenignNoSpeech = lastErrCode == SpeechRecognizer.ERROR_NO_MATCH ||
                     lastErrCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (isManualLocalDictation && localVoiceMode == "dictation" && !isDeskMicSessionActive && isBenignNoSpeech) {
+                    val sid = activeVoiceSessionId
+                    activeVoiceSessionId = ""
                     val pendingText = voiceController.partialTranscript.value.trim()
                         .ifBlank { voiceController.transcript.value.trim() }
                     if (pendingText.isNotBlank()) {
                         val btReady = connectionState is ConnectionState.Connected || transport?.isConnected == true
                         scope.launch {
                             val sentViaBtRfcomm = if (BluetoothVoiceBridge.isConnected) {
-                                BluetoothVoiceBridge.sendUnicodeText(text = pendingText, autoCommands = true)
+                                BluetoothVoiceBridge.sendUnicodeText(
+                                    text = pendingText,
+                                    autoCommands = true,
+                                    sessionId = sid
+                                )
                             } else {
                                 false
                             }
@@ -893,20 +980,28 @@ fun OneHandScreen(
                         delay(120L)
                         if (isManualLocalDictation && localVoiceMode == "dictation") {
                             isSilentManualRestart = true
+                            val nextSid = dev.aleian.pockethid.voice.VoiceSessionId.next("mob")
+                            activeVoiceSessionId = nextSid
                             val langCode = if (SettingsRepository.settings.value.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
                             voiceController.startListening(langCode, 5_000L)
+                            if (voiceController.state.value == VoiceState.LISTENING) {
+                                registerLocalBridgeSession(nextSid)
+                            }
                         }
                     }
                     return@LaunchedEffect
                 }
                 if (isDeskMicArmed && isDeskMicSessionActive && lanConfigValid) {
+                    val sid = activeVoiceSessionId
+                    activeVoiceSessionId = ""
                     isDeskMicSessionActive = false
                     scope.launch {
                         DesktopLanBridgeClient.reportPhoneStatus(
                             host = currentSettings.desktopBridgeHost,
                             port = currentSettings.desktopBridgePort,
                             token = currentSettings.desktopBridgeToken,
-                            state = "idle"
+                            state = "idle",
+                            sessionId = sid
                         )
                     }
                 }
@@ -1630,8 +1725,25 @@ fun OneHandScreen(
                                 } else {
                                     isManualLocalDictation = false
                                     isSilentManualRestart = false
+                                    val sid = activeVoiceSessionId
+                                    activeVoiceSessionId = ""
                                     localVoiceMode = "dictation"
                                     voiceController.cancel()
+                                    if (sid.isNotBlank()) {
+                                        if (BluetoothVoiceBridge.isConnected) {
+                                            scope.launch { BluetoothVoiceBridge.sendStatus("idle", sessionId = sid) }
+                                        } else if (isLanBridgeReady) {
+                                            scope.launch {
+                                                DesktopLanBridgeClient.reportPhoneStatus(
+                                                    host = settings.desktopBridgeHost,
+                                                    port = settings.desktopBridgePort,
+                                                    token = settings.desktopBridgeToken,
+                                                    state = "idle",
+                                                    sessionId = sid
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -1769,11 +1881,16 @@ fun OneHandScreen(
                                         localVoiceMode = "agent"
                                         isManualLocalDictation = false
                                         isSilentManualRestart = false
+                                        val sid = dev.aleian.pockethid.voice.VoiceSessionId.next("mob")
+                                        activeVoiceSessionId = sid
                                         val langCode = if (settings.voiceLanguage == AppLanguage.VIETNAMESE) "vi-VN" else "en-US"
                                         voiceController.startListening(
                                             langCode,
                                             effectiveLocalSilenceTimeoutMs("agent", settings.voiceSilenceTimeoutMs)
                                         )
+                                        if (voiceController.state.value == VoiceState.LISTENING) {
+                                            registerLocalBridgeSession(sid)
+                                        }
                                     }
                                 }
                                 .padding(horizontal = 8.dp, vertical = 10.dp),

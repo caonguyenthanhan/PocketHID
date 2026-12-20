@@ -535,12 +535,16 @@ class DesktopCompanionController:
         self._capture_target_blocked_reason: str = ""
         self._session_seq: int = 0
         self._active_session_id: str = ""
+        self._active_session_is_tagged: bool = False
+        self._active_session_ambiguous: bool = False
         self._pending_phone_session_id: str = ""
+        self._pending_phone_session_is_tagged: bool = False
+        self._pending_phone_ambiguous: bool = False
         self._pending_phone_target_token: tuple[int, int, int, int] | None = None
         self._pending_phone_blocked_reason: str = ""
         self._pending_phone_stale_partial: tuple[str, tuple[int, int, int, int], float] | None = None
-        self._canceled_session_ids: deque[str] = deque(maxlen=64)
-        self._completed_session_ids: deque[str] = deque(maxlen=64)
+        self._canceled_session_ids: deque[str] = deque(maxlen=128)
+        self._completed_session_ids: deque[str] = deque(maxlen=128)
         self._legacy_phone_result_blocked: bool = False
         self._unfocused_fallback_cb: Callable[[str], None] | None = None
 
@@ -669,27 +673,41 @@ class DesktopCompanionController:
             return "focus_changed"
         return ""
 
+    def _clear_pending_phone_locked(self) -> None:
+        self._pending_phone_session_id = ""
+        self._pending_phone_session_is_tagged = False
+        self._pending_phone_ambiguous = False
+        self._pending_phone_target_token = None
+        self._pending_phone_blocked_reason = ""
+        self._pending_phone_stale_partial = None
+
     def _open_session_locked(self, source: str, external_id: str = "") -> str:
         """Allocate or adopt a recording session ID and supersede any stale pending phone session."""
+        clean_ext = str(external_id or "").strip()
+        is_tagged = bool(clean_ext)
+        pending_was_untagged = bool(
+            self._pending_phone_session_id and not self._pending_phone_session_is_tagged
+        )
         if self._pending_phone_session_id:
             if self._pending_phone_session_id not in self._canceled_session_ids:
                 self._canceled_session_ids.append(self._pending_phone_session_id)
-            self._pending_phone_session_id = ""
-            self._pending_phone_target_token = None
-            self._pending_phone_blocked_reason = ""
-            self._pending_phone_stale_partial = None
-        if self._active_session_id and self._active_session_id != external_id:
+            self._clear_pending_phone_locked()
+        if self._active_session_id and self._active_session_id != clean_ext:
             if self._active_session_id not in self._canceled_session_ids:
                 self._canceled_session_ids.append(self._active_session_id)
-        clean_ext = str(external_id or "").strip()
-        if clean_ext:
+        if is_tagged:
             sid = clean_ext
         else:
             self._session_seq += 1
             sid = f"s{self._session_seq}"
         self._active_session_id = sid
+        self._active_session_is_tagged = is_tagged
         if source == "phone":
-            self._legacy_phone_result_blocked = False
+            self._active_session_ambiguous = (not is_tagged) and pending_was_untagged
+            if is_tagged or not pending_was_untagged:
+                self._legacy_phone_result_blocked = False
+        else:
+            self._active_session_ambiguous = False
         return sid
 
     def _invalidate_session_locked(
@@ -706,13 +724,12 @@ class DesktopCompanionController:
                 if self._active_session_id not in self._canceled_session_ids:
                     self._canceled_session_ids.append(self._active_session_id)
                 self._active_session_id = ""
+                self._active_session_is_tagged = False
+                self._active_session_ambiguous = False
             if self._pending_phone_session_id:
                 if self._pending_phone_session_id not in self._canceled_session_ids:
                     self._canceled_session_ids.append(self._pending_phone_session_id)
-                self._pending_phone_session_id = ""
-            self._pending_phone_target_token = None
-            self._pending_phone_blocked_reason = ""
-            self._pending_phone_stale_partial = None
+                self._clear_pending_phone_locked()
             if not only_if_active or had_phone_session:
                 self._legacy_phone_result_blocked = True
         else:
@@ -720,6 +737,8 @@ class DesktopCompanionController:
                 if self._active_session_id not in self._canceled_session_ids:
                     self._canceled_session_ids.append(self._active_session_id)
                 self._active_session_id = ""
+                self._active_session_is_tagged = False
+                self._active_session_ambiguous = False
         if self._active_capture_source != "pc" or source == "pc":
             self._stale_partial_guard = None
             self._capture_target_token = None
@@ -732,7 +751,7 @@ class DesktopCompanionController:
         source: str,
         manual: bool = False,
     ) -> str:
-        """Return empty string if result belongs to a valid session, else stale/cancel reason."""
+        """Return empty string if result belongs to a registered valid session, else reject reason."""
         if manual:
             return ""
         sid = str(session_id or "").strip()
@@ -750,10 +769,23 @@ class DesktopCompanionController:
                     if sid != self._pending_phone_session_id:
                         return "stale_session"
                     return ""
-                return ""
-            # Legacy client without session_id:
-            if source == "phone" and self._legacy_phone_result_blocked:
-                return "session_canceled"
+                # Fail closed: reject unregistered session_id when Desktop is idle!
+                return "unregistered_session"
+            # Legacy client without session_id: fail safe whenever destination is ambiguous or tagged.
+            if source == "phone":
+                if self._legacy_phone_result_blocked:
+                    return "session_canceled"
+                if self._active_capture_source == "pc":
+                    return "stale_session"
+                if self._active_session_id and self._active_session_is_tagged:
+                    return "missing_session_id"
+                if self._active_session_ambiguous:
+                    return "ambiguous_session"
+                if not self._active_session_id and self._pending_phone_session_id:
+                    if self._pending_phone_session_is_tagged:
+                        return "missing_session_id"
+                    if self._pending_phone_ambiguous:
+                        return "ambiguous_session"
             return ""
 
     def _mark_session_completed_locked(self, sid: str) -> None:
@@ -798,23 +830,34 @@ class DesktopCompanionController:
 
         sid = str(session_id or "").strip()
         with self._lock:
-            # Never consume tokens or mark completed if session became stale/canceled mid-AI.
+            # Never consume tokens or mark completed if session became stale/canceled/unregistered mid-AI.
             if sid:
                 if sid in self._completed_session_ids:
                     return False, "duplicate_session", None
                 if sid in self._canceled_session_ids:
                     return False, "session_canceled", None
-                if self._active_session_id and sid != self._active_session_id:
+                if self._active_session_id:
+                    if sid != self._active_session_id:
+                        return False, "stale_session", None
+                elif self._pending_phone_session_id and source == "phone":
+                    if sid != self._pending_phone_session_id:
+                        return False, "stale_session", None
+                else:
+                    return False, "unregistered_session", None
+            elif source == "phone":
+                if self._legacy_phone_result_blocked:
+                    return False, "session_canceled", None
+                if self._active_capture_source == "pc":
                     return False, "stale_session", None
-                if (
-                    not self._active_session_id
-                    and self._pending_phone_session_id
-                    and source == "phone"
-                    and sid != self._pending_phone_session_id
-                ):
-                    return False, "stale_session", None
-            elif source == "phone" and self._legacy_phone_result_blocked:
-                return False, "session_canceled", None
+                if self._active_session_id and self._active_session_is_tagged:
+                    return False, "missing_session_id", None
+                if self._active_session_ambiguous:
+                    return False, "ambiguous_session", None
+                if not self._active_session_id and self._pending_phone_session_id:
+                    if self._pending_phone_session_is_tagged:
+                        return False, "missing_session_id", None
+                    if self._pending_phone_ambiguous:
+                        return False, "ambiguous_session", None
             use_pending = (
                 source == "phone"
                 and not self._active_session_id
@@ -827,10 +870,7 @@ class DesktopCompanionController:
                 latched_reason = self._pending_phone_blocked_reason
                 stale_guard = self._pending_phone_stale_partial
                 consumed_sid = self._pending_phone_session_id
-                self._pending_phone_session_id = ""
-                self._pending_phone_target_token = None
-                self._pending_phone_blocked_reason = ""
-                self._pending_phone_stale_partial = None
+                self._clear_pending_phone_locked()
             else:
                 bound_token = self._capture_target_token
                 latched_reason = self._capture_target_blocked_reason
@@ -841,6 +881,8 @@ class DesktopCompanionController:
                 self._stale_partial_guard = None
                 if not sid or sid == self._active_session_id:
                     self._active_session_id = ""
+                    self._active_session_is_tagged = False
+                    self._active_session_ambiguous = False
             if consumed_sid:
                 self._mark_session_completed_locked(consumed_sid)
 
@@ -1760,11 +1802,10 @@ class DesktopCompanionController:
                 self._mark_session_completed_locked(clean_sid)
                 if clean_sid == self._active_session_id:
                     self._active_session_id = ""
+                    self._active_session_is_tagged = False
+                    self._active_session_ambiguous = False
                 if clean_sid == self._pending_phone_session_id:
-                    self._pending_phone_session_id = ""
-                    self._pending_phone_target_token = None
-                    self._pending_phone_blocked_reason = ""
-                    self._pending_phone_stale_partial = None
+                    self._clear_pending_phone_locked()
             if not manual and (source == "pc" or not is_pc_active):
                 self._cancel_phone_finish_timer_locked()
             self._clear_pending_yellow_locked()
@@ -1776,6 +1817,7 @@ class DesktopCompanionController:
                 self._active_capture_source = None
                 self._capture_mode = "dictation"
                 self._idle_event.set()
+            current_state = self._state
         if not manual and (source == "pc" or not is_pc_active):
             self.live_typer.reset()
 
@@ -1787,7 +1829,7 @@ class DesktopCompanionController:
         if plan.safety == AgentSafetyLevel.RED:
             msg = f"🛑 {plan.blocked_reason}"
             logger.warning("Agent BLOCKED (%s): %r -> %s", source, text, plan.blocked_reason)
-            self._emit(AppState.IDLE, message=msg)
+            self._emit(current_state, message=msg)
             return {
                 "action": "agent_blocked",
                 "safety": "red",
@@ -1799,7 +1841,7 @@ class DesktopCompanionController:
             short = text.strip()[:30]
             msg = f"⚡ Chưa hiểu lệnh: {short}" if short else "⚡ Không nghe rõ lệnh"
             logger.info("Agent UNMATCHED (%s): %r", source, text)
-            self._emit(AppState.IDLE, message=msg)
+            self._emit(current_state, message=msg)
             return {
                 "action": "agent_unmatched",
                 "safety": "green",
@@ -1828,7 +1870,7 @@ class DesktopCompanionController:
                 text,
                 plan.summary,
             )
-            self._emit(AppState.IDLE, message=msg)
+            self._emit(current_state, message=msg)
             return {
                 "action": "agent_confirm",
                 "safety": "yellow",
@@ -1851,7 +1893,7 @@ class DesktopCompanionController:
             plan.summary,
         )
         self._emit(
-            AppState.IDLE,
+            current_state,
             message=f"⚡ Đã bấm {plan.summary}",
             last_transcript=summary_str,
         )
@@ -2508,7 +2550,32 @@ class DesktopCompanionController:
         source: str = "",
         session_id: str = "",
     ) -> dict[str, Any]:
-        """Sync live phone voice recognition status onto the PC floating pill."""
+        """Sync live phone voice recognition status onto the PC floating pill.
+
+        P0-05: ``source="pwa_typing"`` draft/clear events are completely isolated
+        from recording sessions — they never change ``AppState``, never touch
+        ``_phone_session``, never mutate ``live_typer``, never emit keystrokes or
+        erase text, and never acquire/release Audio Duck.
+        """
+        if str(source or "").strip().lower() == "pwa_typing":
+            return {
+                "state": "pwa_draft_ignored",
+                "isolated_pwa_typing": True,
+                "phone_connected": self.is_phone_connected(),
+            }
+
+        sid_early = str(session_id or "").strip()
+        normalized_state = str(state or "").strip().lower()
+        if sid_early and normalized_state in ("processing", "error", "idle"):
+            stale_reason = self._validate_incoming_session(sid_early, source="phone")
+            if stale_reason:
+                return {
+                    "state": "ignored_stale",
+                    "stale_session": True,
+                    "reason": stale_reason,
+                    "phone_connected": self.is_phone_connected(),
+                }
+
         snapshot = self._phone_session.update_status(
             state, partial_text=partial_text, error=error
         )
@@ -2748,10 +2815,14 @@ class DesktopCompanionController:
                     )
                     if self._active_capture_source == "phone" or self._active_session_id:
                         self._pending_phone_session_id = self._active_session_id or sid
+                        self._pending_phone_session_is_tagged = self._active_session_is_tagged
+                        self._pending_phone_ambiguous = self._active_session_ambiguous
                         self._pending_phone_target_token = self._capture_target_token
                         self._pending_phone_blocked_reason = blocked
                         self._pending_phone_stale_partial = stale_partial
                         self._active_session_id = ""
+                        self._active_session_is_tagged = False
+                        self._active_session_ambiguous = False
                     elif blocked or stale_partial:
                         self._pending_phone_blocked_reason = blocked
                         self._pending_phone_stale_partial = stale_partial

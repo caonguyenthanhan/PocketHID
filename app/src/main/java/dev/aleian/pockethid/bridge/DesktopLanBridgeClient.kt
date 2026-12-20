@@ -98,12 +98,20 @@ object DesktopLanBridgeClient {
     /**
      * Builds a properly escaped UTF-8 JSON payload for `POST /inject/text` without external JSON libs.
      */
-    fun buildJsonTextPayload(text: String, autoCommands: Boolean = true): String {
-        val sb = StringBuilder(text.length + 40)
+    fun buildJsonTextPayload(
+        text: String,
+        autoCommands: Boolean = true,
+        sessionId: String = ""
+    ): String {
+        val sb = StringBuilder(text.length + sessionId.length + 64)
         sb.append("{\"text\":")
         appendJsonString(sb, text)
         sb.append(",\"auto_commands\":")
         sb.append(autoCommands)
+        if (sessionId.isNotBlank()) {
+            sb.append(",\"session_id\":")
+            appendJsonString(sb, sessionId.trim())
+        }
         sb.append('}')
         return sb.toString()
     }
@@ -125,15 +133,20 @@ object DesktopLanBridgeClient {
     fun buildPhoneStatusPayload(
         state: String,
         partialText: String = "",
-        error: String = ""
+        error: String = "",
+        sessionId: String = ""
     ): String {
-        val sb = StringBuilder(state.length + partialText.length + error.length + 48)
+        val sb = StringBuilder(state.length + partialText.length + error.length + sessionId.length + 72)
         sb.append("{\"state\":")
         appendJsonString(sb, state)
         sb.append(",\"partial_text\":")
         appendJsonString(sb, partialText)
         sb.append(",\"error\":")
         appendJsonString(sb, error)
+        if (sessionId.isNotBlank()) {
+            sb.append(",\"session_id\":")
+            appendJsonString(sb, sessionId.trim())
+        }
         sb.append('}')
         return sb.toString()
     }
@@ -240,14 +253,19 @@ object DesktopLanBridgeClient {
         host: String,
         port: Int,
         token: String,
-        text: String
+        text: String,
+        sessionId: String = ""
     ): BridgeResult {
         if (text.isBlank()) {
             return BridgeResult.Failure("Text is empty")
         }
-        val sb = StringBuilder(text.length + 24)
+        val sb = StringBuilder(text.length + sessionId.length + 48)
         sb.append("{\"text\":")
         appendJsonString(sb, text)
+        if (sessionId.isNotBlank()) {
+            sb.append(",\"session_id\":")
+            appendJsonString(sb, sessionId.trim())
+        }
         sb.append('}')
         return executeRequest(
             host = host,
@@ -264,12 +282,17 @@ object DesktopLanBridgeClient {
         port: Int,
         token: String,
         text: String,
-        autoCommands: Boolean = true
+        autoCommands: Boolean = true,
+        sessionId: String = ""
     ): BridgeResult {
         if (text.isEmpty()) {
             return BridgeResult.Failure("Text is empty")
         }
-        val payload = buildJsonTextPayload(text = text, autoCommands = autoCommands)
+        val payload = buildJsonTextPayload(
+            text = text,
+            autoCommands = autoCommands,
+            sessionId = sessionId
+        )
         return executeRequest(
             host = host,
             port = port,
@@ -318,7 +341,8 @@ object DesktopLanBridgeClient {
         token: String,
         state: String,
         partialText: String = "",
-        error: String = ""
+        error: String = "",
+        sessionId: String = ""
     ): BridgeResult {
         return executeRequest(
             host = host,
@@ -329,7 +353,8 @@ object DesktopLanBridgeClient {
             jsonBody = buildPhoneStatusPayload(
                 state = state,
                 partialText = partialText,
-                error = error
+                error = error,
+                sessionId = sessionId
             )
         )
     }

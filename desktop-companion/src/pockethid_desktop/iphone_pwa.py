@@ -999,7 +999,7 @@ nav button.active {{
   }}
 
   function sendPartialThrottled(text) {{
-    if (mode !== "dictation") return;
+    if (mode !== "dictation" || isSending) return;
     const now = Date.now();
     if (text === lastPartialSent || (now - lastPartialSentAt) < 150) return;
     lastPartialSent = text;
@@ -1207,7 +1207,7 @@ nav button.active {{
     draftId += 1;
     failedDraft = null;
     syncSendButton();
-    api("/phone/status", "POST", {{ state: "idle", partial_text: "" }}).catch(() => {{}});
+    api("/phone/status", "POST", {{ state: "idle", partial_text: "", source: "pwa_typing" }}).catch(() => {{}});
     showToast("Đã xóa bản nháp");
   }});
 
