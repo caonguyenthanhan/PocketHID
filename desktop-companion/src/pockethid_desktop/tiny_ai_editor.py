@@ -147,6 +147,18 @@ def build_tiny_ai_prompt(
     )
 
 
+_CONTEXT_LEAK_MARKERS: tuple[str, ...] = (
+    "ứng dụng:",
+    "từ khóa chuyên ngành:",
+    "từ khóa:",
+    "ngữ cảnh:",
+    "văn bản gốc:",
+    "bản gốc:",
+    "kết quả chỉnh sửa:",
+    "| từ khóa",
+)
+
+
 def validate_ai_edit(original: str, candidate: str) -> str | None:
     """Validate an AI-edited candidate against strict anti-hallucination rules.
 
@@ -189,6 +201,11 @@ def validate_ai_edit(original: str, candidate: str) -> str | None:
     lowered = cleaned.lower()
     for prefix in _PREAMBLE_PREFIXES:
         if lowered.startswith(prefix):
+            return None
+
+    orig_lower = orig_stripped.lower()
+    for marker in _CONTEXT_LEAK_MARKERS:
+        if marker in lowered and marker not in orig_lower:
             return None
 
     orig_len = max(1, len(orig_stripped))

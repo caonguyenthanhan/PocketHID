@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bluetooth,
   Check,
+  Copy,
   GripVertical,
   Loader2,
   Mic,
@@ -21,6 +22,7 @@ import {
 import { PocketHidApiClient } from '../lib/api';
 import { extractAudioLevel, formatTimer } from '../lib/format';
 import {
+  copyToClipboard,
   getPillDock,
   hidePillWindow,
   onPillDockChanged,
@@ -80,8 +82,26 @@ export function PillApp() {
   const [micBusyFallback, setMicBusyFallback] = useState(false);
   const [liveCaption, setLiveCaption] = useState('');
   const [dockMode, setDockMode] = useState<PillDockMode>('bottom_right');
+  const [copiedLast, setCopiedLast] = useState(false);
 
   const micBusyTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const handleCopyLastTranscript = () => {
+    const text = (status.last_transcript || '').trim();
+    if (!text) return;
+    void copyToClipboard(text).then((ok) => {
+      if (!ok) return;
+      setCopiedLast(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedLast(false);
+        copyTimerRef.current = null;
+      }, 1500);
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -181,6 +201,8 @@ export function PillApp() {
                 : prev.pending_confirm_label,
             audio_ducked:
               ev.audio_ducked !== undefined ? ev.audio_ducked : prev.audio_ducked,
+            last_transcript:
+              ev.last_transcript !== undefined ? ev.last_transcript : prev.last_transcript,
           }));
         } else if (msg.event === 'status_snapshot' && msg.data && typeof msg.data === 'object') {
           const payload = msg.data as Record<string, unknown>;
@@ -435,6 +457,31 @@ export function PillApp() {
             )}
           </>
         )}
+
+        <button
+          type="button"
+          disabled={!status.last_transcript?.trim()}
+          onClick={handleCopyLastTranscript}
+          aria-label="Sao chép đoạn hội thoại gần nhất"
+          title={
+            copiedLast
+              ? 'Đã sao chép!'
+              : status.last_transcript?.trim()
+                ? `Sao chép gần nhất: ${status.last_transcript.trim().slice(0, 60)}`
+                : 'Chưa có nội dung để sao chép'
+          }
+          className={`w-8 h-8 rounded-md border inline-flex items-center justify-center shrink-0 transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40 ${
+            copiedLast
+              ? 'border-emerald-500/70 bg-emerald-950/70 text-emerald-300'
+              : 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+          }`}
+        >
+          {copiedLast ? (
+            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+        </button>
 
         <button
           type="button"
