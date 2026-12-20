@@ -1046,7 +1046,7 @@ nav button.active {{
     try {{
       let res = null;
       if (targetMode === "agent") {{
-        res = await api("/agent/execute", "POST", {{ text: sentText }});
+        res = await api("/agent/execute", "POST", {{ text: sentText, manual: true }});
         if (!res || res.ok === false) {{
           throw new Error((res && res.error) || "send_failed");
         }}
@@ -1063,7 +1063,7 @@ nav button.active {{
           showToast("Chưa hiểu lệnh");
         }}
       }} else {{
-        res = await api("/inject/text", "POST", {{ text: sentText, auto_commands: true }});
+        res = await api("/inject/text", "POST", {{ text: sentText, auto_commands: true, manual: true }});
         if (!res || res.ok === false) {{
           throw new Error((res && res.error) || "send_failed");
         }}
@@ -1249,7 +1249,7 @@ nav button.active {{
       const phrase = btn.getAttribute("data-agent") || "";
       if (!phrase) return;
       try {{
-        const res = await api("/agent/execute", "POST", {{ text: phrase }});
+        const res = await api("/agent/execute", "POST", {{ text: phrase, manual: true }});
         if (res.action === "agent_executed") showToast(`Đã chạy: ${{res.summary}}`);
         else if (res.action === "agent_confirm") {{
           confirmLabel.textContent = `Xác nhận bấm ${{res.summary}}?`;

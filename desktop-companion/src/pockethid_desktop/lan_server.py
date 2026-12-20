@@ -309,6 +309,18 @@ class DesktopLanServer:
                     return False, None
 
                 if length > max_body_bytes:
+                    # Drain a bounded chunk so Windows TCP loopback doesn't emit RST (WinError 10053)
+                    # before the client reads the HTTP 413 JSON response.
+                    drain_left = min(length, 65536)
+                    try:
+                        while drain_left > 0:
+                            chunk = self.rfile.read(min(drain_left, 8192))
+                            if not chunk:
+                                break
+                            drain_left -= len(chunk)
+                    except OSError:
+                        pass
+                    self.close_connection = True
                     self._send_json(
                         HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                         {
@@ -586,6 +598,8 @@ class DesktopLanServer:
                     source = body.get("source", "")
                     if not isinstance(source, str):
                         source = ""
+                    raw_sid = body.get("session_id")
+                    session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
                     try:
                         try:
                             result = target.update_phone_status(
@@ -593,6 +607,7 @@ class DesktopLanServer:
                                 partial_text=partial_text,
                                 error=error,
                                 source=source,
+                                session_id=session_id,
                             )
                         except TypeError:
                             result = target.update_phone_status(
@@ -634,10 +649,27 @@ class DesktopLanServer:
                             },
                         )
                         return
-                    try:
-                        result = target.inject_remote_text(
-                            text=text, auto_commands=auto_commands
+                    raw_sid = body.get("session_id")
+                    session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
+                    raw_manual = body.get("manual", False)
+                    if not isinstance(raw_manual, bool):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_manual_must_be_boolean"},
                         )
+                        return
+                    try:
+                        try:
+                            result = target.inject_remote_text(
+                                text=text,
+                                auto_commands=auto_commands,
+                                session_id=session_id or None,
+                                manual=raw_manual,
+                            )
+                        except TypeError:
+                            result = target.inject_remote_text(
+                                text=text, auto_commands=auto_commands
+                            )
                     except Exception as exc:
                         logger.exception("Failed to inject remote text")
                         self._send_json(
@@ -678,8 +710,25 @@ class DesktopLanServer:
                             {"ok": False, "error": "agent_unsupported"},
                         )
                         return
+                    raw_sid = body.get("session_id")
+                    session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
+                    raw_manual = body.get("manual", False)
+                    if not isinstance(raw_manual, bool):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_manual_must_be_boolean"},
+                        )
+                        return
                     try:
-                        result = exec_fn(text=text, source="phone")
+                        try:
+                            result = exec_fn(
+                                text=text,
+                                source="phone",
+                                session_id=session_id or None,
+                                manual=raw_manual,
+                            )
+                        except TypeError:
+                            result = exec_fn(text=text, source="phone")
                     except Exception as exc:
                         logger.exception("Failed to execute agent utterance")
                         self._send_json(
@@ -821,8 +870,24 @@ class DesktopLanServer:
                             {"ok": False, "error": "field_command_must_be_string"},
                         )
                         return
+                    raw_sid = body.get("session_id")
+                    session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
+                    raw_manual = body.get("manual", False)
+                    if not isinstance(raw_manual, bool):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": "field_manual_must_be_boolean"},
+                        )
+                        return
                     try:
-                        result = target.inject_remote_command(command_name)
+                        try:
+                            result = target.inject_remote_command(
+                                command_name,
+                                session_id=session_id or None,
+                                manual=raw_manual,
+                            )
+                        except TypeError:
+                            result = target.inject_remote_command(command_name)
                     except ValueError as exc:
                         self._send_json(
                             HTTPStatus.BAD_REQUEST,

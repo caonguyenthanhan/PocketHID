@@ -912,12 +912,22 @@ class DesktopBluetoothServer:
                 partial_text = ""
             if not isinstance(error, str):
                 error = ""
+            raw_sid = msg.get("session_id")
+            session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
             try:
-                self._target.update_phone_status(
-                    state=state,
-                    partial_text=partial_text,
-                    error=error,
-                )
+                try:
+                    self._target.update_phone_status(
+                        state=state,
+                        partial_text=partial_text,
+                        error=error,
+                        session_id=session_id,
+                    )
+                except TypeError:
+                    self._target.update_phone_status(
+                        state=state,
+                        partial_text=partial_text,
+                        error=error,
+                    )
             except ValueError as exc:
                 send_frame(
                     {
@@ -947,14 +957,33 @@ class DesktopBluetoothServer:
                 )
                 return
             try:
+                raw_sid = msg.get("session_id")
+                session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
+                raw_manual = bool(msg.get("manual", False))
                 if isinstance(mode, str) and mode.strip().lower() == "agent":
-                    result = self._target.execute_agent_utterance(
-                        text=text, source="phone"
-                    )
+                    try:
+                        result = self._target.execute_agent_utterance(
+                            text=text,
+                            source="phone",
+                            session_id=session_id or None,
+                            manual=raw_manual,
+                        )
+                    except TypeError:
+                        result = self._target.execute_agent_utterance(
+                            text=text, source="phone"
+                        )
                 else:
-                    result = self._target.inject_remote_text(
-                        text=text, auto_commands=auto_commands
-                    )
+                    try:
+                        result = self._target.inject_remote_text(
+                            text=text,
+                            auto_commands=auto_commands,
+                            session_id=session_id or None,
+                            manual=raw_manual,
+                        )
+                    except TypeError:
+                        result = self._target.inject_remote_text(
+                            text=text, auto_commands=auto_commands
+                        )
             except Exception as exc:
                 logger.exception("Bluetooth inject_text failed")
                 send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
@@ -993,8 +1022,18 @@ class DesktopBluetoothServer:
                     }
                 )
                 return
+            raw_sid = msg.get("session_id")
+            session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
+            raw_manual = bool(msg.get("manual", False))
             try:
-                result = self._target.inject_remote_command(command_name)
+                try:
+                    result = self._target.inject_remote_command(
+                        command_name,
+                        session_id=session_id or None,
+                        manual=raw_manual,
+                    )
+                except TypeError:
+                    result = self._target.inject_remote_command(command_name)
             except ValueError as exc:
                 send_frame(
                     {
@@ -1018,12 +1057,22 @@ class DesktopBluetoothServer:
                 sample_rate = msg.get("sample_rate", 16000)
                 language = msg.get("language")
                 mode = msg.get("mode")
+                raw_sid = msg.get("session_id")
+                session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
                 try:
-                    res = begin_fn(
-                        sample_rate=int(sample_rate),
-                        language=language if isinstance(language, str) else None,
-                        mode=mode if isinstance(mode, str) else None,
-                    )
+                    try:
+                        res = begin_fn(
+                            sample_rate=int(sample_rate),
+                            language=language if isinstance(language, str) else None,
+                            mode=mode if isinstance(mode, str) else None,
+                            session_id=session_id,
+                        )
+                    except TypeError:
+                        res = begin_fn(
+                            sample_rate=int(sample_rate),
+                            language=language if isinstance(language, str) else None,
+                            mode=mode if isinstance(mode, str) else None,
+                        )
                     send_frame({"cmd": "ack", "ok": True, **res})
                 except Exception as exc:
                     send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
@@ -1045,8 +1094,13 @@ class DesktopBluetoothServer:
             finish_fn = getattr(self._target, "finish_phone_audio_stream", None)
             if callable(finish_fn):
                 commit = bool(msg.get("commit", True))
+                raw_sid = msg.get("session_id")
+                session_id = str(raw_sid).strip() if isinstance(raw_sid, str) else ""
                 try:
-                    new_state = finish_fn(commit=commit)
+                    try:
+                        new_state = finish_fn(commit=commit, session_id=session_id)
+                    except TypeError:
+                        new_state = finish_fn(commit=commit)
                     send_frame({"cmd": "ack", "ok": True, "state": new_state})
                 except Exception as exc:
                     send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
