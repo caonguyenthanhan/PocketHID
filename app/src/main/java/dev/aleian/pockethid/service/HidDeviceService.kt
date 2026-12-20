@@ -231,8 +231,21 @@ class HidDeviceService : Service() {
         observeConnectionState()
         observeBluetoothVoiceCommands()
         observeGlossarySync()
+        observeRejectedBluetoothAcks()
         observeTier1VoiceLifecycle()
         startTelemetryAndStatsLoop()
+    }
+
+    private fun observeRejectedBluetoothAcks() {
+        scope.launch {
+            BluetoothVoiceBridge.rejectedAcks.collect { ack ->
+                val isVi = SettingsRepository.settings.value.language == AppLanguage.VIETNAMESE
+                val detail = ack.reason.ifBlank { ack.action.ifBlank { "rejected" } }
+                val msg = if (isVi) "PC không áp dụng ($detail)" else "PC ignored ($detail)"
+                Log.w(TAG, "Bluetooth ack rejected: action=${ack.action} reason=${ack.reason}")
+                _voiceFeedback.tryEmit(msg)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

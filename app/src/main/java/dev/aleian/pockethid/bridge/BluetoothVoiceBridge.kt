@@ -94,6 +94,15 @@ object BluetoothVoiceBridge {
     private val _incomingGlossarySync = MutableSharedFlow<GlossarySyncPayload>(extraBufferCapacity = 4)
     val incomingGlossarySync: SharedFlow<GlossarySyncPayload> = _incomingGlossarySync.asSharedFlow()
 
+    data class BtAckResult(
+        val ok: Boolean,
+        val action: String,
+        val reason: String
+    )
+
+    private val _rejectedAcks = MutableSharedFlow<BtAckResult>(extraBufferCapacity = 8)
+    val rejectedAcks: SharedFlow<BtAckResult> = _rejectedAcks.asSharedFlow()
+
     private val _remoteVoiceState = MutableStateFlow("idle")
     val remoteVoiceState: StateFlow<String> = _remoteVoiceState.asStateFlow()
 
@@ -313,6 +322,21 @@ object BluetoothVoiceBridge {
             sysRamUsedPct = sysRamUsedPct,
             tinyAiMode = tinyAiMode
         )
+    }
+
+    fun parseAckFrame(line: String): BtAckResult? {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return null
+        val fields = parseFlatJsonObject(trimmed) ?: return null
+        val cmd = (fields["cmd"] as? String)?.trim()?.lowercase(Locale.ROOT) ?: return null
+        if (cmd != "ack") return null
+        val ok = fields["ok"] as? Boolean ?: true
+        val action = (fields["action"] as? String)?.trim()?.lowercase(Locale.ROOT) ?: ""
+        val reason = (fields["message"] as? String)?.takeIf { it.isNotBlank() }
+            ?: (fields["reason"] as? String)?.takeIf { it.isNotBlank() }
+            ?: (fields["error"] as? String)?.takeIf { it.isNotBlank() }
+            ?: action
+        return BtAckResult(ok = ok, action = action, reason = reason)
     }
 
     /**
@@ -584,6 +608,19 @@ object BluetoothVoiceBridge {
                     val glossarySync = parseGlossarySyncFrame(line)
                     if (glossarySync != null) {
                         _incomingGlossarySync.tryEmit(glossarySync)
+                        continue
+                    }
+                    val ack = parseAckFrame(line)
+                    if (ack != null) {
+                        val rejected = !ack.ok || ack.action in setOf(
+                            "stale_ignored",
+                            "command_skipped",
+                            "agent_skipped",
+                            "deferred_recording_active"
+                        )
+                        if (rejected) {
+                            _rejectedAcks.tryEmit(ack)
+                        }
                         continue
                     }
                     val cmd = parseIncomingFrame(line)

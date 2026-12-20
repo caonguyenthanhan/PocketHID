@@ -988,7 +988,14 @@ class DesktopBluetoothServer:
                 logger.exception("Bluetooth inject_text failed")
                 send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
                 return
-            send_frame({"cmd": "ack", "ok": True, **result})
+            is_ok = (result.get("ok", True) is not False) and result.get("action") not in (
+                "stale_ignored",
+                "command_skipped",
+                "agent_skipped",
+                "deferred_recording_active",
+            )
+            payload = {"cmd": "ack", **result, "ok": is_ok}
+            send_frame(payload)
             return
 
         if cmd == "inject_agent":
@@ -1019,7 +1026,13 @@ class DesktopBluetoothServer:
                 logger.exception("Bluetooth inject_agent failed")
                 send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
                 return
-            send_frame({"cmd": "ack", "ok": True, **result})
+            is_ok = (result.get("ok", True) is not False) and result.get("action") not in (
+                "stale_ignored",
+                "command_skipped",
+                "agent_skipped",
+                "deferred_recording_active",
+            )
+            send_frame({"cmd": "ack", **result, "ok": is_ok})
             return
 
         if cmd == "inject_command":
@@ -1059,7 +1072,13 @@ class DesktopBluetoothServer:
                 logger.exception("Bluetooth inject_command failed")
                 send_frame({"cmd": "ack", "ok": False, "error": str(exc)})
                 return
-            send_frame({"cmd": "ack", "ok": True, **result})
+            is_ok = (result.get("ok", True) is not False) and result.get("action") not in (
+                "stale_ignored",
+                "command_skipped",
+                "agent_skipped",
+                "deferred_recording_active",
+            )
+            send_frame({"cmd": "ack", **result, "ok": is_ok})
             return
 
         if cmd == "audio_start":

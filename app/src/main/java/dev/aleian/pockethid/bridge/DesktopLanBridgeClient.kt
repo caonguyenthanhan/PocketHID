@@ -249,6 +249,27 @@ object DesktopLanBridgeClient {
         )
     }
 
+    internal fun interpretBridgeActionResult(res: BridgeResult): BridgeResult {
+        if (res !is BridgeResult.Success) return res
+        val fields = parseFlatJsonObject(res.message) ?: return res
+        val okFlag = fields["ok"] as? Boolean
+        val action = (fields["action"] as? String)?.trim()?.lowercase(Locale.ROOT) ?: ""
+        val rejectedAction = action in setOf(
+            "stale_ignored",
+            "command_skipped",
+            "agent_skipped",
+            "deferred_recording_active"
+        )
+        if (okFlag == false || rejectedAction) {
+            val detail = (fields["message"] as? String)?.takeIf { it.isNotBlank() }
+                ?: (fields["reason"] as? String)?.takeIf { it.isNotBlank() }
+                ?: (fields["error"] as? String)?.takeIf { it.isNotBlank() }
+                ?: action.ifBlank { "rejected" }
+            return BridgeResult.Failure(detail)
+        }
+        return res
+    }
+
     suspend fun sendAgentCommand(
         host: String,
         port: Int,
@@ -267,13 +288,15 @@ object DesktopLanBridgeClient {
             appendJsonString(sb, sessionId.trim())
         }
         sb.append('}')
-        return executeRequest(
-            host = host,
-            port = port,
-            token = token,
-            method = "POST",
-            path = "/agent/execute",
-            jsonBody = sb.toString()
+        return interpretBridgeActionResult(
+            executeRequest(
+                host = host,
+                port = port,
+                token = token,
+                method = "POST",
+                path = "/agent/execute",
+                jsonBody = sb.toString()
+            )
         )
     }
 
@@ -293,13 +316,15 @@ object DesktopLanBridgeClient {
             autoCommands = autoCommands,
             sessionId = sessionId
         )
-        return executeRequest(
-            host = host,
-            port = port,
-            token = token,
-            method = "POST",
-            path = "/inject/text",
-            jsonBody = payload
+        return interpretBridgeActionResult(
+            executeRequest(
+                host = host,
+                port = port,
+                token = token,
+                method = "POST",
+                path = "/inject/text",
+                jsonBody = payload
+            )
         )
     }
 

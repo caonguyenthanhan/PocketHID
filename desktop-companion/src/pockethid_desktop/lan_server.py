@@ -491,7 +491,15 @@ class DesktopLanServer:
                         )
 
                     result = target.poll_phone_command(timeout_s=timeout_s)
-                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    is_ok = (result.get("ok", True) is not False) and result.get("action") not in (
+                        "stale_ignored",
+                        "command_skipped",
+                        "agent_skipped",
+                        "deferred_recording_active",
+                    )
+                    payload = dict(result)
+                    payload["ok"] = is_ok
+                    self._send_json(HTTPStatus.OK, payload)
                     return
 
                 self._send_json(
@@ -677,7 +685,20 @@ class DesktopLanServer:
                             {"ok": False, "error": "inject_failed", "detail": str(exc)},
                         )
                         return
-                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    is_ok = (result.get("ok", True) is not False) and result.get("action") not in (
+                        "stale_ignored",
+                        "command_skipped",
+                        "agent_skipped",
+                        "deferred_recording_active",
+                    )
+                    status = (
+                        HTTPStatus.CONFLICT
+                        if result.get("action") == "deferred_recording_active"
+                        else HTTPStatus.OK
+                    )
+                    payload = dict(result)
+                    payload["ok"] = is_ok
+                    self._send_json(status, payload)
                     return
 
                 if route == "/trigger/agent":
@@ -736,7 +757,20 @@ class DesktopLanServer:
                             {"ok": False, "error": "agent_failed", "detail": str(exc)},
                         )
                         return
-                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    is_ok = (result.get("ok", True) is not False) and result.get("action") not in (
+                        "stale_ignored",
+                        "command_skipped",
+                        "agent_skipped",
+                        "deferred_recording_active",
+                    )
+                    status = (
+                        HTTPStatus.CONFLICT
+                        if result.get("action") == "deferred_recording_active"
+                        else HTTPStatus.OK
+                    )
+                    payload = dict(result)
+                    payload["ok"] = is_ok
+                    self._send_json(status, payload)
                     return
 
                 if route == "/agent/confirm":
@@ -909,7 +943,15 @@ class DesktopLanServer:
                             },
                         )
                         return
-                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    is_ok = (result.get("ok", True) is not False) and result.get("action") not in (
+                        "stale_ignored",
+                        "command_skipped",
+                        "agent_skipped",
+                        "deferred_recording_active",
+                    )
+                    payload = dict(result)
+                    payload["ok"] = is_ok
+                    self._send_json(HTTPStatus.OK, payload)
                     return
 
                 self._send_json(

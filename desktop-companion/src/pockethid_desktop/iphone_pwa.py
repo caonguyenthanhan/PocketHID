@@ -1048,7 +1048,9 @@ nav button.active {{
       if (targetMode === "agent") {{
         res = await api("/agent/execute", "POST", {{ text: sentText, manual: true }});
         if (!res || res.ok === false) {{
-          throw new Error((res && res.error) || "send_failed");
+          const err = new Error((res && (res.message || res.error)) || "send_failed");
+          err.code = (res && res.error) || "";
+          throw err;
         }}
         if (res.action === "agent_confirm") {{
           confirmLabel.textContent = `Xác nhận bấm ${{res.summary}}?`;
@@ -1065,7 +1067,9 @@ nav button.active {{
       }} else {{
         res = await api("/inject/text", "POST", {{ text: sentText, auto_commands: true, manual: true }});
         if (!res || res.ok === false) {{
-          throw new Error((res && res.error) || "send_failed");
+          const err = new Error((res && (res.message || res.error)) || "send_failed");
+          err.code = (res && res.error) || "";
+          throw err;
         }}
         if (res.action === "command") {{
           showToast(`Lệnh: ${{res.command}}`);
@@ -1112,10 +1116,13 @@ nav button.active {{
         failedDraft = {{ id: activeDraft.id, raw: sentRaw, text: sentText, mode: targetMode }};
       }}
       const msg = err && err.message ? String(err.message) : "";
+      const code = err && err.code ? String(err.code) : "";
       if (!curOnErr) {{
         showToast("Gửi lỗi — ô nhập đang trống nên không giữ bản nháp");
       }} else if (activeDraft.replaced) {{
         showToast("Gửi lỗi — nội dung cũ đã thay thế nên không thử lại lệnh cũ");
+      }} else if (code === "recording_active") {{
+        showToast(msg || "Đang ghi âm trực tiếp — đã giữ bản nháp, hãy gửi sau khi ghi âm xong");
       }} else if (msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
         showToast("Gửi lỗi — bản nháp được giữ lại");
       }} else {{

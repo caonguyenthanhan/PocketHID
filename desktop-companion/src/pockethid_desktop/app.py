@@ -537,6 +537,9 @@ class DesktopCompanionController:
         self._active_session_id: str = ""
         self._active_session_is_tagged: bool = False
         self._active_session_ambiguous: bool = False
+        self._awaiting_phone_session: bool = False
+        self._last_phone_abort_session_id: str = ""
+        self._last_phone_abort_is_tagged: bool = False
         self._pending_phone_session_id: str = ""
         self._pending_phone_session_is_tagged: bool = False
         self._pending_phone_ambiguous: bool = False
@@ -702,6 +705,9 @@ class DesktopCompanionController:
             sid = f"s{self._session_seq}"
         self._active_session_id = sid
         self._active_session_is_tagged = is_tagged
+        self._awaiting_phone_session = False
+        self._last_phone_abort_session_id = ""
+        self._last_phone_abort_is_tagged = False
         if source == "phone":
             self._active_session_ambiguous = (not is_tagged) and pending_was_untagged
             if is_tagged or not pending_was_untagged:
@@ -719,6 +725,7 @@ class DesktopCompanionController:
                 self._active_capture_source == "phone"
                 or bool(self._pending_phone_session_id)
                 or self._phone_audio_active
+                or self._awaiting_phone_session
             )
             if self._active_session_id and self._active_capture_source == "phone":
                 if self._active_session_id not in self._canceled_session_ids:
@@ -726,6 +733,7 @@ class DesktopCompanionController:
                 self._active_session_id = ""
                 self._active_session_is_tagged = False
                 self._active_session_ambiguous = False
+            self._awaiting_phone_session = False
             if self._pending_phone_session_id:
                 if self._pending_phone_session_id not in self._canceled_session_ids:
                     self._canceled_session_ids.append(self._pending_phone_session_id)
@@ -743,6 +751,68 @@ class DesktopCompanionController:
             self._stale_partial_guard = None
             self._capture_target_token = None
             self._capture_target_blocked_reason = ""
+
+    def _adopt_awaiting_phone_session_locked(self, sid: str) -> bool:
+        """Adopt Android's session_id for a Desktop-started start_voice/start_agent.
+
+        Preserves the Desktop-latched ``_capture_target_token`` captured when
+        the user clicked Record / pressed the hotkey on PC.
+        """
+        if not self._awaiting_phone_session or self._active_capture_source != "phone":
+            return False
+        clean_sid = str(sid or "").strip()
+        if clean_sid:
+            if (
+                clean_sid in self._canceled_session_ids
+                or clean_sid in self._completed_session_ids
+            ):
+                return False
+            self._active_session_id = clean_sid
+            self._active_session_is_tagged = True
+        self._awaiting_phone_session = False
+        self._active_session_ambiguous = False
+        self._legacy_phone_result_blocked = False
+        self._last_phone_abort_at = None
+        self._last_phone_abort_session_id = ""
+        self._last_phone_abort_is_tagged = False
+        return True
+
+    @staticmethod
+    def _is_target_sensitive_agent_plan(plan: Any) -> bool:
+        """Return True when an Agent plan acts on the focused window/input field."""
+        global_non_target = frozenset(
+            {
+                ("win", "d"),
+                ("win", "l"),
+                ("win", "e"),
+                ("win", "i"),
+                ("win", "s"),
+                ("win", "q"),
+                ("win", "r"),
+                ("win", "x"),
+                ("win", "tab"),
+                ("win", "shift", "s"),
+                ("win", "v"),
+                ("alt", "tab"),
+                ("alt", "shift", "tab"),
+                ("ctrl", "alt", "tab"),
+                ("volume_up",),
+                ("volume_down",),
+                ("volume_mute",),
+                ("media_play_pause",),
+                ("media_next",),
+                ("media_prev",),
+            }
+        )
+        steps = getattr(plan, "steps", ()) or ()
+        for step in steps:
+            if getattr(step, "text", ""):
+                return True
+            raw_keys = getattr(step, "keys", ()) or ()
+            norm_keys = tuple(str(k).strip().lower() for k in raw_keys if str(k).strip())
+            if norm_keys and norm_keys not in global_non_target:
+                return True
+        return False
 
     def _validate_incoming_session(
         self,
@@ -883,6 +953,7 @@ class DesktopCompanionController:
                     self._active_session_id = ""
                     self._active_session_is_tagged = False
                     self._active_session_ambiguous = False
+                    self._awaiting_phone_session = False
             if consumed_sid:
                 self._mark_session_completed_locked(consumed_sid)
 
@@ -1796,6 +1867,111 @@ class DesktopCompanionController:
 
         clean_sid = str(session_id or "").strip()
         plan = self.agent_engine.plan(text)
+
+        # P0-06: verify session target binding BEFORE executing any target-sensitive
+        # Agent step (including GREEN commands like Ctrl+V, Ctrl+A, Enter, Backspace).
+        if (
+            plan.safety != AgentSafetyLevel.RED
+            and plan.steps
+            and self._is_target_sensitive_agent_plan(plan)
+        ):
+            if manual:
+                if is_non_text_shell_window():
+                    return {
+                        "action": "agent_skipped",
+                        "reason": "unfocused_shell",
+                        "safety": plan.safety.value,
+                        "summary": plan.summary,
+                        "raw_text": text,
+                    }
+                # Never paste/mutate directly inside an uncommitted live-type partial.
+                mutating_live = self.live_typer.has_active_text and any(
+                    bool(getattr(s, "text", ""))
+                    or tuple(str(k).strip().lower() for k in (getattr(s, "keys", ()) or ()))
+                    not in {("ctrl", "c"), ("ctrl", "a"), ("ctrl", "f")}
+                    for s in plan.steps
+                )
+                if mutating_live:
+                    return {
+                        "ok": False,
+                        "action": "deferred_recording_active",
+                        "error": "recording_active",
+                        "kept_draft": True,
+                        "message": "Đang ghi âm trực tiếp — đã giữ lệnh, hãy gửi sau khi ghi âm xong",
+                        "summary": plan.summary,
+                        "raw_text": text,
+                    }
+            else:
+                with self._lock:
+                    has_bound_target = (
+                        self._capture_target_token is not None
+                        or bool(self._capture_target_blocked_reason)
+                        or (
+                            source == "phone"
+                            and not self._active_session_id
+                            and (
+                                self._pending_phone_target_token is not None
+                                or bool(self._pending_phone_blocked_reason)
+                            )
+                        )
+                    )
+                if has_bound_target:
+                    cmd_allowed, cmd_reason, _ = self._consume_target_state_for_result(
+                        source=source,
+                        session_id=clean_sid,
+                        use_live_typer=False,
+                        manual=False,
+                    )
+                    if not cmd_allowed:
+                        with self._lock:
+                            if clean_sid == self._active_session_id:
+                                self._active_session_id = ""
+                                self._active_session_is_tagged = False
+                                self._active_session_ambiguous = False
+                                self._awaiting_phone_session = False
+                            self._cancel_phone_finish_timer_locked()
+                            if self._active_capture_source == source:
+                                self._state = AppState.IDLE
+                                self._active_capture_source = None
+                                self._capture_mode = "dictation"
+                                self._idle_event.set()
+                            cur_st = self._state
+                        if source == "phone":
+                            self._release_phone_audio_duck()
+                            if self.is_phone_connected():
+                                self._phone_session.update_status("idle")
+                        self.live_typer.reset()
+                        logger.info(
+                            "Agent command skipped (%s, safety=%s, source=%s): %r -> %s",
+                            cmd_reason,
+                            plan.safety.value,
+                            source,
+                            text,
+                            plan.summary,
+                        )
+                        self._emit(
+                            cur_st,
+                            message="Chưa thực thi lệnh — Đích nhập đã thay đổi",
+                        )
+                        return {
+                            "action": "agent_skipped",
+                            "reason": cmd_reason,
+                            "safety": plan.safety.value,
+                            "summary": plan.summary,
+                            "raw_text": text,
+                        }
+                elif (
+                    plan.safety == AgentSafetyLevel.GREEN
+                    and is_non_text_shell_window()
+                ):
+                    return {
+                        "action": "agent_skipped",
+                        "reason": "unfocused_shell",
+                        "safety": plan.safety.value,
+                        "summary": plan.summary,
+                        "raw_text": text,
+                    }
+
         with self._lock:
             is_pc_active = self._active_capture_source == "pc"
             if clean_sid:
@@ -1804,6 +1980,7 @@ class DesktopCompanionController:
                     self._active_session_id = ""
                     self._active_session_is_tagged = False
                     self._active_session_ambiguous = False
+                    self._awaiting_phone_session = False
                 if clean_sid == self._pending_phone_session_id:
                     self._clear_pending_phone_locked()
             if not manual and (source == "pc" or not is_pc_active):
@@ -2200,17 +2377,22 @@ class DesktopCompanionController:
             else self._capture_mode
         )
         sid = str(session_id or "").strip()
+        adopted_awaiting = False
         with self._lock:
             if sid and (
                 sid in self._canceled_session_ids
                 or sid in self._completed_session_ids
                 or (
-                    self._active_capture_source == "phone"
+                    not self._awaiting_phone_session
+                    and self._active_capture_source == "phone"
                     and self._active_session_id
                     and sid != self._active_session_id
                 )
             ):
                 return {"ok": False, "stale_session": True, "error": "stale_session"}
+            if self._awaiting_phone_session and self._active_capture_source == "phone":
+                adopted_awaiting = self._adopt_awaiting_phone_session_locked(sid)
+                opened_sid = self._active_session_id
             self._cancel_phone_finish_timer_locked()
             lang = (
                 language.strip().lower()
@@ -2226,12 +2408,15 @@ class DesktopCompanionController:
             self._phone_audio_started_at = self._clock()
             self._phone_recording_started_at = self._phone_audio_started_at
             self._last_phone_abort_at = None
+            self._last_phone_abort_session_id = ""
+            self._last_phone_abort_is_tagged = False
             self._state = AppState.RECORDING
             self._active_capture_source = "phone"
             self._capture_mode = resolved_mode
             self._last_error = ""
             self._idle_event.clear()
-        opened_sid = self._begin_capture_target_binding(source="phone", session_id=sid)
+        if not adopted_awaiting:
+            opened_sid = self._begin_capture_target_binding(source="phone", session_id=sid)
         self.audio_duck.acquire(
             "phone_audio",
             mode=self.config.audio_duck_mode,
@@ -2365,9 +2550,12 @@ class DesktopCompanionController:
 
             if not commit or not was_active or not chunks:
                 if not commit and was_active:
+                    aborted_is_tagged = bool(sid) or self._active_session_is_tagged
                     self._invalidate_session_locked(source="phone")
                     self._last_phone_abort_at = self._clock()
                     self._last_phone_abort_mode = capture_mode
+                    self._last_phone_abort_session_id = sid or stream_session_id
+                    self._last_phone_abort_is_tagged = aborted_is_tagged
                 if self._active_capture_source == "phone":
                     self._state = AppState.IDLE
                     self._active_capture_source = None
@@ -2379,6 +2567,8 @@ class DesktopCompanionController:
                 should_transcribe = False
             else:
                 self._last_phone_abort_at = None
+                self._last_phone_abort_session_id = ""
+                self._last_phone_abort_is_tagged = False
                 self._state = AppState.TRANSCRIBING
                 self._active_capture_source = "phone"
                 self._capture_mode = capture_mode
@@ -2566,15 +2756,140 @@ class DesktopCompanionController:
 
         sid_early = str(session_id or "").strip()
         normalized_state = str(state or "").strip().lower()
-        if sid_early and normalized_state in ("processing", "error", "idle"):
-            stale_reason = self._validate_incoming_session(sid_early, source="phone")
-            if stale_reason:
-                return {
-                    "state": "ignored_stale",
-                    "stale_session": True,
-                    "reason": stale_reason,
-                    "phone_connected": self.is_phone_connected(),
-                }
+        if normalized_state not in ("listening", "processing", "idle", "error", "mic_busy"):
+            # Let PhoneBridgeSession validate/raise for invalid state strings.
+            self._phone_session.update_status(state, partial_text=partial_text, error=error)
+
+        # P0-04: validate session isolation BEFORE mutating _phone_session or any state.
+        if normalized_state == "mic_busy":
+            with self._lock:
+                now_mono = self._clock()
+                recent_abort = (
+                    self._last_phone_abort_at is not None
+                    and (now_mono - self._last_phone_abort_at)
+                    <= PHONE_MIC_BUSY_FALLBACK_WINDOW_SECONDS
+                    and self._active_capture_source != "pc"
+                    and self._state == AppState.IDLE
+                )
+                if sid_early:
+                    matches_active = (
+                        sid_early not in self._canceled_session_ids
+                        and sid_early not in self._completed_session_ids
+                        and bool(self._active_session_id)
+                        and sid_early == self._active_session_id
+                    )
+                    matches_awaiting = (
+                        self._awaiting_phone_session
+                        and self._active_capture_source == "phone"
+                        and sid_early not in self._canceled_session_ids
+                        and sid_early not in self._completed_session_ids
+                    )
+                    matches_abort = (
+                        recent_abort
+                        and not self._active_session_id
+                        and bool(self._last_phone_abort_session_id)
+                        and sid_early == self._last_phone_abort_session_id
+                    )
+                    if not (matches_active or matches_awaiting or matches_abort):
+                        return {
+                            "state": "ignored_stale",
+                            "stale_session": True,
+                            "reason": "stale_session",
+                            "fallback_to_pc": False,
+                            "phone_connected": self.is_phone_connected(),
+                        }
+                else:
+                    if self._active_session_id and self._active_session_is_tagged:
+                        return {
+                            "state": "ignored_stale",
+                            "stale_session": True,
+                            "reason": "missing_session_id",
+                            "fallback_to_pc": False,
+                            "phone_connected": self.is_phone_connected(),
+                        }
+                    if (
+                        recent_abort
+                        and not self._active_session_id
+                        and self._last_phone_abort_is_tagged
+                    ):
+                        return {
+                            "state": "ignored_stale",
+                            "stale_session": True,
+                            "reason": "missing_session_id",
+                            "fallback_to_pc": False,
+                            "phone_connected": self.is_phone_connected(),
+                        }
+        else:
+            with self._lock:
+                # Never allow phone events to hijack an active PC session.
+                if self._active_capture_source == "pc":
+                    return {
+                        "state": "ignored_stale",
+                        "stale_session": True,
+                        "reason": "pc_session_active",
+                        "phone_connected": self.is_phone_connected(),
+                    }
+                # P0-04: untagged events must never alter an active/pending tagged session.
+                if not sid_early:
+                    if self._active_session_id and self._active_session_is_tagged:
+                        return {
+                            "state": "ignored_stale",
+                            "stale_session": True,
+                            "reason": "missing_session_id",
+                            "phone_connected": self.is_phone_connected(),
+                        }
+                    if (
+                        normalized_state in ("processing", "error", "idle")
+                        and not self._active_session_id
+                        and self._pending_phone_session_id
+                        and self._pending_phone_session_is_tagged
+                    ):
+                        return {
+                            "state": "ignored_stale",
+                            "stale_session": True,
+                            "reason": "missing_session_id",
+                            "phone_connected": self.is_phone_connected(),
+                        }
+                elif self._awaiting_phone_session and self._active_capture_source == "phone":
+                    if (
+                        sid_early in self._canceled_session_ids
+                        or sid_early in self._completed_session_ids
+                    ):
+                        return {
+                            "state": "ignored_stale",
+                            "stale_session": True,
+                            "reason": "session_canceled"
+                            if sid_early in self._canceled_session_ids
+                            else "duplicate_session",
+                            "phone_connected": self.is_phone_connected(),
+                        }
+                    # P0-07: adopt Android's session_id while keeping Desktop-latched target token.
+                    self._adopt_awaiting_phone_session_locked(sid_early)
+                elif normalized_state == "listening":
+                    if (
+                        sid_early in self._canceled_session_ids
+                        or sid_early in self._completed_session_ids
+                        or (
+                            self._active_capture_source == "phone"
+                            and self._active_session_id
+                            and sid_early != self._active_session_id
+                        )
+                    ):
+                        return {
+                            "state": "ignored_stale",
+                            "stale_session": True,
+                            "reason": "stale_session",
+                            "phone_connected": self.is_phone_connected(),
+                        }
+            if sid_early and normalized_state in ("processing", "error", "idle"):
+                stale_reason = self._validate_incoming_session(sid_early, source="phone")
+                if stale_reason:
+                    return {
+                        "state": "ignored_stale",
+                        "stale_session": True,
+                        "reason": stale_reason,
+                        "phone_connected": self.is_phone_connected(),
+                    }
 
         snapshot = self._phone_session.update_status(
             state, partial_text=partial_text, error=error
@@ -3080,6 +3395,11 @@ class DesktopCompanionController:
                     self._phone_recording_started_at = self._clock()
                     self._last_error = ""
                     self._idle_event.clear()
+                # P0-07 & P0-06: latch target window immediately on Desktop start and
+                # mark awaiting so Android's session_id is adopted without losing target lock.
+                self._begin_capture_target_binding(source="phone")
+                with self._lock:
+                    self._awaiting_phone_session = True
                 msg = "⏹ ⚡ Lệnh ĐT..." if target_mode == "agent" else "⏹ ĐT đang nghe..."
                 self._emit(AppState.RECORDING, message=msg)
                 return AppState.RECORDING.value
@@ -3139,6 +3459,8 @@ class DesktopCompanionController:
             if self._state not in (AppState.RECORDING, AppState.TRANSCRIBING):
                 if had_pending_handoff:
                     self._last_phone_abort_at = None
+                    self._last_phone_abort_session_id = ""
+                    self._last_phone_abort_is_tagged = False
                     self._cancel_phone_finish_timer_locked()
                     self._invalidate_session_locked(source="phone")
                     self._phone_audio_active = False
@@ -3156,6 +3478,8 @@ class DesktopCompanionController:
                 language = self.config.language
                 self._cancel_phone_finish_timer_locked()
                 self._last_phone_abort_at = None
+                self._last_phone_abort_session_id = ""
+                self._last_phone_abort_is_tagged = False
                 self._invalidate_session_locked(source="phone" if was_phone else "pc")
                 self._phone_audio_active = False
                 self._phone_audio_chunks = []
@@ -3488,6 +3812,17 @@ class DesktopCompanionController:
                 "action": "stale_ignored",
                 "reason": stale_reason,
                 "raw_text": text,
+            }
+
+        # P0-05: Never interleave manual PWA text into an active live-typed partial,
+        # because a later Android final revision could backspace over the PWA text.
+        if manual and self.live_typer.has_active_text:
+            return {
+                "ok": False,
+                "action": "deferred_recording_active",
+                "error": "recording_active",
+                "kept_draft": True,
+                "message": "Đang ghi âm trực tiếp — đã giữ bản nháp, hãy gửi sau khi ghi âm xong",
             }
 
         phone_duration_s = 0.0 if manual else self._consume_phone_recording_duration()

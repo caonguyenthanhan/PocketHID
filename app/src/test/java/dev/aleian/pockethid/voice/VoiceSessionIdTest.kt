@@ -60,4 +60,44 @@ class VoiceSessionIdTest {
             DesktopLanBridgeClient.buildJsonTextPayload("Chào", true, sid)
         )
     }
+
+    @Test
+    fun `lan and bt reject stale_ignored skipped and deferred responses instead of reporting success`() {
+        val stale = DesktopLanBridgeClient.interpretBridgeActionResult(
+            dev.aleian.pockethid.bridge.BridgeResult.Success(
+                "{\"ok\":false,\"action\":\"stale_ignored\",\"reason\":\"unregistered_session\"}"
+            )
+        )
+        assertTrue(stale is dev.aleian.pockethid.bridge.BridgeResult.Failure)
+        assertEquals("unregistered_session", (stale as dev.aleian.pockethid.bridge.BridgeResult.Failure).reason)
+
+        val deferred = DesktopLanBridgeClient.interpretBridgeActionResult(
+            dev.aleian.pockethid.bridge.BridgeResult.Success(
+                "{\"ok\":false,\"action\":\"deferred_recording_active\",\"error\":\"recording_active\",\"message\":\"keep draft\"}"
+            )
+        )
+        assertTrue(deferred is dev.aleian.pockethid.bridge.BridgeResult.Failure)
+        assertEquals("keep draft", (deferred as dev.aleian.pockethid.bridge.BridgeResult.Failure).reason)
+
+        val skipped = DesktopLanBridgeClient.interpretBridgeActionResult(
+            dev.aleian.pockethid.bridge.BridgeResult.Success(
+                "{\"ok\":true,\"action\":\"agent_skipped\",\"reason\":\"window_switched\"}"
+            )
+        )
+        assertTrue(skipped is dev.aleian.pockethid.bridge.BridgeResult.Failure)
+
+        val ok = DesktopLanBridgeClient.interpretBridgeActionResult(
+            dev.aleian.pockethid.bridge.BridgeResult.Success(
+                "{\"ok\":true,\"action\":\"text\",\"text\":\"Xin chào\"}"
+            )
+        )
+        assertTrue(ok is dev.aleian.pockethid.bridge.BridgeResult.Success)
+
+        val btAck = BluetoothVoiceBridge.parseAckFrame(
+            "{\"cmd\":\"ack\",\"ok\":false,\"action\":\"stale_ignored\",\"reason\":\"unregistered_session\"}\n"
+        )
+        assertEquals(false, btAck?.ok)
+        assertEquals("stale_ignored", btAck?.action)
+        assertEquals("unregistered_session", btAck?.reason)
+    }
 }

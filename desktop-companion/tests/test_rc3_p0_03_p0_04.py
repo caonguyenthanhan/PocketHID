@@ -396,10 +396,12 @@ def test_p0_04_manual_pwa_text_never_disturbs_active_session_b(
     assert res_shell.get("skip_reason") == "unfocused_shell"
     shell_flag[0] = False
 
-    # Never disturbs active recording session B or its live_typer
+    # Manual text during active live-typed session B is deferred to protect PWA text
     ctrl.update_phone_status("listening", partial_text="B đang ghi", session_id="sB")
     res_m = ctrl.inject_remote_text("Chèn nhanh PWA", manual=True)
-    assert res_m["action"] == "text"
+    assert res_m["ok"] is False
+    assert res_m["action"] == "deferred_recording_active"
+    assert res_m["kept_draft"] is True
     assert ctrl.state == AppState.RECORDING
     assert ctrl.live_typer.active_text == "B đang ghi"
 
