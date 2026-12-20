@@ -733,11 +733,11 @@ class DesktopCompanionController:
             return "focus_changed"
         if b_caret != 0 and (c_caret == 0 or c_caret != b_caret or c_top != b_top):
             return "focus_changed"
+        if c_sel_s >= 0 and c_sel_e >= 0 and c_sel_s != c_sel_e:
+            return "selection_changed"
         if b_sel_s >= 0 and b_sel_e >= 0:
             if c_sel_s < 0 or c_sel_e < 0:
                 return "region_unverified"
-            if c_sel_s != c_sel_e:
-                return "selection_changed"
             if c_sel_s != b_sel_s or c_sel_e != b_sel_e:
                 return "caret_moved"
         if b_caret != 0 and (b_left != 0 or b_right != 0):
@@ -3235,11 +3235,19 @@ class DesktopCompanionController:
                 and live_allowed
                 and not is_status_placeholder(clean_partial)
             ):
-                if not self._capture_target_blocked_reason and self._capture_target_token is not None:
-                    drift = self._target_drift_reason(
-                        self._capture_target_token,
-                        self._current_input_focus_token(),
-                    )
+                if not self._capture_target_blocked_reason:
+                    if not self.live_typer.has_active_text and self._capture_region_token is not None:
+                        drift = self._region_target_drift_reason(
+                            self._capture_region_token,
+                            self._current_input_region_token(),
+                        )
+                    elif self._capture_target_token is not None:
+                        drift = self._target_drift_reason(
+                            self._capture_target_token,
+                            self._current_input_focus_token(),
+                        )
+                    else:
+                        drift = ""
                     if drift:
                         self._capture_target_blocked_reason = drift
                 if not self._capture_target_blocked_reason:

@@ -263,3 +263,79 @@ def test_rc8_tail_digest_fail_closed_boundaries() -> None:
     assert get_foreground_edit_tail_digest(100, 0, 4, 4) is None
     assert get_foreground_edit_tail_digest(100, 101, 3, 4) is None
     assert get_foreground_edit_tail_digest(100, 101, 2000, 2000) is None
+
+
+@pytest.mark.parametrize("via_idle", [False, True])
+def test_rc8_p0_05a_caret_move_before_first_partial_blocks_partial_and_final(
+    monkeypatch: pytest.MonkeyPatch,
+    via_idle: bool,
+) -> None:
+    ed = _FullEditControl("Mã 1234")
+    ctrl = _make_ctrl(monkeypatch, ed, live_type=True)
+
+    ctrl.update_phone_status("listening", partial_text="", session_id="a1")
+    ed.move_caret(1)  # right after 'M', before first non-empty partial
+    ctrl.update_phone_status("listening", partial_text="ghi ch", session_id="a1")
+    assert ed.text == "Mã 1234"
+    if via_idle:
+        ctrl.update_phone_status("idle", session_id="a1")
+    res = ctrl.inject_remote_text("ghi chú", session_id="a1")
+    assert res["saved_fallback"] is True
+    assert ed.text == "Mã 1234"
+    assert ed.backspaces_sent == 0
+    assert ctrl._last_inject_skip_reason == "caret_moved"
+    latest = ctrl.transcript_history.latest()
+    assert latest is not None and latest.text == "ghi chú"
+
+
+@pytest.mark.parametrize(
+    "live_type,mode",
+    [
+        (True, "phone_direct"),
+        (True, "phone_idle"),
+        (True, "pc"),
+        (False, "phone_direct"),
+        (False, "phone_idle"),
+        (False, "pc"),
+    ],
+)
+def test_rc8_p0_05b_selection_becomes_readable_mid_session_blocks_overwrite(
+    monkeypatch: pytest.MonkeyPatch,
+    live_type: bool,
+    mode: str,
+) -> None:
+    ed = _FullEditControl("Mã 1234", exposes_tail=False)
+    sel_readable = [False]
+
+    def _region() -> tuple[int, int, int, int, int, int, int, int]:
+        if not sel_readable[0]:
+            return (ed.hwnd, ed.focus, ed.caret_hwnd, ed.caret_top, 0, 0, -1, -1)
+        s = ed._u16(ed.cursor)
+        e = ed._u16(ed.sel_end)
+        left = 10 + e * 8
+        return (ed.hwnd, ed.focus, ed.caret_hwnd, ed.caret_top, left, left + 2, s, e)
+
+    ctrl = _make_ctrl(monkeypatch, ed, live_type=live_type, transcript="ghi chú")
+    monkeypatch.setattr("pockethid_desktop.app.get_foreground_region_token", _region)
+
+    if mode == "pc":
+        ctrl.set_mic_source("pc", persist=False)
+        ctrl.start_recording()
+        sel_readable[0] = True
+        ed.select_range(3, 7)
+        ctrl.toggle_recording()
+        assert ctrl.wait_until_idle(timeout=3.0)
+    else:
+        ctrl.update_phone_status("listening", partial_text="", session_id="b1")
+        if mode == "phone_idle":
+            ctrl.update_phone_status("idle", session_id="b1")
+        sel_readable[0] = True
+        ed.select_range(3, 7)
+        res = ctrl.inject_remote_text("ghi chú", session_id="b1")
+        assert res["saved_fallback"] is True
+
+    assert ed.text == "Mã 1234"
+    assert ed.backspaces_sent == 0
+    assert ctrl._last_inject_skip_reason == "selection_changed"
+    latest = ctrl.transcript_history.latest()
+    assert latest is not None and latest.text == "ghi chú"
