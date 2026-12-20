@@ -32,6 +32,9 @@ class VoiceInputController(
     private val _partialTranscript = MutableStateFlow("")
     val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
 
+    private val _lastHypotheses = MutableStateFlow<List<String>>(emptyList())
+    val lastHypotheses: StateFlow<List<String>> = _lastHypotheses.asStateFlow()
+
     private var speechRecognizer: ISpeechRecognizer? = null
     private var finishingForCommit: Boolean = false
     private var _lastErrorCode: Int? = null
@@ -69,10 +72,11 @@ class VoiceInputController(
         _lastErrorCode = null
         _transcript.value = ""
         _partialTranscript.value = ""
+        _lastHypotheses.value = emptyList()
         _state.value = VoiceState.LISTENING
 
         try {
-            speechRecognizer?.let { platform.startListening(it, languageCode, silenceTimeoutMs) }
+            speechRecognizer?.let { platform.startListening(it, languageCode, silenceTimeoutMs, preferOffline = false) }
         } catch (e: Exception) {
             finishingForCommit = false
             _state.value = VoiceState.ERROR
@@ -178,7 +182,13 @@ class VoiceInputController(
         if (_state.value == VoiceState.UNAVAILABLE) return
 
         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-        val text = matches?.firstOrNull()?.trim() ?: ""
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.take(3)
+            .orEmpty()
+        _lastHypotheses.value = matches
+        val text = matches.firstOrNull() ?: ""
         
         processResultText(text)
     }

@@ -36,13 +36,17 @@ class FakeVoicePlatform(
 
     override fun checkAudioPermission(): Boolean = hasPermission
     
+    var lastPreferOffline: Boolean? = null
+
     override fun startListening(
         recognizer: ISpeechRecognizer,
         languageCode: String,
-        silenceTimeoutMs: Long
+        silenceTimeoutMs: Long,
+        preferOffline: Boolean
     ) {
         started = true
         this.languageCode = languageCode
         this.lastSilenceTimeoutMs = silenceTimeoutMs
+        this.lastPreferOffline = preferOffline
     }
 }

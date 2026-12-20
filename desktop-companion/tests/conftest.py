@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 import threading
 from typing import Any
 
@@ -123,3 +125,38 @@ class FakeTextInjector:
 def base_config() -> DesktopConfig:
     """Return a validated default DesktopConfig with a fixed test token."""
     return DesktopConfig(lan_token="a" * 32)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_pockethid_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Prevent unit tests (including subprocesses) from touching real ~/.pockethid/ logs."""
+    isolated_log = tmp_path / "isolated_desktop.log"
+    isolated_eval = tmp_path / "isolated_eval_traces.jsonl"
+    monkeypatch.setenv("POCKETHID_LOG_PATH", str(isolated_log))
+    monkeypatch.setenv("POCKETHID_EVAL_LOG_PATH", str(isolated_eval))
+    monkeypatch.setattr(
+        "pockethid_desktop.config.default_log_path",
+        lambda: isolated_log,
+    )
+    monkeypatch.setattr(
+        "pockethid_desktop.__main__.default_log_path",
+        lambda: isolated_log,
+    )
+    monkeypatch.setattr(
+        "pockethid_desktop.service_api.default_log_path",
+        lambda: isolated_log,
+    )
+    monkeypatch.setattr(
+        "pockethid_desktop.eval_log.default_eval_log_path",
+        lambda: isolated_eval,
+    )
+    root_logger = logging.getLogger()
+    before_handlers = list(root_logger.handlers)
+    yield
+    for handler in list(root_logger.handlers):
+        if handler not in before_handlers:
+            root_logger.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass

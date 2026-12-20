@@ -158,30 +158,67 @@ _CONTEXT_LEAK_MARKERS: tuple[str, ...] = (
     "bản gốc:",
     "kết quả chỉnh sửa:",
     "| từ khóa",
+    "current context:",
+    "previous context:",
+    "application:",
+    "keywords:",
 )
 
+_NEGATION_TOKEN_RE = re.compile(
+    r"(?<!\w)(?:đừng|chớ|không|chưa|chẳng|not|never|don['’]?t)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_NUMBER_TOKEN_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_VI_WORD_NUM_UNIT_RE = re.compile(
+    r"(?<!\w)(không|một|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười)[ \t]+"
+    r"(giờ|phút|giây|ngày|tháng|tuần|lần|cái|mục|bước|kv|mw|mva|kw|hz|ms|gb|mb|kb)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_UNIT_TOKEN_RE = re.compile(
+    r"(?<=\d|\s)(kv|mva|mw|kw|hz|ms|gb|mb|kb|ma|°c|%)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_ACRONYM_ENTITY_RE = re.compile(r"(?<!\w)[A-Z]{2,}(?:[0-9]+)?(?!\w)")
+_VI_WORD_NUM_VALUE: dict[str, str] = {
+    "không": "0",
+    "một": "1",
+    "hai": "2",
+    "ba": "3",
+    "bốn": "4",
+    "tư": "4",
+    "năm": "5",
+    "lăm": "5",
+    "sáu": "6",
+    "bảy": "7",
+    "tám": "8",
+    "chín": "9",
+    "mười": "10",
+}
 
-def validate_ai_edit(original: str, candidate: str) -> str | None:
-    """Validate an AI-edited candidate against strict anti-hallucination rules.
 
-    Strips stray ChatML special tokens and outer wrapper quotes (unless the
-    original text was already quoted). Rejects empty strings, chatbot preambles,
-    and candidates whose length ratio falls outside ``[0.45, 1.85]``.
+def _extract_unit_quantities(text: str) -> list[tuple[str, str]]:
+    """Extract canonical ``(number_str, unit_lower)`` from digits and VI word-numbers."""
+    found: list[tuple[str, str]] = []
+    for num_word, unit in _VI_WORD_NUM_UNIT_RE.findall(text):
+        found.append((_VI_WORD_NUM_VALUE.get(num_word.lower(), num_word.lower()), unit.lower()))
+    for num_str, unit in re.findall(
+        r"(\d+(?:[.,]\d+)?)[ \t]*(giờ|h|phút|giây|ngày|tháng|tuần|lần|cái|mục|bước|kv|mw|mva|kw|hz|ms|gb|mb|kb|ma|°c|%)(?!\w)",
+        text,
+        re.IGNORECASE | re.UNICODE,
+    ):
+        norm_unit = "giờ" if unit.lower() == "h" else unit.lower()
+        found.append((num_str.replace(",", "."), norm_unit))
+    return sorted(found)
 
-    Args:
-        original: Original transcript submitted to the model.
-        candidate: Raw decoded output from ``ctranslate2.Generator``.
 
-    Returns:
-        Cleaned valid edited text, or ``None`` if the candidate should be rejected
-        (caller fails open to ``original``).
-    """
+def check_ai_edit_reason(original: str, candidate: str) -> tuple[str | None, str]:
+    """Validate an AI-edited candidate and return ``(cleaned_text, reject_reason)``."""
     if not isinstance(candidate, str):
-        return None
+        return None, "non_string"
 
     cleaned = _CHATML_TOKEN_RE.sub("", candidate).strip()
     if not cleaned:
-        return None
+        return None, "empty"
 
     orig_stripped = original.strip()
 
@@ -198,23 +235,61 @@ def validate_ai_edit(original: str, candidate: str) -> str | None:
             break
 
     if not cleaned:
-        return None
+        return None, "empty"
 
     lowered = cleaned.lower()
     for prefix in _PREAMBLE_PREFIXES:
         if lowered.startswith(prefix):
-            return None
+            return None, "preamble"
 
     orig_lower = orig_stripped.lower()
     for marker in _CONTEXT_LEAK_MARKERS:
         if marker in lowered and marker not in orig_lower:
-            return None
+            return None, "context_leak"
 
     orig_len = max(1, len(orig_stripped))
     ratio = len(cleaned) / float(orig_len)
     if ratio < MIN_LENGTH_RATIO or ratio > MAX_LENGTH_RATIO:
-        return None
+        return None, "length_ratio"
 
+    # Preserve critical negation words, numeric/unit quantities, and known acronyms.
+    orig_neg = [t.lower().replace("’", "'") for t in _NEGATION_TOKEN_RE.findall(orig_stripped)]
+    cand_neg = [t.lower().replace("’", "'") for t in _NEGATION_TOKEN_RE.findall(cleaned)]
+    if any(cand_neg.count(tok) < orig_neg.count(tok) for tok in set(orig_neg)):
+        return None, "negation_changed"
+
+    orig_qty = _extract_unit_quantities(orig_stripped)
+    cand_qty = _extract_unit_quantities(cleaned)
+    if orig_qty or cand_qty:
+        if orig_qty != cand_qty:
+            return None, "number_changed"
+    else:
+        orig_nums = sorted(_NUMBER_TOKEN_RE.findall(orig_stripped))
+        cand_nums = sorted(_NUMBER_TOKEN_RE.findall(cleaned))
+        if orig_nums != cand_nums:
+            return None, "number_changed"
+
+    orig_units = sorted(u.lower() for u in _UNIT_TOKEN_RE.findall(orig_stripped))
+    cand_units = sorted(u.lower() for u in _UNIT_TOKEN_RE.findall(cleaned))
+    if orig_units != cand_units:
+        return None, "unit_changed"
+
+    orig_acronyms = set(_ACRONYM_ENTITY_RE.findall(orig_stripped))
+    if orig_acronyms and not orig_acronyms.issubset(set(_ACRONYM_ENTITY_RE.findall(cleaned))):
+        return None, "entity_changed"
+
+    return cleaned, ""
+
+
+def validate_ai_edit(original: str, candidate: str) -> str | None:
+    """Validate an AI-edited candidate against strict anti-hallucination rules.
+
+    Strips stray ChatML special tokens and outer wrapper quotes (unless the
+    original text was already quoted). Rejects empty strings, chatbot preambles,
+    context-prompt leaks, dropped negations, altered numeric literals, and
+    candidates whose length ratio falls outside ``[0.45, 1.85]``.
+    """
+    cleaned, _reason = check_ai_edit_reason(original, candidate)
     return cleaned
 
 
@@ -254,6 +329,7 @@ class TinyAiEditor:
         self._tokenizer: Any = None
         self._load_lock = threading.Lock()
         self.last_edit_changed: bool = False
+        self.last_reject_reason: str = ""
 
     @property
     def name(self) -> str:
@@ -444,16 +520,19 @@ class TinyAiEditor:
                     else:
                         raw_candidate = "".join(seqs[0])
 
-            validated = validate_ai_edit(stripped, raw_candidate)
+            validated, reject_reason = check_ai_edit_reason(stripped, raw_candidate)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             if validated is None:
+                self.last_reject_reason = reject_reason
                 logger.info(
-                    "Tiny AI [%s] elapsed=%.0fms edited=False fallback=True (guardrail rejected)",
+                    "Tiny AI [%s] elapsed=%.0fms edited=False fallback=True (%s)",
                     normalized_mode,
                     elapsed_ms,
+                    reject_reason or "guardrail rejected",
                 )
                 return text
 
+            self.last_reject_reason = ""
             changed = validated != stripped
             self.last_edit_changed = changed
             logger.info(

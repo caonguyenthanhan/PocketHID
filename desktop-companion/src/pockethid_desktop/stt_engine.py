@@ -7,6 +7,7 @@ fallback (works with OpenAI, Groq Whisper, or self-hosted Whisper servers).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import gc
 import io
 import json
@@ -64,6 +65,21 @@ DEFAULT_VAD_PARAMETERS: dict[str, int] = {
     "min_silence_duration_ms": 450,
     "speech_pad_ms": 300,
 }
+DEFAULT_NO_SPEECH_THRESHOLD: float = 0.6
+DEFAULT_LOG_PROB_THRESHOLD: float = -1.0
+DEFAULT_COMPRESSION_RATIO_THRESHOLD: float = 2.4
+
+
+@dataclass(frozen=True)
+class SttResult:
+    """Transcription output bundled with decoder quality signals for abstention."""
+
+    text: str
+    detected_language: str
+    elapsed_ms: float
+    avg_logprob: float | None = None
+    no_speech_prob: float | None = None
+    compression_ratio: float | None = None
 
 
 def is_phowhisper_model(model_size: str) -> bool:
@@ -270,22 +286,28 @@ class FasterWhisperEngine:
         *,
         initial_prompt_override: str | None = None,
     ) -> str:
-        """Transcribe WAV bytes locally using ``faster-whisper``.
+        """Transcribe WAV bytes locally using ``faster-whisper``."""
+        return self.transcribe_with_meta(
+            wav_bytes,
+            language=language,
+            initial_prompt_override=initial_prompt_override,
+        ).text
+
+    def transcribe_with_meta(
+        self,
+        wav_bytes: bytes,
+        language: str = "vi",
+        *,
+        initial_prompt_override: str | None = None,
+    ) -> SttResult:
+        """Transcribe WAV bytes locally and return text + confidence signals.
 
         Uses deterministic decoding (``temperature=0.0``), anti-hallucination
-        conditioning (``condition_on_previous_text=False``), and tuned Silero VAD
-        padding so initial Vietnamese consonants are not clipped. For standard
-        multilingual Whisper models, injects a concise Vietnamese diacritic prompt
-        when ``language == "vi"``; for VinAI PhoWhisper models, passes
-        ``initial_prompt=None`` so prompt conditioning does not bias the
-        Vietnamese fine-tuned decoder.
-
-        Args:
-            wav_bytes: Valid WAV audio bytes.
-            language: ``"vi"``, ``"en"``, or ``"auto"``.
-
-        Returns:
-            Joined transcript text stripped of leading/trailing whitespace.
+        conditioning (``condition_on_previous_text=False``), Whisper quality
+        thresholds, and tuned Silero VAD padding so initial Vietnamese
+        consonants are not clipped. For standard multilingual Whisper models,
+        injects a concise Vietnamese diacritic prompt when ``language == "vi"``;
+        for VinAI PhoWhisper models, passes ``initial_prompt=None``.
         """
         lang = _validate_transcribe_inputs(wav_bytes, language)
         model = self._get_model()
@@ -314,21 +336,52 @@ class FasterWhisperEngine:
             beam_size=self.beam_size,
             temperature=0.0,
             condition_on_previous_text=False,
+            no_speech_threshold=DEFAULT_NO_SPEECH_THRESHOLD,
+            log_prob_threshold=DEFAULT_LOG_PROB_THRESHOLD,
+            compression_ratio_threshold=DEFAULT_COMPRESSION_RATIO_THRESHOLD,
             initial_prompt=prompt_text if use_vi_prompt else None,
         )
-        parts = [seg.text.strip() for seg in segments if getattr(seg, "text", "").strip()]
+        parts: list[str] = []
+        logprobs: list[float] = []
+        no_speeches: list[float] = []
+        comp_ratios: list[float] = []
+        for seg in segments:
+            seg_text = getattr(seg, "text", "").strip()
+            if seg_text:
+                parts.append(seg_text)
+            lp = getattr(seg, "avg_logprob", None)
+            if isinstance(lp, (int, float)):
+                logprobs.append(float(lp))
+            nsp = getattr(seg, "no_speech_prob", None)
+            if isinstance(nsp, (int, float)):
+                no_speeches.append(float(nsp))
+            cr = getattr(seg, "compression_ratio", None)
+            if isinstance(cr, (int, float)):
+                comp_ratios.append(float(cr))
+
         result = " ".join(parts).strip()
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         detected_lang = getattr(info, "language", lang) if info is not None else lang
+        avg_lp = (sum(logprobs) / len(logprobs)) if logprobs else None
+        max_nsp = max(no_speeches) if no_speeches else None
+        max_cr = max(comp_ratios) if comp_ratios else None
         logger.info(
-            "STT [%s] lang=%s(detected=%s) elapsed=%.0fms chars=%d",
+            "STT [%s] lang=%s(detected=%s) elapsed=%.0fms chars=%d avg_lp=%s",
             active_model_name,
             lang,
             detected_lang,
             elapsed_ms,
             len(result),
+            f"{avg_lp:.3f}" if avg_lp is not None else "n/a",
         )
-        return result
+        return SttResult(
+            text=result,
+            detected_language=detected_lang,
+            elapsed_ms=elapsed_ms,
+            avg_logprob=avg_lp,
+            no_speech_prob=max_nsp,
+            compression_ratio=max_cr,
+        )
 
 
 def build_multipart_form_data(

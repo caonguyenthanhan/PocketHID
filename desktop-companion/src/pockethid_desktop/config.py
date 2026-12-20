@@ -88,7 +88,10 @@ def default_config_path() -> Path:
 
 
 def default_log_path() -> Path:
-    """Return the default rotating log file path under the user's home directory."""
+    """Return the default rotating log file path (respecting ``POCKETHID_LOG_PATH``)."""
+    env_override = os.environ.get("POCKETHID_LOG_PATH", "").strip()
+    if env_override:
+        return Path(env_override)
     return Path.home() / ".pockethid" / "desktop.log"
 
 
@@ -208,6 +211,7 @@ class DesktopConfig:
     live_type_enabled: bool = True
     tiny_ai_mode: str = DEFAULT_TINY_AI_MODE
     tiny_ai_model: str = TINY_AI_SMALL_MODEL
+    eval_logging_enabled: bool = False
     audio_duck_mode: str = DEFAULT_AUDIO_DUCK_MODE
     audio_duck_exclude_headphones: bool = DEFAULT_AUDIO_DUCK_EXCLUDE_HEADPHONES
     show_floating_pill: bool = True
@@ -371,6 +375,7 @@ class DesktopConfig:
             "append_trailing_space",
             "live_type_enabled",
             "agent_ai_fallback",
+            "eval_logging_enabled",
             "audio_duck_exclude_headphones",
             "glossary_enabled",
             "domain_context_enabled",

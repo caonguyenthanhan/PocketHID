@@ -35,7 +35,8 @@ interface IVoicePlatform {
     fun startListening(
         recognizer: ISpeechRecognizer,
         languageCode: String,
-        silenceTimeoutMs: Long = 1500L
+        silenceTimeoutMs: Long = 1500L,
+        preferOffline: Boolean = false
     )
 }
 
@@ -52,7 +53,8 @@ class AndroidVoicePlatform(private val context: Context) : IVoicePlatform {
     override fun startListening(
         recognizer: ISpeechRecognizer,
         languageCode: String,
-        silenceTimeoutMs: Long
+        silenceTimeoutMs: Long,
+        preferOffline: Boolean
     ) {
         val clampedSilenceMs = silenceTimeoutMs.coerceIn(800L, 10000L)
         val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -61,6 +63,9 @@ class AndroidVoicePlatform(private val context: Context) : IVoicePlatform {
             putExtra("android.speech.extra.LANGUAGE_PREFERENCE", languageCode)
             putExtra("android.speech.extra.ONLY_RETURN_LANGUAGE_PREFERENCE", true)
             putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            if (preferOffline) {
+                putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
             putExtra(
                 android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
                 clampedSilenceMs

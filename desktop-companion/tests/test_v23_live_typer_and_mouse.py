@@ -179,9 +179,12 @@ def test_live_typer_window_switch_safety_guard() -> None:
     state = {"hwnd": 1111}
     typer = InPlaceLiveTyper(get_hwnd=lambda: state["hwnd"])
 
-    # 1. Window switch during plan_partial -> 0 backspaces in new window!
+    # 1. Window switch during plan_partial -> 0 backspaces & NO text injected into new window!
     assert typer.plan_partial("xin chào thế giới") == (0, "xin chào thế giới")
     state["hwnd"] = 2222
+    assert typer.plan_partial("lỗi mới") == (0, "")
+    assert typer.last_commit_skipped_reason == "window_switched"
+    assert typer.active_text == ""
     assert typer.plan_partial("lỗi mới") == (0, "lỗi mới")
     assert typer.active_text == "lỗi mới"
 

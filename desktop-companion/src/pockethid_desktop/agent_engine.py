@@ -127,8 +127,12 @@ _RED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "Chặn lệnh xóa/định dạng hệ thống nguy hiểm.",
     ),
     (
-        re.compile(r"(?<!\w)(?:regedit|registry\s+editor|chạy\s+powershell|mở\s+powershell|mở\s+cmd)(?!\w)", re.IGNORECASE),
-        "Chặn tự mở công cụ quản trị/shell hệ thống.",
+        re.compile(r"(?<!\w)(?:regedit|registry\s+editor|chạy\s+powershell|mở\s+powershell|mở\s+cmd|powershell|cmd\.exe|wt\.exe|taskkill|winget)(?!\w)", re.IGNORECASE),
+        "Chặn tự mở/chạy công cụ quản trị hoặc shell hệ thống.",
+    ),
+    (
+        re.compile(r"(?<!\w)(?:ngủ\s+máy|đăng\s+xuất|log\s*off|sign\s*out|empty\s+recycle\s+bin)(?!\w)", re.IGNORECASE),
+        "Chặn thao tác đăng xuất/ngủ máy/dọn thùng rác tự động.",
     ),
 )
 
@@ -146,9 +150,18 @@ _TONELESS_RED_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "Chặn lệnh xóa/định dạng hệ thống nguy hiểm.",
     ),
     (
-        re.compile(r"(?<!\w)(?:regedit|registry\s+editor|chay\s+powershell|mo\s+powershell|mo\s+cmd)(?!\w)"),
-        "Chặn tự mở công cụ quản trị/shell hệ thống.",
+        re.compile(r"(?<!\w)(?:regedit|registry\s+editor|chay\s+powershell|mo\s+powershell|mo\s+cmd|powershell|cmd\.exe|wt\.exe|taskkill|winget)(?!\w)"),
+        "Chặn tự mở/chạy công cụ quản trị hoặc shell hệ thống.",
     ),
+    (
+        re.compile(r"(?<!\w)(?:ngu\s+may|dang\s+xuat|log\s*off|sign\s*out|empty\s+recycle\s+bin)(?!\w)"),
+        "Chặn thao tác đăng xuất/ngủ máy/dọn thùng rác tự động.",
+    ),
+)
+
+_NEGATION_PREFIX_RE = re.compile(
+    r"^\s*(?:đừng|không|chớ|đừng\s+có|không\s+được|bỏ\s+qua|don['’]?t|do\s+not|never)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
 )
 
 # Exact normalized modifier chord sets requiring Yellow confirmation
@@ -1326,14 +1339,31 @@ class AgentCommandEngine:
         full_match = self._match_single_clause(cleaned_raw)
         planned_steps: list[AgentStep] = []
         used_tier = "tier1_instant"
+        negated_utterance = bool(_NEGATION_PREFIX_RE.match(cleaned_raw))
 
         if full_match is not None:
             planned_steps, used_tier = full_match
-        else:
+        elif not negated_utterance:
             clauses = [c.strip() for c in _CHAIN_SPLIT_RE.split(cleaned_raw) if c.strip()]
             if len(clauses) > 1:
+                if len(clauses) > MAX_CHAIN_STEPS:
+                    return AgentPlan(
+                        raw_text=raw_text,
+                        steps=(),
+                        safety=AgentSafetyLevel.RED,
+                        tier="blocked",
+                        summary=f"Chuỗi quá {MAX_CHAIN_STEPS} bước",
+                        blocked_reason=(
+                            f"Chuỗi lệnh có {len(clauses)} bước (tối đa {MAX_CHAIN_STEPS}). "
+                            "Đã từ chối toàn bộ để tránh thực thi thiếu bước."
+                        ),
+                    )
                 chain_ok = True
-                for clause in clauses[:MAX_CHAIN_STEPS]:
+                for clause in clauses:
+                    # Reject entire chain if any clause is negated (e.g. "chọn tất cả rồi đừng xóa")
+                    if _NEGATION_PREFIX_RE.match(clause):
+                        chain_ok = False
+                        break
                     m = self._match_single_clause(clause)
                     if m is None:
                         chain_ok = False
@@ -1345,15 +1375,28 @@ class AgentCommandEngine:
                 if not chain_ok:
                     planned_steps.clear()
 
-        # 2. Tier-2 Local Tiny AI Agent Fallback if Tier-1 did not match
+        # 2. Tier-2 Local Tiny AI Agent Fallback (NEVER runs on negated utterances,
+        #    always requires YELLOW confirmation — LLM never auto-executes actions).
         use_ai = self.ai_fallback_enabled if allow_ai_fallback is None else bool(allow_ai_fallback)
-        if not planned_steps and use_ai and self._tiny_ai_editor is not None:
+        if not planned_steps and not negated_utterance and use_ai and self._tiny_ai_editor is not None:
             plan_fn = getattr(self._tiny_ai_editor, "plan_agent_steps", None)
             if callable(plan_fn):
-                ai_raw_steps = plan_fn(raw_text, local_only=True)
+                ai_raw_steps = plan_fn(cleaned_raw, local_only=True)
+                if ai_raw_steps and len(ai_raw_steps) > MAX_CHAIN_STEPS:
+                    return AgentPlan(
+                        raw_text=raw_text,
+                        steps=(),
+                        safety=AgentSafetyLevel.RED,
+                        tier="blocked",
+                        summary=f"Chuỗi quá {MAX_CHAIN_STEPS} bước",
+                        blocked_reason=(
+                            f"Kế hoạch AI có {len(ai_raw_steps)} bước (tối đa {MAX_CHAIN_STEPS}). "
+                            "Đã từ chối toàn bộ để tránh thực thi thiếu bước."
+                        ),
+                    )
                 if ai_raw_steps:
                     validated_ai: list[AgentStep] = []
-                    for item in ai_raw_steps[:MAX_CHAIN_STEPS]:
+                    for item in ai_raw_steps:
                         raw_keys = item.get("keys") if isinstance(item, dict) else None
                         if not isinstance(raw_keys, list) or not raw_keys:
                             continue
@@ -1366,6 +1409,16 @@ class AgentCommandEngine:
                             validated_ai.clear()
                             break
                         label = str(item.get("label") or "").strip() or format_hotkey_label(norm_keys)
+                        ai_label_safety, ai_label_reason = classify_text_safety(label)
+                        if ai_label_safety == AgentSafetyLevel.RED:
+                            return AgentPlan(
+                                raw_text=raw_text,
+                                steps=(),
+                                safety=AgentSafetyLevel.RED,
+                                tier="blocked",
+                                summary="Đã chặn lệnh nguy hiểm",
+                                blocked_reason=ai_label_reason,
+                            )
                         validated_ai.append(AgentStep(keys=norm_keys, label=label))
                     if validated_ai:
                         planned_steps = validated_ai
@@ -1380,16 +1433,34 @@ class AgentCommandEngine:
                 summary="",
             )
 
-        # Cap total steps & insert natural inter-step pauses for chained actions
-        capped = planned_steps[:MAX_CHAIN_STEPS]
+        # Refuse over-long plans instead of silently dropping trailing steps!
+        if len(planned_steps) > MAX_CHAIN_STEPS:
+            return AgentPlan(
+                raw_text=raw_text,
+                steps=(),
+                safety=AgentSafetyLevel.RED,
+                tier="blocked",
+                summary=f"Chuỗi quá {MAX_CHAIN_STEPS} bước",
+                blocked_reason=(
+                    f"Chuỗi lệnh mở rộng thành {len(planned_steps)} bước (tối đa {MAX_CHAIN_STEPS}). "
+                    "Đã từ chối toàn bộ để tránh thực thi thiếu bước."
+                ),
+            )
+
+        # Insert natural inter-step pauses for chained actions.
+        # Manager Policy: LLM-proposed plans (tier2_tiny_ai) ALWAYS require YELLOW confirmation.
         final_steps: list[AgentStep] = []
-        overall_safety = AgentSafetyLevel.GREEN
-        for idx, step in enumerate(capped):
+        overall_safety = (
+            AgentSafetyLevel.YELLOW
+            if used_tier == "tier2_tiny_ai"
+            else AgentSafetyLevel.GREEN
+        )
+        for idx, step in enumerate(planned_steps):
             step_safety = classify_hotkey_safety(step.keys)
             if step_safety == AgentSafetyLevel.YELLOW:
                 overall_safety = AgentSafetyLevel.YELLOW
             sleep_ms = 0
-            if idx < len(capped) - 1:
+            if idx < len(planned_steps) - 1:
                 key_set = frozenset(step.keys)
                 if key_set in (frozenset({"alt", "tab"}), frozenset({"win", "tab"}), frozenset({"win", "d"})):
                     sleep_ms = WINDOW_SWITCH_SLEEP_MS

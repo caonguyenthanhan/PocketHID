@@ -18,6 +18,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any, Callable, Mapping, Sequence
+import uuid
 
 from pockethid_desktop import __version__
 from pockethid_desktop.agent_engine import (
@@ -47,6 +48,7 @@ from pockethid_desktop.context_glossary import (
     PersonalGlossary,
     strip_deprecated_default_aliases,
 )
+from pockethid_desktop.eval_log import EvalTraceLogger
 from pockethid_desktop.live_typer import InPlaceLiveTyper, is_status_placeholder
 from pockethid_desktop.stt_engine import (
     AGENT_INITIAL_PROMPT,
@@ -67,6 +69,7 @@ from pockethid_desktop.voice_commands import (
 )
 from pockethid_desktop.win32_injector import TextInjector, VALID_MOUSE_ACTIONS
 from pockethid_desktop.win32_system import (
+    get_foreground_window_hwnd,
     get_foreground_window_title,
     is_non_text_shell_window,
 )
@@ -125,6 +128,7 @@ class ControllerEvent:
     phone_transport: str = ""
     capture_mode: str = "dictation"
     pending_confirm_label: str = ""
+    pending_confirm_id: str = ""
     live_caption: str = ""
     audio_ducked: bool = False
     latest_transcript: str = ""
@@ -293,15 +297,18 @@ class PhoneBridgeSession:
                 f"command must be one of {sorted(VALID_PHONE_COMMANDS)}, got {command!r}."
             )
         with self._cond:
-            if command == "start_voice":
+            if command in ("start_voice", "start_agent"):
                 self._phone_state = "listening"
                 # Deduplicate back-to-back unconsumed start requests
-                if not self._pending_commands or self._pending_commands[-1] != "start_voice":
-                    self._pending_commands.append("start_voice")
+                if not self._pending_commands or self._pending_commands[-1] != command:
+                    self._pending_commands.append(command)
             else:
                 self._phone_state = "processing" if command == "finish_voice" else "idle"
-                # Drop any unconsumed start_voice superseded by finish/cancel/stop
-                while self._pending_commands and self._pending_commands[-1] == "start_voice":
+                # Drop any unconsumed start_voice/start_agent superseded by finish/cancel/stop
+                while self._pending_commands and self._pending_commands[-1] in (
+                    "start_voice",
+                    "start_agent",
+                ):
                     self._pending_commands.pop()
                 self._pending_commands.append(command)
             self._cond.notify_all()
@@ -324,27 +331,27 @@ class PhoneBridgeSession:
                 return False
             if self._transport == "bluetooth" and self._send_command_fn is not None:
                 push_fn = self._send_command_fn
-                if command == "start_voice":
+                if command in ("start_voice", "start_agent"):
                     self._phone_state = "listening"
                 elif command == "finish_voice":
                     self._phone_state = "processing"
                 else:
                     self._phone_state = "idle"
             else:
-                if command == "start_voice":
+                if command in ("start_voice", "start_agent"):
                     self._phone_state = "listening"
                     if (
                         not self._pending_commands
-                        or self._pending_commands[-1] != "start_voice"
+                        or self._pending_commands[-1] != command
                     ):
-                        self._pending_commands.append("start_voice")
+                        self._pending_commands.append(command)
                 else:
                     self._phone_state = (
                         "processing" if command == "finish_voice" else "idle"
                     )
                     while (
                         self._pending_commands
-                        and self._pending_commands[-1] == "start_voice"
+                        and self._pending_commands[-1] in ("start_voice", "start_agent")
                     ):
                         self._pending_commands.pop()
                     self._pending_commands.append(command)
@@ -511,6 +518,9 @@ class DesktopCompanionController:
         self.transcript_history: TranscriptHistory = transcript_history or TranscriptHistory(
             history_path=None
         )
+        self.eval_logger: EvalTraceLogger = EvalTraceLogger(
+            enabled=config.eval_logging_enabled
+        )
         self.audio_duck: AudioDuckManager = AudioDuckManager()
         self.audio_duck.recover_stale_state()
         self._unfocused_fallback_cb: Callable[[str], None] | None = None
@@ -525,8 +535,12 @@ class DesktopCompanionController:
         self._active_capture_source: str | None = None
         self._capture_mode: str = "dictation"
         self._pending_yellow_plan: AgentPlan | None = None
+        self._pending_yellow_id: str = ""
+        self._pending_yellow_hwnd: int = 0
+        self._pending_yellow_origin: str = "pc"
         self._pending_yellow_gen: int = 0
         self._pending_yellow_timer: threading.Timer | None = None
+        self._last_inject_skip_reason: str = ""
         self._phone_finish_generation: int = 0
         self._phone_finish_timer: threading.Timer | None = None
         self._phone_recording_started_at: float | None = None
@@ -598,8 +612,12 @@ class DesktopCompanionController:
         return entry.text if entry is not None else ""
 
     def clear_recent_transcripts(self) -> None:
-        """Clear all locally saved recent dictations."""
+        """Clear locally saved dictations, rolling context window, and opt-in eval logs."""
         self.transcript_history.clear()
+        self.context_window.clear()
+        self.eval_logger.clear()
+        with self._lock:
+            self._last_transcript = ""
 
     def _safe_inject_dictation(
         self,
@@ -624,6 +642,7 @@ class DesktopCompanionController:
         if non_text_shell:
             if use_live_typer:
                 self.live_typer.reset()
+            self._last_inject_skip_reason = "unfocused_shell"
             with self._lock:
                 cb = self._unfocused_fallback_cb
             if cb is not None:
@@ -635,11 +654,28 @@ class DesktopCompanionController:
 
         if use_live_typer and self.config.live_type_enabled and self.live_typer.has_active_text:
             backspaces, insert_text = self.live_typer.plan_commit(final_text)
+            skip_reason = self.live_typer.last_commit_skipped_reason
+            if skip_reason:
+                self._last_inject_skip_reason = skip_reason
+                logger.info(
+                    "Live-type commit skipped (%s); preserved text in TranscriptHistory",
+                    skip_reason,
+                )
+                with self._lock:
+                    cb = self._unfocused_fallback_cb
+                if cb is not None:
+                    try:
+                        cb(final_text)
+                    except Exception:
+                        logger.debug("Live-type skip fallback callback failed", exc_info=True)
+                return False
+            self._last_inject_skip_reason = ""
             with self._inject_lock:
                 self._apply_live_replace_locked(backspaces, insert_text)
         else:
             if use_live_typer:
                 self.live_typer.reset()
+            self._last_inject_skip_reason = ""
             with self._inject_lock:
                 self.injector.inject_text(final_text)
         return True
@@ -721,6 +757,11 @@ class DesktopCompanionController:
                 if self._pending_yellow_plan is not None
                 else ""
             )
+            pending_id = (
+                self._pending_yellow_id
+                if self._pending_yellow_plan is not None
+                else ""
+            )
         active_source = active_capture or self.resolve_active_source()
 
         event = ControllerEvent(
@@ -734,6 +775,7 @@ class DesktopCompanionController:
             phone_transport=phone_transport,
             capture_mode=capture_mode,
             pending_confirm_label=pending_label,
+            pending_confirm_id=pending_id,
             live_caption=live_caption,
             audio_ducked=self.audio_duck.is_active,
             latest_transcript=self.get_latest_transcript_text(),
@@ -767,6 +809,11 @@ class DesktopCompanionController:
                 "capture_mode": self._capture_mode,
                 "pending_confirm_label": (
                     self._pending_yellow_plan.summary
+                    if self._pending_yellow_plan is not None
+                    else ""
+                ),
+                "pending_confirm_id": (
+                    self._pending_yellow_id
                     if self._pending_yellow_plan is not None
                     else ""
                 ),
@@ -1133,8 +1180,11 @@ class DesktopCompanionController:
                 self.config.glossary_enabled = bool(glossary_enabled)
                 self.glossary.enabled = bool(glossary_enabled)
             if domain_context_enabled is not None:
-                self.config.domain_context_enabled = bool(domain_context_enabled)
-                self.context_window.enabled = bool(domain_context_enabled)
+                enabled_dom = bool(domain_context_enabled)
+                self.config.domain_context_enabled = enabled_dom
+                self.context_window.enabled = enabled_dom
+                if not enabled_dom:
+                    self.context_window.clear()
             if user_keywords is not None:
                 self.config.user_keywords = self._sanitize_glossary_keywords(user_keywords)
             if user_aliases is not None:
@@ -1261,6 +1311,9 @@ class DesktopCompanionController:
     def _clear_pending_yellow_locked(self) -> None:
         self._pending_yellow_gen += 1
         self._pending_yellow_plan = None
+        self._pending_yellow_id = ""
+        self._pending_yellow_hwnd = 0
+        self._pending_yellow_origin = "pc"
         timer = self._pending_yellow_timer
         self._pending_yellow_timer = None
         if timer is not None:
@@ -1278,6 +1331,9 @@ class DesktopCompanionController:
                     and self._pending_yellow_plan is not None
                 ):
                     self._pending_yellow_plan = None
+                    self._pending_yellow_id = ""
+                    self._pending_yellow_hwnd = 0
+                    self._pending_yellow_origin = "pc"
                     self._pending_yellow_timer = None
                     expired = True
                     cur_state = self._state
@@ -1326,7 +1382,10 @@ class DesktopCompanionController:
         with self._lock:
             self._cancel_phone_finish_timer_locked()
             self._clear_pending_yellow_locked()
-            if self._active_capture_source == source or self._state != AppState.IDLE:
+            # Never clobber an active PC recording when a remote phone Agent command arrives.
+            if self._active_capture_source == source or (
+                source == "pc" and self._state != AppState.IDLE
+            ):
                 self._state = AppState.IDLE
                 self._active_capture_source = None
                 self._capture_mode = "dictation"
@@ -1360,17 +1419,30 @@ class DesktopCompanionController:
             }
 
         if plan.safety == AgentSafetyLevel.YELLOW:
+            target_hwnd = get_foreground_window_hwnd()
+            plan_id = uuid.uuid4().hex[:12]
             with self._lock:
                 self._pending_yellow_gen += 1
                 gen = self._pending_yellow_gen
                 self._pending_yellow_plan = plan
+                self._pending_yellow_id = plan_id
+                self._pending_yellow_hwnd = int(target_hwnd or 0)
+                self._pending_yellow_origin = str(source or "pc")
             self._schedule_pending_yellow_expiry(gen)
             msg = f"⚠️ Xác nhận bấm {plan.summary}?"
-            logger.info("Agent YELLOW confirm (%s): %r -> %s", source, text, plan.summary)
+            logger.info(
+                "Agent YELLOW confirm (%s, id=%s, hwnd=%s): %r -> %s",
+                source,
+                plan_id,
+                target_hwnd,
+                text,
+                plan.summary,
+            )
             self._emit(AppState.IDLE, message=msg)
             return {
                 "action": "agent_confirm",
                 "safety": "yellow",
+                "plan_id": plan_id,
                 "summary": plan.summary,
                 "tier": plan.tier,
                 "steps": [list(s.keys) for s in plan.steps],
@@ -1402,19 +1474,55 @@ class DesktopCompanionController:
             "raw_text": text,
         }
 
-    def confirm_pending_agent_action(self) -> dict[str, Any]:
-        """Execute a Yellow-tier Agent plan explicitly approved by the user."""
+    def confirm_pending_agent_action(
+        self, *, plan_id: str | None = None
+    ) -> dict[str, Any]:
+        """Execute a Yellow-tier Agent plan explicitly approved by the user.
+
+        Enforces both optional ``plan_id`` matching (preventing stale UI buttons
+        from approving a newer command) and target foreground ``hwnd`` matching
+        (preventing late confirmations from acting on a switched window).
+        """
         with self._lock:
             plan = self._pending_yellow_plan
-            self._clear_pending_yellow_locked()
+            pending_id = self._pending_yellow_id
+            pending_hwnd = self._pending_yellow_hwnd
+            origin_source = self._pending_yellow_origin or "pc"
             cur_state = self._state
-        if plan is None:
-            return {"action": "noop"}
-        self._run_agent_plan_steps(plan, source="pc", duration_s=0.0)
+            if plan is None:
+                return {"action": "noop"}
+            if plan_id is not None and str(plan_id).strip() and str(plan_id).strip() != pending_id:
+                return {"action": "agent_confirm_mismatch", "reason": "plan_id_mismatch"}
+            self._clear_pending_yellow_locked()
+
+        if pending_hwnd != 0:
+            cur_hwnd = int(get_foreground_window_hwnd() or 0)
+            if cur_hwnd != pending_hwnd:
+                logger.info(
+                    "Agent YELLOW aborted (id=%s): foreground hwnd changed %s -> %s",
+                    pending_id,
+                    pending_hwnd,
+                    cur_hwnd,
+                )
+                self._emit(
+                    cur_state,
+                    message="⚠️ Đã hủy xác nhận vì cửa sổ đích đã thay đổi",
+                )
+                return {
+                    "action": "agent_confirm_aborted",
+                    "reason": "window_switched",
+                }
+
+        self._run_agent_plan_steps(plan, source=origin_source, duration_s=0.0)
         summary_str = f"⚡ {plan.summary}"
         with self._lock:
             self._last_transcript = summary_str
-        logger.info("Agent YELLOW confirmed & executed: %s", plan.summary)
+        logger.info(
+            "Agent YELLOW confirmed & executed (origin=%s, id=%s): %s",
+            origin_source,
+            pending_id,
+            plan.summary,
+        )
         self._emit(
             cur_state,
             message=f"⚡ Đã bấm {plan.summary}",
@@ -1499,6 +1607,7 @@ class DesktopCompanionController:
                 ):
                     self._state = AppState.IDLE
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                     self._phone_recording_started_at = None
                     self._phone_finish_timer = None
                     self._idle_event.set()
@@ -1866,6 +1975,7 @@ class DesktopCompanionController:
             if self._active_capture_source == "phone":
                 self._state = AppState.IDLE
                 self._active_capture_source = None
+                self._capture_mode = "dictation"
                 self._phone_recording_started_at = None
                 self._idle_event.set()
             current_state = self._state
@@ -2033,6 +2143,7 @@ class DesktopCompanionController:
                 if self._active_capture_source != "pc":
                     self._state = AppState.ERROR
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                     self._phone_recording_started_at = None
                     self._last_error = err_msg
                     self._idle_event.set()
@@ -2046,6 +2157,7 @@ class DesktopCompanionController:
                 if self._active_capture_source != "pc":
                     self._state = AppState.IDLE
                     self._active_capture_source = None
+                    self._capture_mode = "dictation"
                     self._phone_recording_started_at = None
                     self._idle_event.set()
             self._emit(AppState.IDLE, message="")
@@ -2071,6 +2183,7 @@ class DesktopCompanionController:
             self._last_phone_abort_at = None
             self._state = AppState.RECORDING
             self._active_capture_source = "pc"
+            self._capture_mode = "dictation"
             self._last_error = ""
             self._idle_event.clear()
 
@@ -2431,6 +2544,8 @@ class DesktopCompanionController:
                 return
 
             dictation_prompt = self._effective_dictation_prompt()
+            t_pipe0 = time.perf_counter()
+            t_stt0 = time.perf_counter()
             try:
                 raw_text = self.stt_engine.transcribe(
                     wav_bytes,
@@ -2439,10 +2554,24 @@ class DesktopCompanionController:
                 )
             except TypeError:
                 raw_text = self.stt_engine.transcribe(wav_bytes, language=language)
+            stt_ms = (time.perf_counter() - t_stt0) * 1000.0
             glossed_text = self._apply_personal_glossary(raw_text)
             parsed = self._parser.parse(glossed_text)
 
             if parsed is None:
+                self.eval_logger.record(
+                    source=source,
+                    capture_mode="dictation",
+                    window_title=get_foreground_window_title()
+                    if self.config.eval_logging_enabled
+                    else "",
+                    decision="noop",
+                    raw_text=raw_text,
+                    after_glossary=glossed_text,
+                    stt_model=self.config.whisper_model,
+                    stt_elapsed_ms=stt_ms,
+                    total_ms=(time.perf_counter() - t_pipe0) * 1000.0,
+                )
                 with self._lock:
                     self._state = AppState.IDLE
                     self._active_capture_source = None
@@ -2457,6 +2586,20 @@ class DesktopCompanionController:
                     source=source, recording_seconds=duration_s
                 )
                 summary = f"[{parsed.command.value}]"
+                self.eval_logger.record(
+                    source=source,
+                    capture_mode="dictation",
+                    window_title=get_foreground_window_title()
+                    if self.config.eval_logging_enabled
+                    else "",
+                    decision=f"command:{parsed.command.value}",
+                    raw_text=raw_text,
+                    after_glossary=glossed_text,
+                    final_text=summary,
+                    stt_model=self.config.whisper_model,
+                    stt_elapsed_ms=stt_ms,
+                    total_ms=(time.perf_counter() - t_pipe0) * 1000.0,
+                )
                 logger.info(
                     "%s dictation action=command cmd=%s",
                     source.upper(),
@@ -2474,14 +2617,16 @@ class DesktopCompanionController:
             elif isinstance(parsed, DictationText):
                 window_title = (
                     get_foreground_window_title()
-                    if self.config.domain_context_enabled
+                    if (self.config.domain_context_enabled or self.config.eval_logging_enabled)
                     else ""
                 )
+                t_ai0 = time.perf_counter()
                 final_text, ai_edited = self._maybe_apply_tiny_ai(
                     parsed.text,
                     language=language,
                     window_title=window_title,
                 )
+                ai_ms = (time.perf_counter() - t_ai0) * 1000.0
                 injected_ok = self._safe_inject_dictation(
                     final_text,
                     source=source,
@@ -2495,6 +2640,23 @@ class DesktopCompanionController:
                     text=final_text,
                     recording_seconds=duration_s,
                     ai_edited=ai_edited,
+                )
+                self.eval_logger.record(
+                    source=source,
+                    capture_mode="dictation",
+                    window_title=window_title,
+                    decision="text" if injected_ok else f"skipped:{self._last_inject_skip_reason or 'unfocused'}",
+                    raw_text=raw_text,
+                    after_glossary=glossed_text,
+                    after_tiny_ai=final_text if ai_edited else "",
+                    final_text=final_text,
+                    stt_model=self.config.whisper_model,
+                    stt_elapsed_ms=stt_ms,
+                    tiny_ai_mode=self.config.tiny_ai_mode,
+                    tiny_ai_model=self.config.tiny_ai_model if self.config.tiny_ai_mode != "off" else "",
+                    tiny_ai_elapsed_ms=ai_ms if self.config.tiny_ai_mode != "off" else 0.0,
+                    tiny_ai_reject_reason=getattr(self.tiny_ai_editor, "last_reject_reason", ""),
+                    total_ms=(time.perf_counter() - t_pipe0) * 1000.0,
                 )
                 logger.info(
                     "%s dictation action=text chars=%d ai_edited=%s focused=%s",
@@ -2521,9 +2683,13 @@ class DesktopCompanionController:
             with self._lock:
                 self._state = AppState.ERROR
                 self._active_capture_source = None
+                self._capture_mode = "dictation"
                 self._last_error = str(exc)
             self._emit(AppState.ERROR, message="Lỗi xử lý giọng nói", error=str(exc))
         finally:
+            with self._lock:
+                if self._state != AppState.RECORDING:
+                    self._capture_mode = "dictation"
             self._idle_event.set()
 
     def inject_remote_text(
@@ -2605,20 +2771,24 @@ class DesktopCompanionController:
 
         window_title = (
             get_foreground_window_title()
-            if self.config.domain_context_enabled
+            if (self.config.domain_context_enabled or self.config.eval_logging_enabled)
             else ""
         )
+        t_remote0 = time.perf_counter()
+        t_ai0 = time.perf_counter()
         final_text, ai_edited = self._maybe_apply_tiny_ai(
             parsed.text,
             language=self.config.language,
             window_title=window_title,
         )
+        ai_ms = (time.perf_counter() - t_ai0) * 1000.0
         injected_ok = self._safe_inject_dictation(
             final_text,
             source="phone",
             window_title=window_title,
             use_live_typer=True,
         )
+        skip_reason = "" if injected_ok else self._last_inject_skip_reason
         if self.config.domain_context_enabled:
             self.context_window.record(final_text, window_title=window_title)
         self.usage_stats.record_utterance(
@@ -2626,6 +2796,22 @@ class DesktopCompanionController:
             text=final_text,
             recording_seconds=phone_duration_s,
             ai_edited=ai_edited,
+        )
+        self.eval_logger.record(
+            source="phone",
+            capture_mode="dictation",
+            window_title=window_title,
+            decision="text" if injected_ok else f"skipped:{skip_reason or 'unfocused'}",
+            raw_text=text,
+            after_glossary=glossed_remote,
+            after_tiny_ai=final_text if ai_edited else "",
+            final_text=final_text,
+            stt_model=f"phone:{self.phone_transport or 'remote'}",
+            tiny_ai_mode=self.config.tiny_ai_mode,
+            tiny_ai_model=self.config.tiny_ai_model if self.config.tiny_ai_mode != "off" else "",
+            tiny_ai_elapsed_ms=ai_ms if self.config.tiny_ai_mode != "off" else 0.0,
+            tiny_ai_reject_reason=getattr(self.tiny_ai_editor, "last_reject_reason", ""),
+            total_ms=(time.perf_counter() - t_remote0) * 1000.0,
         )
         logger.info(
             "Phone dictation (%s): action=text chars=%d ai_edited=%s focused=%s",
@@ -2644,13 +2830,17 @@ class DesktopCompanionController:
             current_state = self._state
         if self.is_phone_connected():
             self._phone_session.update_status("idle")
+        if injected_ok:
+            emit_msg = final_text
+        elif skip_reason == "window_switched":
+            emit_msg = "⚠️ Đã đổi cửa sổ — Đã lưu Lịch sử & chép Clipboard!"
+        elif skip_reason == "diff_too_large":
+            emit_msg = "⚠️ Thay đổi quá lớn — Đã lưu Lịch sử & chép Clipboard!"
+        else:
+            emit_msg = "⚠️ Chưa chọn ô gõ — Đã lưu Lịch sử & chép Clipboard!"
         self._emit(
             current_state,
-            message=(
-                final_text
-                if injected_ok
-                else "⚠️ Chưa chọn ô gõ — Đã lưu Lịch sử & chép Clipboard!"
-            ),
+            message=emit_msg,
             last_transcript=final_text,
         )
         res_payload: dict[str, Any] = {
@@ -2660,6 +2850,8 @@ class DesktopCompanionController:
         }
         if not injected_ok:
             res_payload["saved_fallback"] = True
+            if skip_reason:
+                res_payload["skip_reason"] = skip_reason
         return res_payload
 
     def inject_remote_command(self, command_name: str) -> dict[str, Any]:

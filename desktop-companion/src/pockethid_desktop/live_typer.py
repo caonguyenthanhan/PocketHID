@@ -89,6 +89,7 @@ class InPlaceLiveTyper:
         self._max_backspaces = max(0, int(max_backspaces))
         self._active_text: str = ""
         self._active_hwnd: int = 0
+        self.last_commit_skipped_reason: str = ""
 
     @property
     def active_text(self) -> str:
@@ -128,15 +129,17 @@ class InPlaceLiveTyper:
         cur_hwnd = self._resolve_hwnd(hwnd)
 
         with self._lock:
-            # Window-Switch Safety Guard: never backspace text in a new window.
+            # Window-Switch Safety Guard: never backspace or inject the rest of
+            # an utterance into a different window (or when focus is lost).
             if (
                 self._active_text
                 and self._active_hwnd != 0
-                and cur_hwnd != 0
                 and cur_hwnd != self._active_hwnd
             ):
                 self._active_text = ""
-                self._active_hwnd = cur_hwnd
+                self._active_hwnd = 0
+                self.last_commit_skipped_reason = "window_switched"
+                return 0, ""
 
             clean_new = collapsed.lstrip()
             if len(clean_new) > MAX_LIVE_PARTIAL_CHARS:
@@ -176,7 +179,6 @@ class InPlaceLiveTyper:
             window_switched = bool(
                 self._active_text
                 and self._active_hwnd != 0
-                and cur_hwnd != 0
                 and cur_hwnd != self._active_hwnd
             )
             if window_switched:
@@ -216,7 +218,6 @@ class InPlaceLiveTyper:
 
             if (
                 self._active_hwnd != 0
-                and cur_hwnd != 0
                 and cur_hwnd != self._active_hwnd
             ):
                 self._active_text = ""

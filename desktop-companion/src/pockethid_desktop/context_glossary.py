@@ -97,8 +97,8 @@ def strip_deprecated_default_aliases(
     for raw_k, raw_v in aliases.items():
         if not isinstance(raw_k, str) or not isinstance(raw_v, str):
             continue
-        k = raw_k.strip().lower()
-        v = raw_v.strip()
+        k = unicodedata.normalize("NFC", raw_k.strip()).lower()
+        v = unicodedata.normalize("NFC", raw_v.strip())
         if k in DEPRECATED_DEFAULT_ALIASES and v == DEPRECATED_DEFAULT_ALIASES[k]:
             removed.append(k)
             continue
@@ -248,11 +248,11 @@ class PersonalGlossary:
                 merged.update(DEFAULT_USER_ALIASES)
             merged.update(self._user_aliases)
 
-            # Longest phrase first so multi-word phrases beat single-word substrings
+            # Single-pass longest-first alternation prevents an earlier rule's
+            # replacement output from being re-matched by a later shorter rule.
             ordered = sorted(merged.items(), key=lambda kv: (-len(kv[0]), kv[0]))
             compiled: list[tuple[str, re.Pattern[str], str]] = []
             for src, dst in ordered:
-                # Allow flexible whitespace inside multi-word aliases
                 parts = [re.escape(tok) for tok in src.split()]
                 if not parts:
                     continue
@@ -262,7 +262,7 @@ class PersonalGlossary:
             self._compiled = compiled
 
     def apply(self, text: str) -> str:
-        """Apply glossary replacements to ``text`` safely in O(N) time."""
+        """Apply glossary replacements safely in a single non-re-entrant pass."""
         if not isinstance(text, str) or not text.strip():
             return text
         with self._lock:
@@ -270,22 +270,46 @@ class PersonalGlossary:
                 return text
             rules = list(self._compiled)
 
-        result = unicodedata.normalize("NFC", text)
+        nfc = unicodedata.normalize("NFC", text)
+        # Collect non-overlapping matches longest-first, leaving already-matched
+        # spans untouched so replacements never cascade into each other.
+        occupied: list[tuple[int, int]] = []
+        edits: list[tuple[int, int, str]] = []
+
+        def _overlaps(start: int, end: int) -> bool:
+            for s, e in occupied:
+                if start < e and end > s:
+                    return True
+            return False
+
         for key, pattern, replacement in rules:
             prev_guard = _ALIAS_PREV_GUARDS.get(key)
             next_guard = _ALIAS_NEXT_GUARDS.get(key)
-            if prev_guard is None and next_guard is None:
-                result = pattern.sub(replacement, result)
-            else:
-                def _guarded(match: re.Match[str], _s: str = result, _r: str = replacement, _pg=prev_guard, _ng=next_guard) -> str:
-                    if _pg and _prev_word_lower(_s, match.start()) in _pg:
-                        return match.group(0)
-                    if _ng and _next_word_lower(_s, match.end()) in _ng:
-                        return match.group(0)
-                    return _r
+            for match in pattern.finditer(nfc):
+                start, end = match.span()
+                if _overlaps(start, end):
+                    continue
+                if prev_guard and _prev_word_lower(nfc, start) in prev_guard:
+                    continue
+                if next_guard and _next_word_lower(nfc, end) in next_guard:
+                    continue
+                occupied.append((start, end))
+                edits.append((start, end, replacement))
 
-                result = pattern.sub(_guarded, result)
-        return result
+        if not edits:
+            return nfc
+        edits.sort(key=lambda item: item[0])
+        out_parts: list[str] = []
+        cursor = 0
+        for start, end, replacement in edits:
+            out_parts.append(nfc[cursor:start])
+            out_parts.append(replacement)
+            cursor = end
+        out_parts.append(nfc[cursor:])
+        return "".join(out_parts)
+
+
+MAX_WINDOW_TITLE_CHARS: int = 64
 
 
 class DomainContextWindow:
@@ -327,7 +351,7 @@ class DomainContextWindow:
         clean = " ".join(str(text).strip().split())
         if not clean:
             return
-        app_norm = " ".join(str(active_window or "").strip().split())[:64]
+        app_norm = " ".join(str(active_window or "").strip().split())[:MAX_WINDOW_TITLE_CHARS]
         now = self._clock()
         with self._lock:
             if app_norm and self._last_app_title and app_norm != self._last_app_title:
@@ -341,7 +365,7 @@ class DomainContextWindow:
 
     def get_recent_tail(self, *, active_window: str = "") -> str:
         """Return recent 1..3 utterances joined cleanly, or empty if expired/switched."""
-        app_norm = " ".join(str(active_window or "").strip().split())[:64]
+        app_norm = " ".join(str(active_window or "").strip().split())[:MAX_WINDOW_TITLE_CHARS]
         now = self._clock()
         with self._lock:
             if self._last_updated <= 0.0 or (now - self._last_updated) > self._ttl_seconds:
@@ -370,7 +394,7 @@ class DomainContextWindow:
             return ""
         resolved_win = window_title or active_window
         parts: list[str] = []
-        clean_win = " ".join(str(resolved_win or "").strip().split())[:56]
+        clean_win = " ".join(str(resolved_win or "").strip().split())[:MAX_WINDOW_TITLE_CHARS]
         if clean_win:
             parts.append(f"Ứng dụng: {clean_win}")
 

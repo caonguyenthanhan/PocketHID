@@ -214,6 +214,7 @@ def _serialize_controller_event(event: ControllerEvent) -> dict[str, Any]:
         "phone_transport": event.phone_transport,
         "capture_mode": event.capture_mode,
         "pending_confirm_label": event.pending_confirm_label,
+        "pending_confirm_id": event.pending_confirm_id,
         "live_caption": event.live_caption,
         "audio_ducked": event.audio_ducked,
         "latest_transcript": event.latest_transcript,
@@ -741,8 +742,24 @@ def create_service_app(
         }
 
     @app.post("/api/action/confirm-agent")
-    async def action_confirm_agent() -> dict[str, Any]:
-        res = controller.confirm_pending_agent_action()
+    async def action_confirm_agent(request: Request) -> dict[str, Any]:
+        plan_id: str | None = None
+        try:
+            raw_body = await request.body()
+            if raw_body:
+                parsed = json.loads(raw_body.decode("utf-8"))
+                if isinstance(parsed, dict) and parsed.get("plan_id") is not None:
+                    plan_id = str(parsed.get("plan_id"))
+        except Exception:
+            plan_id = None
+        try:
+            res = (
+                controller.confirm_pending_agent_action(plan_id=plan_id)
+                if plan_id is not None
+                else controller.confirm_pending_agent_action()
+            )
+        except TypeError:
+            res = controller.confirm_pending_agent_action()
         return {"ok": True, **res}
 
     @app.post("/api/action/dismiss-agent")

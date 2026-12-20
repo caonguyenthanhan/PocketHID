@@ -104,7 +104,7 @@ def _http_json(
 
 def test_inline_voice_punctuation_all_phrases_and_autocap() -> None:
     assert (
-        apply_inline_punctuation("hôm nay trời đẹp phẩy đi cà phê chấm xuống hàng nhớ mang áo mưa")
+        apply_inline_punctuation("hôm nay trời đẹp phẩy đi cà phê chấm xuống dòng nhớ mang áo mưa")
         == "hôm nay trời đẹp, đi cà phê.\nNhớ mang áo mưa"
     )
     assert (
@@ -162,7 +162,7 @@ def test_voice_command_parser_standalone_and_inline_toggle() -> None:
         assert res.command == VoiceCommand.ENTER
 
     # Inline punctuation inside full sentence returns DictationText
-    res_text = parser.parse("xin chào phẩy xuống hàng cảm ơn")
+    res_text = parser.parse("xin chào phẩy xuống dòng cảm ơn")
     assert isinstance(res_text, DictationText)
     assert res_text.text == "xin chào,\nCảm ơn "
 

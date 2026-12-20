@@ -110,8 +110,11 @@ _INLINE_NEW_PARAGRAPH_RE = re.compile(
     r"(?<!\w)(?:xuống\s+hai\s+dòng|đoạn\s+mới|new\s+paragraph)(?!\w)",
     re.IGNORECASE | re.UNICODE,
 )
+# Note: "xuống hàng" is intentionally excluded from inline punctuation because
+# it collides with normal Vietnamese prose (e.g. "xuống hàng ở cửa số ba").
+# It remains active as a standalone command in COMMAND_PHRASES and Agent mode.
 _INLINE_NEW_LINE_RE = re.compile(
-    r"(?<!\w)(?:xuống\s+dòng\s+mới|xuống\s+dòng|xuống\s+hàng(?!\s+h[oó][aá](?!\w))|new\s+line)(?!\w)",
+    r"(?<!\w)(?:xuống\s+dòng\s+mới|xuống\s+dòng|new\s+line)(?!\w)",
     re.IGNORECASE | re.UNICODE,
 )
 _INLINE_BULLET_RE = re.compile(
@@ -214,6 +217,16 @@ _AUTOCAP_RE = re.compile(
 )
 
 
+_NEGATION_BEFORE_INLINE_RE = re.compile(
+    r"(?<!\w)(?:đừng|không|chớ|tránh|đừng\s+có|đừng\s+bấm|không\s+được|không\s+nói|không\s+phải|don['’]?t|do\s+not|never)[ \t]+$",
+    re.IGNORECASE | re.UNICODE,
+)
+_QUOTED_UTTERANCE_RE = re.compile(
+    r"^\s*(?:[\"“'])(.+)(?:[\"”'])\s*[.!?…]*\s*$",
+    re.DOTALL,
+)
+
+
 def _prev_word_lower(text: str, pos: int) -> str:
     match = _PREV_WORD_RE.search(text[:pos])
     return match.group(1).lower() if match else ""
@@ -222,6 +235,33 @@ def _prev_word_lower(text: str, pos: int) -> str:
 def _next_word_lower(text: str, pos: int) -> str:
     match = _NEXT_WORD_RE.match(text[pos:])
     return match.group(1).lower() if match else ""
+
+
+def _is_inside_quotes(text: str, pos: int) -> bool:
+    """Return True if ``pos`` sits inside an unclosed pair of straight/curly quotes."""
+    before = text[:pos]
+    if before.count('"') % 2 == 1:
+        return True
+    if before.count("“") > before.count("”"):
+        return True
+    return False
+
+
+def _sub_inline_guarded(
+    pattern: re.Pattern[str], replacement: str, text: str
+) -> str:
+    """Replace inline command phrases unless preceded by negation or inside quotes."""
+
+    def _repl(match: re.Match[str]) -> str:
+        start = match.start()
+        if _is_inside_quotes(text, start):
+            return match.group(0)
+        prefix_window = text[max(0, start - 32) : start]
+        if _NEGATION_BEFORE_INLINE_RE.search(prefix_window):
+            return match.group(0)
+        return replacement
+
+    return pattern.sub(_repl, text)
 
 
 def apply_inline_punctuation(text: str) -> str:
@@ -247,22 +287,23 @@ def apply_inline_punctuation(text: str) -> str:
 
     s = nfc.replace("\r\n", "\n").replace("\r", "\n")
 
-    # Tier 1: Unambiguous multi-word phrases (longest/most specific first)
-    s = _INLINE_NEW_PARAGRAPH_RE.sub("\n\n", s)
-    s = _INLINE_NEW_LINE_RE.sub("\n", s)
-    s = _INLINE_BULLET_RE.sub(_SENTINEL_BULLET, s)
-    s = _INLINE_QUESTION_RE.sub("?", s)
-    s = _INLINE_EXCLAMATION_RE.sub("!", s)
-    s = _INLINE_SEMICOLON_RE.sub(";", s)
-    s = _INLINE_ELLIPSIS_RE.sub(_SENTINEL_ELLIPSIS, s)
+    # Tier 1: Unambiguous multi-word phrases (longest/most specific first),
+    # guarded against negation ("đừng xuống hàng") and quoted text.
+    s = _sub_inline_guarded(_INLINE_NEW_PARAGRAPH_RE, "\n\n", s)
+    s = _sub_inline_guarded(_INLINE_NEW_LINE_RE, "\n", s)
+    s = _sub_inline_guarded(_INLINE_BULLET_RE, _SENTINEL_BULLET, s)
+    s = _sub_inline_guarded(_INLINE_QUESTION_RE, "?", s)
+    s = _sub_inline_guarded(_INLINE_EXCLAMATION_RE, "!", s)
+    s = _sub_inline_guarded(_INLINE_SEMICOLON_RE, ";", s)
+    s = _sub_inline_guarded(_INLINE_ELLIPSIS_RE, _SENTINEL_ELLIPSIS, s)
     s = _INLINE_TIME_COLON_RE.sub(r"\1:\2", s)
-    s = _INLINE_COLON_RE.sub(":", s)
-    s = _INLINE_EXPLICIT_COMMA_RE.sub(",", s)
-    s = _INLINE_EXPLICIT_PERIOD_RE.sub(".", s)
-    s = _INLINE_OPEN_DQUOTE_RE.sub(_SENTINEL_OPEN_DQUOTE, s)
-    s = _INLINE_CLOSE_DQUOTE_RE.sub(_SENTINEL_CLOSE_DQUOTE, s)
-    s = _INLINE_OPEN_PAREN_RE.sub("(", s)
-    s = _INLINE_CLOSE_PAREN_RE.sub(")", s)
+    s = _sub_inline_guarded(_INLINE_COLON_RE, ":", s)
+    s = _sub_inline_guarded(_INLINE_EXPLICIT_COMMA_RE, ",", s)
+    s = _sub_inline_guarded(_INLINE_EXPLICIT_PERIOD_RE, ".", s)
+    s = _sub_inline_guarded(_INLINE_OPEN_DQUOTE_RE, _SENTINEL_OPEN_DQUOTE, s)
+    s = _sub_inline_guarded(_INLINE_CLOSE_DQUOTE_RE, _SENTINEL_CLOSE_DQUOTE, s)
+    s = _sub_inline_guarded(_INLINE_OPEN_PAREN_RE, "(", s)
+    s = _sub_inline_guarded(_INLINE_CLOSE_PAREN_RE, ")", s)
 
     # Tier 2: Short spoken punctuation with Vietnamese compound-word guards
     def _replace_short_comma(match: re.Match[str]) -> str:
@@ -413,7 +454,7 @@ class VoiceCommandParser:
         if not raw_text.strip():
             return None
 
-        if self.enable_commands:
+        if self.enable_commands and not _QUOTED_UTTERANCE_RE.match(raw_text):
             normalized = normalize_for_command(raw_text)
             matched_cmd = COMMAND_PHRASES.get(normalized)
             if matched_cmd is not None:
