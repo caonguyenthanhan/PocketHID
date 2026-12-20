@@ -394,11 +394,13 @@ def test_controller_phone_auto_switch_and_instant_toggle_wakeup(
     assert poll_out == [{"command": "start_voice", "language": "vi"}]
     assert wakeup_ms < 50.0, f"Expected < 50ms poll wakeup, got {wakeup_ms:.1f}ms"
 
-    # Live partial status from phone updates controller state & live-types directly at cursor
+    # Live partial status from phone updates Pill Live Caption; with default
+    # live_type_enabled=False (RC7), nothing is live-typed before final commit.
     controller.update_phone_status("listening", partial_text="Xin chào mọi người")
     assert controller.state == AppState.RECORDING
+    assert controller.config.live_type_enabled is False
     assert "Xin chào mọi người" in events[-1].message
-    assert injector.texts == ["Xin chào mọi người"]
+    assert injector.texts == []
 
     # Second toggle while listening sends finish_voice and transitions to TRANSCRIBING
     assert controller.toggle_recording() == "transcribing"

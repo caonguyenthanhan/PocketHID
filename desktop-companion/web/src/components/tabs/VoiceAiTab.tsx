@@ -158,11 +158,11 @@ const FEATURE_GUIDE_ROWS: Array<{
   whenToDisable: string;
 }> = [
   {
-    name: 'Live-Type (Chữ theo giọng nói)',
-    recommended: 'Nên BẬT',
-    recommendedTone: 'success',
+    name: 'Live-Type (Chữ theo giọng nói · Thử nghiệm)',
+    recommended: 'Mặc định TẮT',
+    recommendedTone: 'idle',
     whenToDisable:
-      'Khi gõ vào IDE/form dễ nhảy con trỏ. Lưu ý: chế độ thu âm thô khóa màn hình (PCM) cần đợi nói xong mới giải mã Whisper.',
+      'Chỉ nên thử trên ô nhập Win32 đơn giản (Notepad cũ). Ở Chrome/VS Code/Zalo hoặc khi dễ chạm con trỏ, hãy TẮT — Live Caption trên thanh nổi vẫn hiển thị chữ tạm và chèn bản chuẩn một lần an toàn.',
   },
   {
     name: 'Khẩu lệnh dấu câu',
@@ -401,8 +401,8 @@ export function VoiceAiTab({
               <Toggle
                 checked={liveType}
                 onChange={setLiveType}
-                label="Gõ trực tiếp theo lời nói (Live-Type)"
-                description="Hiển thị chữ tạm ngay khi đang nói và thay thế bằng bản chuẩn khi kết thúc."
+                label="Gõ trực tiếp theo lời nói (Live-Type · Thử nghiệm)"
+                description="Tạm tắt mặc định để tránh sửa nhầm khi di chuyển con trỏ. Chữ tạm vẫn hiển thị trên thanh nổi (Live Caption); bản chuẩn được chèn một lần khi kết thúc."
               />
               <Toggle
                 checked={voicePunctuation}

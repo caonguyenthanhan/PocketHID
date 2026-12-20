@@ -176,8 +176,20 @@ def test_lan_server_serves_static_iphone_pwa_and_authenticates_mouse_endpoint() 
 def test_controller_in_place_live_type_partial_commit_command_and_cancel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("pockethid_desktop.live_typer.get_foreground_window_hwnd", lambda: 4242)
+    buf_pos = [0]
     injector = _MouseRecordingInjector()
+    orig_replace = injector.replace_text
+
+    def _tracked_replace(backspaces: int, text: str) -> None:
+        orig_replace(backspaces, text)
+        buf_pos[0] = max(0, buf_pos[0] - backspaces) + len(text.encode("utf-16-le")) // 2
+
+    monkeypatch.setattr(injector, "replace_text", _tracked_replace)
+    monkeypatch.setattr("pockethid_desktop.app.get_foreground_window_hwnd", lambda: 4242)
+    monkeypatch.setattr(
+        "pockethid_desktop.app.get_foreground_region_token",
+        lambda: (4242, 4243, 4243, 100, 10 + buf_pos[0] * 8, 12 + buf_pos[0] * 8, buf_pos[0], buf_pos[0]),
+    )
     cfg = DesktopConfig(
         live_type_enabled=True,
         glossary_enabled=True,

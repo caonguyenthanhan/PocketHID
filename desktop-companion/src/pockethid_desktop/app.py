@@ -74,6 +74,7 @@ from pockethid_desktop.voice_commands import (
 from pockethid_desktop.win32_injector import TextInjector, VALID_MOUSE_ACTIONS
 from pockethid_desktop.win32_system import (
     get_foreground_focus_token,
+    get_foreground_region_token,
     get_foreground_window_hwnd,
     get_foreground_window_title,
     is_non_text_shell_window,
@@ -88,7 +89,7 @@ MAX_PHONE_AUDIO_STREAM_SECONDS: int = 120
 MIN_POLL_TIMEOUT_SECONDS: float = 1.0
 MAX_POLL_TIMEOUT_SECONDS: float = 25.0
 VALID_PHONE_STATES: frozenset[str] = frozenset(
-    {"idle", "listening", "processing", "error", "mic_busy"}
+    {"idle", "listening", "processing", "error", "mic_busy", "canceled"}
 )
 PHONE_MIC_BUSY_FALLBACK_WINDOW_SECONDS: float = 2.0
 PHONE_MIC_BUSY_TOAST: str = "📵 Mic ĐT đang bận cuộc gọi → Tự chuyển sang Mic PC"
@@ -516,7 +517,10 @@ class DesktopCompanionController:
             enabled=config.domain_context_enabled,
             clock=clock,
         )
-        self.live_typer: InPlaceLiveTyper = InPlaceLiveTyper()
+        self.live_typer: InPlaceLiveTyper = InPlaceLiveTyper(
+            get_region_token=self._read_default_region_token,
+            require_region_proof=True,
+        )
         self.usage_stats: UsageStatsTracker = usage_stats or UsageStatsTracker(
             stats_path=None,
             clock=clock,
@@ -531,6 +535,8 @@ class DesktopCompanionController:
         self.audio_duck.recover_stale_state()
         self._last_inject_skip_reason: str = ""
         self._stale_partial_guard: tuple[str, tuple[int, int, int, int], float] | None = None
+        self._stale_region_snapshot: dict[str, int | bool | None] | None = None
+        self._session_live_type_enabled: bool | None = None
         self._capture_target_token: tuple[int, int, int, int] | None = None
         self._capture_target_blocked_reason: str = ""
         self._session_seq: int = 0
@@ -546,6 +552,8 @@ class DesktopCompanionController:
         self._pending_phone_target_token: tuple[int, int, int, int] | None = None
         self._pending_phone_blocked_reason: str = ""
         self._pending_phone_stale_partial: tuple[str, tuple[int, int, int, int], float] | None = None
+        self._pending_phone_region_snapshot: dict[str, int | bool | None] | None = None
+        self._pending_phone_live_type_enabled: bool | None = None
         self._canceled_session_ids: deque[str] = deque(maxlen=128)
         self._completed_session_ids: deque[str] = deque(maxlen=128)
         self._legacy_phone_result_blocked: bool = False
@@ -648,6 +656,11 @@ class DesktopCompanionController:
             self._last_transcript = ""
         self._emit(current_state, message="Đã xóa lịch sử", last_transcript="")
 
+    @staticmethod
+    def _read_default_region_token() -> tuple[int, int, int, int, int, int, int, int]:
+        """Resolve foreground region token dynamically so tests can monkeypatch app-level symbol."""
+        return get_foreground_region_token()
+
     def _current_input_focus_token(self) -> tuple[int, int, int, int]:
         """Read current foreground ``(top_hwnd, focus_hwnd, caret_hwnd, caret_top)`` for dictation."""
         lt = self.live_typer
@@ -656,6 +669,12 @@ class DesktopCompanionController:
             and lt._get_focus_token is not get_foreground_focus_token
         ) or lt._get_hwnd is not get_foreground_window_hwnd:
             return lt._resolve_focus_token(None)
+        if (
+            lt._get_region_token is not None
+            and lt._get_region_token is not self._read_default_region_token
+        ):
+            reg = lt._resolve_region_token(None)
+            return (reg[0], reg[1], reg[2], reg[3])
         return self._capture_agent_focus_token()
 
     @staticmethod
@@ -683,6 +702,8 @@ class DesktopCompanionController:
         self._pending_phone_target_token = None
         self._pending_phone_blocked_reason = ""
         self._pending_phone_stale_partial = None
+        self._pending_phone_region_snapshot = None
+        self._pending_phone_live_type_enabled = None
 
     def _open_session_locked(self, source: str, external_id: str = "") -> str:
         """Allocate or adopt a recording session ID and supersede any stale pending phone session."""
@@ -749,6 +770,8 @@ class DesktopCompanionController:
                 self._active_session_ambiguous = False
         if self._active_capture_source != "pc" or source == "pc":
             self._stale_partial_guard = None
+            self._stale_region_snapshot = None
+            self._session_live_type_enabled = None
             self._capture_target_token = None
             self._capture_target_blocked_reason = ""
 
@@ -796,6 +819,7 @@ class DesktopCompanionController:
                 self._capture_target_blocked_reason = reason
             if self._pending_phone_stale_partial is not None:
                 self._pending_phone_stale_partial = None
+                self._pending_phone_region_snapshot = None
                 self._pending_phone_blocked_reason = reason
 
     @staticmethod
@@ -886,20 +910,130 @@ class DesktopCompanionController:
     def _begin_capture_target_binding(
         self, *, source: str = "pc", session_id: str = ""
     ) -> str:
-        """Open a fresh session identity and latch its foreground input target token."""
+        """Open a fresh session identity, snapshot Live-Type setting, and latch focus target."""
         self.live_typer.reset()
         tok = self._current_input_focus_token()
         with self._lock:
             sid = self._open_session_locked(source, external_id=session_id)
             self._stale_partial_guard = None
+            self._stale_region_snapshot = None
+            self._session_live_type_enabled = bool(self.config.live_type_enabled)
             self._capture_target_token = tok
             self._capture_target_blocked_reason = "target_unknown" if tok[0] == 0 else ""
             return sid
 
     def _clear_capture_target_binding(self) -> None:
         self._stale_partial_guard = None
+        self._stale_region_snapshot = None
+        self._session_live_type_enabled = None
         self._capture_target_token = None
         self._capture_target_blocked_reason = ""
+
+    def _consume_target_state_with_meta(
+        self,
+        *,
+        source: str,
+        session_id: str = "",
+        use_live_typer: bool = False,
+        manual: bool = False,
+    ) -> tuple[
+        bool,
+        str,
+        tuple[str, tuple[int, int, int, int], float] | None,
+        bool,
+        dict[str, int | bool | None] | None,
+    ]:
+        """Validate session target binding atomically and return snapshotted Live-Type metadata."""
+        if manual:
+            if is_non_text_shell_window():
+                return False, "unfocused_shell", None, False, None
+            return True, "", None, False, None
+
+        sid = str(session_id or "").strip()
+        with self._lock:
+            # Never consume tokens or mark completed if session became stale/canceled/unregistered mid-AI.
+            if sid:
+                if sid in self._completed_session_ids:
+                    return False, "duplicate_session", None, False, None
+                if sid in self._canceled_session_ids:
+                    return False, "session_canceled", None, False, None
+                if self._active_session_id:
+                    if sid != self._active_session_id:
+                        return False, "stale_session", None, False, None
+                elif self._pending_phone_session_id and source == "phone":
+                    if sid != self._pending_phone_session_id:
+                        return False, "stale_session", None, False, None
+                else:
+                    return False, "unregistered_session", None, False, None
+            elif source == "phone":
+                if self._legacy_phone_result_blocked:
+                    return False, "session_canceled", None, False, None
+                if self._active_capture_source == "pc":
+                    return False, "stale_session", None, False, None
+                if self._active_session_id and self._active_session_is_tagged:
+                    return False, "missing_session_id", None, False, None
+                if self._active_session_ambiguous:
+                    return False, "ambiguous_session", None, False, None
+                if not self._active_session_id and self._pending_phone_session_id:
+                    if self._pending_phone_session_is_tagged:
+                        return False, "missing_session_id", None, False, None
+                    if self._pending_phone_ambiguous:
+                        return False, "ambiguous_session", None, False, None
+            use_pending = (
+                source == "phone"
+                and not self._active_session_id
+                and bool(self._pending_phone_session_id)
+            )
+            if source == "phone" and not use_pending and self._active_capture_source == "pc":
+                return False, "stale_session", None, False, None
+            if use_pending:
+                bound_token = self._pending_phone_target_token
+                latched_reason = self._pending_phone_blocked_reason
+                stale_guard = self._pending_phone_stale_partial
+                stale_region = self._pending_phone_region_snapshot
+                session_live_type = (
+                    self._pending_phone_live_type_enabled
+                    if self._pending_phone_live_type_enabled is not None
+                    else bool(self.config.live_type_enabled)
+                )
+                consumed_sid = self._pending_phone_session_id
+                self._clear_pending_phone_locked()
+            else:
+                bound_token = self._capture_target_token
+                latched_reason = self._capture_target_blocked_reason
+                stale_guard = self._stale_partial_guard
+                stale_region = self._stale_region_snapshot
+                session_live_type = (
+                    self._session_live_type_enabled
+                    if self._session_live_type_enabled is not None
+                    else bool(self.config.live_type_enabled)
+                )
+                consumed_sid = sid or self._active_session_id
+                self._capture_target_token = None
+                self._capture_target_blocked_reason = ""
+                self._stale_partial_guard = None
+                self._stale_region_snapshot = None
+                self._session_live_type_enabled = None
+                if not sid or sid == self._active_session_id:
+                    self._active_session_id = ""
+                    self._active_session_is_tagged = False
+                    self._active_session_ambiguous = False
+                    self._awaiting_phone_session = False
+            if consumed_sid:
+                self._mark_session_completed_locked(consumed_sid)
+
+        if is_non_text_shell_window():
+            return False, "unfocused_shell", None, session_live_type, None
+        if latched_reason:
+            return False, latched_reason, None, session_live_type, None
+        if use_live_typer and self.live_typer.session_blocked_reason:
+            return False, self.live_typer.session_blocked_reason, None, session_live_type, None
+        if bound_token is not None:
+            cur_tok = self._current_input_focus_token()
+            drift = self._target_drift_reason(bound_token, cur_tok)
+            if drift:
+                return False, drift, None, session_live_type, None
+        return True, "", stale_guard, session_live_type, stale_region
 
     def _consume_target_state_for_result(
         self,
@@ -914,82 +1048,13 @@ class DesktopCompanionController:
         tuple[str, tuple[int, int, int, int], float] | None,
     ]:
         """Validate session target binding atomically before any text/command side effect."""
-        if manual:
-            if is_non_text_shell_window():
-                return False, "unfocused_shell", None
-            return True, "", None
-
-        sid = str(session_id or "").strip()
-        with self._lock:
-            # Never consume tokens or mark completed if session became stale/canceled/unregistered mid-AI.
-            if sid:
-                if sid in self._completed_session_ids:
-                    return False, "duplicate_session", None
-                if sid in self._canceled_session_ids:
-                    return False, "session_canceled", None
-                if self._active_session_id:
-                    if sid != self._active_session_id:
-                        return False, "stale_session", None
-                elif self._pending_phone_session_id and source == "phone":
-                    if sid != self._pending_phone_session_id:
-                        return False, "stale_session", None
-                else:
-                    return False, "unregistered_session", None
-            elif source == "phone":
-                if self._legacy_phone_result_blocked:
-                    return False, "session_canceled", None
-                if self._active_capture_source == "pc":
-                    return False, "stale_session", None
-                if self._active_session_id and self._active_session_is_tagged:
-                    return False, "missing_session_id", None
-                if self._active_session_ambiguous:
-                    return False, "ambiguous_session", None
-                if not self._active_session_id and self._pending_phone_session_id:
-                    if self._pending_phone_session_is_tagged:
-                        return False, "missing_session_id", None
-                    if self._pending_phone_ambiguous:
-                        return False, "ambiguous_session", None
-            use_pending = (
-                source == "phone"
-                and not self._active_session_id
-                and bool(self._pending_phone_session_id)
-            )
-            if source == "phone" and not use_pending and self._active_capture_source == "pc":
-                return False, "stale_session", None
-            if use_pending:
-                bound_token = self._pending_phone_target_token
-                latched_reason = self._pending_phone_blocked_reason
-                stale_guard = self._pending_phone_stale_partial
-                consumed_sid = self._pending_phone_session_id
-                self._clear_pending_phone_locked()
-            else:
-                bound_token = self._capture_target_token
-                latched_reason = self._capture_target_blocked_reason
-                stale_guard = self._stale_partial_guard
-                consumed_sid = sid or self._active_session_id
-                self._capture_target_token = None
-                self._capture_target_blocked_reason = ""
-                self._stale_partial_guard = None
-                if not sid or sid == self._active_session_id:
-                    self._active_session_id = ""
-                    self._active_session_is_tagged = False
-                    self._active_session_ambiguous = False
-                    self._awaiting_phone_session = False
-            if consumed_sid:
-                self._mark_session_completed_locked(consumed_sid)
-
-        if is_non_text_shell_window():
-            return False, "unfocused_shell", None
-        if latched_reason:
-            return False, latched_reason, None
-        if use_live_typer and self.live_typer.session_blocked_reason:
-            return False, self.live_typer.session_blocked_reason, None
-        if bound_token is not None:
-            cur_tok = self._current_input_focus_token()
-            drift = self._target_drift_reason(bound_token, cur_tok)
-            if drift:
-                return False, drift, None
-        return True, "", stale_guard
+        allowed, block_reason, stale_guard, _live_on, _reg = self._consume_target_state_with_meta(
+            source=source,
+            session_id=session_id,
+            use_live_typer=use_live_typer,
+            manual=manual,
+        )
+        return allowed, block_reason, stale_guard
 
     def _safe_inject_dictation(
         self,
@@ -1014,7 +1079,13 @@ class DesktopCompanionController:
             unfocused_fallback=non_text_shell,
         )
 
-        allowed, block_reason, stale_guard = self._consume_target_state_for_result(
+        (
+            allowed,
+            block_reason,
+            stale_guard,
+            session_live_type,
+            stale_region,
+        ) = self._consume_target_state_with_meta(
             source=source,
             session_id=session_id,
             use_live_typer=use_live_typer and not manual,
@@ -1047,7 +1118,9 @@ class DesktopCompanionController:
                 self.injector.inject_text(final_text)
             return True
 
-        if use_live_typer and self.config.live_type_enabled and self.live_typer.has_active_text:
+        effective_live = bool(use_live_typer and session_live_type)
+
+        if effective_live and self.live_typer.has_active_text:
             backspaces, insert_text = self.live_typer.plan_commit(final_text)
             skip_reason = self.live_typer.last_commit_skipped_reason
             if skip_reason:
@@ -1057,13 +1130,20 @@ class DesktopCompanionController:
                 self._apply_live_replace_locked(backspaces, insert_text)
             return True
 
-        if use_live_typer and self.config.live_type_enabled and stale_guard is not None:
+        if effective_live and stale_guard is not None:
             stale_text, stale_tok, _stale_ts = stale_guard
             if stale_text:
                 cur_tok = self._current_input_focus_token()
                 drift = self._target_drift_reason(stale_tok, cur_tok)
                 if drift:
                     return _skip_with_fallback(drift)
+                if stale_region and stale_region.get("has_region"):
+                    cur_reg = self.live_typer._resolve_region_token(None)
+                    reg_drift = InPlaceLiveTyper.region_drift_reason_for_snapshot(
+                        stale_region, cur_reg, active_text=stale_text
+                    )
+                    if reg_drift:
+                        return _skip_with_fallback(reg_drift)
                 backspaces, insert_text = compute_lcp_diff(stale_text, final_text)
                 if backspaces > self.live_typer._max_backspaces:
                     return _skip_with_fallback("diff_too_large")
@@ -1406,18 +1486,30 @@ class DesktopCompanionController:
     def set_live_type_enabled(
         self, enabled: bool, *, persist: bool = True
     ) -> None:
-        """Toggle true In-Place Live-Type streaming directly at the active cursor."""
+        """Toggle experimental In-Place Live-Type starting from the next recording session."""
         value = bool(enabled)
         with self._lock:
             self.config.live_type_enabled = value
             current_state = self._state
-        if not value:
+            session_active = (
+                self._state in (AppState.RECORDING, AppState.TRANSCRIBING)
+                or bool(self._active_session_id)
+                or bool(self._pending_phone_session_id)
+                or self.live_typer.has_active_text
+            )
+        if not value and not session_active:
             self.live_typer.reset()
         if persist:
             save_config(self.config, config_path=self.config_path)
         self._emit(
             current_state,
-            message="Gõ trực tiếp tại con trỏ: BẬT" if value else "Gõ trực tiếp tại con trỏ: TẮT",
+            message="Gõ trực tiếp tại con trỏ: BẬT (áp dụng phiên tiếp theo)"
+            if value and session_active
+            else ("Gõ trực tiếp tại con trỏ: BẬT" if value else (
+                "Gõ trực tiếp tại con trỏ: TẮT (áp dụng phiên tiếp theo)"
+                if session_active
+                else "Gõ trực tiếp tại con trỏ: TẮT"
+            )),
         )
 
     def _apply_live_replace_locked(self, backspaces: int, text: str) -> None:
@@ -2791,7 +2883,7 @@ class DesktopCompanionController:
 
         sid_early = str(session_id or "").strip()
         normalized_state = str(state or "").strip().lower()
-        if normalized_state not in ("listening", "processing", "idle", "error", "mic_busy"):
+        if normalized_state not in ("listening", "processing", "idle", "error", "mic_busy", "canceled"):
             # Let PhoneBridgeSession validate/raise for invalid state strings.
             self._phone_session.update_status(state, partial_text=partial_text, error=error)
 
@@ -2874,7 +2966,7 @@ class DesktopCompanionController:
                             "phone_connected": self.is_phone_connected(),
                         }
                     if (
-                        normalized_state in ("processing", "error", "idle")
+                        normalized_state in ("processing", "error", "idle", "canceled")
                         and not self._active_session_id
                         and self._pending_phone_session_id
                         and self._pending_phone_session_is_tagged
@@ -2916,7 +3008,7 @@ class DesktopCompanionController:
                             "reason": "stale_session",
                             "phone_connected": self.is_phone_connected(),
                         }
-            if sid_early and normalized_state in ("processing", "error", "idle"):
+            if sid_early and normalized_state in ("processing", "error", "idle", "canceled"):
                 stale_reason = self._validate_incoming_session(sid_early, source="phone")
                 if stale_reason:
                     return {
@@ -3031,14 +3123,20 @@ class DesktopCompanionController:
                         self._phone_recording_started_at = self._clock()
                     self._last_error = ""
                     self._idle_event.clear()
+            if is_fresh_session:
+                self._begin_capture_target_binding(source="phone", session_id=sid)
+            with self._lock:
+                session_live = (
+                    self._session_live_type_enabled
+                    if self._session_live_type_enabled is not None
+                    else bool(self.config.live_type_enabled)
+                )
                 live_allowed = (
-                    self.config.live_type_enabled
+                    session_live
                     and self._capture_mode == "dictation"
                     and self._active_capture_source != "pc"
                     and not self._phone_audio_active
                 )
-            if is_fresh_session:
-                self._begin_capture_target_binding(source="phone", session_id=sid)
             clean_partial = partial_text.strip()
             if (
                 clean_partial
@@ -3061,6 +3159,7 @@ class DesktopCompanionController:
                         try:
                             with self._inject_lock:
                                 self._apply_live_replace_locked(backspaces, insert_text)
+                                self.live_typer.record_post_inject()
                         except Exception:
                             logger.debug("Live-type partial injection ignored error", exc_info=True)
             msg = f"ĐT: {clean_partial}" if clean_partial else "⏹ ĐT đang nghe..."
@@ -3132,6 +3231,54 @@ class DesktopCompanionController:
                 self.live_typer.reset()
             self._release_phone_audio_duck()
             self._emit(AppState.ERROR, message="Lỗi Mic ĐT", error=err_msg)
+        elif phone_state == "canceled":
+            sid = str(session_id or "").strip()
+            with self._lock:
+                if sid and (
+                    sid in self._canceled_session_ids
+                    or sid in self._completed_session_ids
+                ):
+                    return {
+                        "state": "ignored_stale",
+                        "stale_session": True,
+                        "reason": "session_canceled"
+                        if sid in self._canceled_session_ids
+                        else "duplicate_session",
+                        "phone_connected": self.is_phone_connected(),
+                    }
+                pc_active = self._active_capture_source == "pc"
+                if not pc_active:
+                    if sid:
+                        if sid not in self._canceled_session_ids:
+                            self._canceled_session_ids.append(sid)
+                        if sid == self._pending_phone_session_id:
+                            self._clear_pending_phone_locked()
+                        if sid == self._active_session_id:
+                            self._active_session_id = ""
+                            self._active_session_is_tagged = False
+                            self._active_session_ambiguous = False
+                            self._awaiting_phone_session = False
+                    else:
+                        self._invalidate_session_locked(source="phone")
+                    self._capture_target_token = None
+                    self._capture_target_blocked_reason = ""
+                    self._stale_partial_guard = None
+                    self._stale_region_snapshot = None
+                    self._session_live_type_enabled = None
+                    self._cancel_phone_finish_timer_locked()
+                    self._phone_audio_active = False
+                    self._phone_audio_chunks = []
+                    self._phone_audio_samples = 0
+                    self._state = AppState.IDLE
+                    self._active_capture_source = None
+                    self._capture_mode = "dictation"
+                    self._phone_recording_started_at = None
+                    self._idle_event.set()
+            if not pc_active:
+                # Never emit Backspace on remote cancel — editor text ownership may have drifted.
+                self.live_typer.reset()
+            self._release_phone_audio_duck()
+            self._emit(AppState.IDLE, message="Đã hủy ghi âm")
         else:
             sid = str(session_id or "").strip()
             with self._lock:
@@ -3163,6 +3310,11 @@ class DesktopCompanionController:
                         if self.live_typer.has_active_text
                         else self._stale_partial_guard
                     )
+                    stale_region = (
+                        self.live_typer.active_region_snapshot
+                        if self.live_typer.has_active_text
+                        else self._stale_region_snapshot
+                    )
                     if self._active_capture_source == "phone" or self._active_session_id:
                         self._pending_phone_session_id = self._active_session_id or sid
                         self._pending_phone_session_is_tagged = self._active_session_is_tagged
@@ -3170,15 +3322,21 @@ class DesktopCompanionController:
                         self._pending_phone_target_token = self._capture_target_token
                         self._pending_phone_blocked_reason = blocked
                         self._pending_phone_stale_partial = stale_partial
+                        self._pending_phone_region_snapshot = stale_region
+                        self._pending_phone_live_type_enabled = self._session_live_type_enabled
                         self._active_session_id = ""
                         self._active_session_is_tagged = False
                         self._active_session_ambiguous = False
                     elif blocked or stale_partial:
                         self._pending_phone_blocked_reason = blocked
                         self._pending_phone_stale_partial = stale_partial
+                        self._pending_phone_region_snapshot = stale_region
+                        self._pending_phone_live_type_enabled = self._session_live_type_enabled
                     self._capture_target_token = None
                     self._capture_target_blocked_reason = ""
                     self._stale_partial_guard = None
+                    self._stale_region_snapshot = None
+                    self._session_live_type_enabled = None
                     self._cancel_phone_finish_timer_locked()
                     self._state = AppState.IDLE
                     self._active_capture_source = None

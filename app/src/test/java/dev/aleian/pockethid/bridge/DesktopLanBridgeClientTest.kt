@@ -543,4 +543,71 @@ class DesktopLanBridgeClientTest {
         }
         return out.toString(Charsets.UTF_8.name()).removeSuffix("\r\n\r\n")
     }
+
+    @Test
+    fun `rc7 p0-06 mid-write IOException marks transportSent true and blocks HID fallback`() {
+        val result = DesktopLanBridgeClient.executePostWithCustomWriterForTest(
+            openStream = {
+                object : java.io.OutputStream() {
+                    override fun write(b: Int) {
+                        throw java.io.IOException("Broken pipe mid-write")
+                    }
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        throw java.io.IOException("Broken pipe mid-write")
+                    }
+                }
+            },
+            payloadBytes = "{\"text\":\"test\"}".toByteArray(Charsets.UTF_8)
+        )
+        assertTrue(result is BridgeResult.Failure)
+        val failure = result as BridgeResult.Failure
+        assertTrue(failure.transportSent)
+        assertFalse(failure.canFallbackToHid)
+    }
+
+    @Test
+    fun `rc7 p0-06 mid-flush SocketTimeoutException marks transportSent true and blocks HID fallback`() {
+        val result = DesktopLanBridgeClient.executePostWithCustomWriterForTest(
+            openStream = {
+                object : java.io.OutputStream() {
+                    override fun write(b: Int) {}
+                    override fun write(b: ByteArray, off: Int, len: Int) {}
+                    override fun flush() {
+                        throw java.net.SocketTimeoutException("Timed out during flush")
+                    }
+                }
+            },
+            payloadBytes = "{\"text\":\"test\"}".toByteArray(Charsets.UTF_8)
+        )
+        assertTrue(result is BridgeResult.Failure)
+        val failure = result as BridgeResult.Failure
+        assertTrue(failure.transportSent)
+        assertFalse(failure.canFallbackToHid)
+    }
+
+    @Test
+    fun `rc7 p0-06 ConnectException before write leaves transportSent false and allows HID fallback`() {
+        val result = DesktopLanBridgeClient.executePostWithCustomWriterForTest(
+            openStream = {
+                throw java.net.ConnectException("Connection refused before write")
+            },
+            payloadBytes = "{\"text\":\"test\"}".toByteArray(Charsets.UTF_8)
+        )
+        assertTrue(result is BridgeResult.Failure)
+        val failure = result as BridgeResult.Failure
+        assertFalse(failure.transportSent)
+        assertTrue(failure.canFallbackToHid)
+    }
+
+    @Test
+    fun `rc7 canceled phone status payload preserves explicit canceled state and session id`() {
+        val payload = DesktopLanBridgeClient.buildPhoneStatusPayload(
+            state = "canceled",
+            sessionId = "lan-99"
+        )
+        val parsed = DesktopLanBridgeClient.parseFlatJsonObject(payload)
+        assertNotNull(parsed)
+        assertEquals("canceled", parsed!!["state"])
+        assertEquals("lan-99", parsed["session_id"])
+    }
 }

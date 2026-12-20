@@ -648,12 +648,11 @@ object DesktopLanBridgeClient {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.setRequestProperty("Content-Length", payloadBytes.size.toString())
-                conn.outputStream.use { out ->
-                    out.write(payloadBytes)
-                    out.flush()
+                writeRequestBody(conn.outputStream, payloadBytes) {
                     requestSent = true
                 }
             } else {
+                conn.connect()
                 requestSent = true
             }
 
@@ -699,6 +698,42 @@ object DesktopLanBridgeClient {
         } finally {
             cancelHandle?.dispose()
             connection?.disconnect()
+        }
+    }
+
+    internal fun writeRequestBody(
+        outputStream: java.io.OutputStream,
+        payloadBytes: ByteArray,
+        onBeforeWrite: () -> Unit
+    ) {
+        outputStream.use { out ->
+            // Mark request as potentially transmitted before any byte is written so
+            // mid-write or mid-flush failures never falsely trigger HID fallback.
+            onBeforeWrite()
+            out.write(payloadBytes)
+            out.flush()
+        }
+    }
+
+    internal fun executePostWithCustomWriterForTest(
+        openStream: () -> java.io.OutputStream,
+        payloadBytes: ByteArray
+    ): BridgeResult {
+        var requestSent = false
+        return try {
+            writeRequestBody(openStream(), payloadBytes) {
+                requestSent = true
+            }
+            BridgeResult.Success("OK")
+        } catch (_: SocketTimeoutException) {
+            BridgeResult.Failure("Connection timed out", transportSent = requestSent)
+        } catch (_: ConnectException) {
+            BridgeResult.Failure("Connection refused", transportSent = false)
+        } catch (e: Exception) {
+            BridgeResult.Failure(
+                reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
+                transportSent = requestSent
+            )
         }
     }
 

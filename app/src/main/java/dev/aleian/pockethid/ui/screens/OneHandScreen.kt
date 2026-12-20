@@ -502,7 +502,7 @@ fun OneHandScreen(
                             host = host,
                             port = port,
                             token = token,
-                            state = "idle",
+                            state = "canceled",
                             sessionId = sid
                         )
                     }
@@ -1733,14 +1733,14 @@ fun OneHandScreen(
                                     voiceController.cancel()
                                     if (sid.isNotBlank()) {
                                         if (BluetoothVoiceBridge.isConnected) {
-                                            scope.launch { BluetoothVoiceBridge.sendStatus("idle", sessionId = sid) }
+                                            scope.launch { BluetoothVoiceBridge.sendStatus("canceled", sessionId = sid) }
                                         } else if (isLanBridgeReady) {
                                             scope.launch {
                                                 DesktopLanBridgeClient.reportPhoneStatus(
                                                     host = settings.desktopBridgeHost,
                                                     port = settings.desktopBridgePort,
                                                     token = settings.desktopBridgeToken,
-                                                    state = "idle",
+                                                    state = "canceled",
                                                     sessionId = sid
                                                 )
                                             }

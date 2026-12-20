@@ -371,6 +371,109 @@ def get_foreground_focus_token() -> tuple[int, int, int, int]:
         return (0, 0, 0, 0)
 
 
+_GWL_STYLE: int = -16
+_ES_PASSWORD: int = 0x0020
+_EM_GETSEL: int = 0x00B0
+_SMTO_ABORTIFHUNG: int = 0x0002
+
+
+def _is_non_password_win32_edit(user32: Any, hwnd: int) -> bool:
+    """Return True only for classic non-password Win32 Edit/RichEdit controls."""
+    if not hwnd:
+        return False
+    try:
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+        user32.GetClassNameW.restype = ctypes.c_int
+        copied = int(user32.GetClassNameW(hwnd, buf, 64))
+        if copied <= 0:
+            return False
+        cls_lower = buf.value.strip().lower()
+        if cls_lower != "edit" and not cls_lower.startswith("richedit"):
+            return False
+        user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+        user32.GetWindowLongW.restype = ctypes.c_long
+        style = int(user32.GetWindowLongW(hwnd, _GWL_STYLE))
+        return (style & _ES_PASSWORD) == 0
+    except Exception:
+        return False
+
+
+def get_foreground_region_token() -> tuple[int, int, int, int, int, int, int, int]:
+    """Return ``(top_hwnd, focus_hwnd, caret_hwnd, caret_top, caret_left, caret_right, sel_start, sel_end)``.
+
+    Extends ``get_foreground_focus_token()`` with horizontal caret coordinates
+    (``rcCaret.left``, ``rcCaret.right``) and integer-only ``EM_GETSEL`` offsets
+    on classic non-password Win32 ``Edit``/``RichEdit`` controls (never reads text).
+    When exact selection offsets cannot be verified (e.g. Chromium/Electron/custom
+    editors), ``sel_start`` and ``sel_end`` are ``-1`` so experimental Live-Type
+    fails closed instead of emitting unsafe Backspaces.
+    """
+    if sys.platform != "win32":
+        return (0, 0, 0, 0, 0, 0, -1, -1)
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.argtypes = ()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return (0, 0, 0, 0, 0, 0, -1, -1)
+        user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        tid = user32.GetWindowThreadProcessId(hwnd, None)
+        if not tid:
+            return (int(hwnd), 0, 0, 0, 0, 0, -1, -1)
+        info = _GuiThreadInfo()
+        info.cbSize = ctypes.sizeof(_GuiThreadInfo)
+        user32.GetGUIThreadInfo.argtypes = (wintypes.DWORD, ctypes.POINTER(_GuiThreadInfo))
+        user32.GetGUIThreadInfo.restype = wintypes.BOOL
+        if not user32.GetGUIThreadInfo(tid, ctypes.byref(info)):
+            return (int(hwnd), 0, 0, 0, 0, 0, -1, -1)
+        focus_hwnd = int(info.hwndFocus or 0)
+        caret_hwnd = int(info.hwndCaret or 0)
+        sel_start = -1
+        sel_end = -1
+        if focus_hwnd and _is_non_password_win32_edit(user32, focus_hwnd):
+            start_val = wintypes.DWORD(0)
+            end_val = wintypes.DWORD(0)
+            result = ctypes.c_size_t(0)
+            user32.SendMessageTimeoutW.argtypes = (
+                wintypes.HWND,
+                wintypes.UINT,
+                wintypes.WPARAM,
+                wintypes.LPARAM,
+                wintypes.UINT,
+                wintypes.UINT,
+                ctypes.POINTER(ctypes.c_size_t),
+            )
+            user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+            ok = user32.SendMessageTimeoutW(
+                focus_hwnd,
+                _EM_GETSEL,
+                ctypes.addressof(start_val),
+                ctypes.addressof(end_val),
+                _SMTO_ABORTIFHUNG,
+                50,
+                ctypes.byref(result),
+            )
+            if ok:
+                sel_start = int(start_val.value)
+                sel_end = int(end_val.value)
+        return (
+            int(hwnd),
+            focus_hwnd,
+            caret_hwnd,
+            int(info.rcCaret.top),
+            int(info.rcCaret.left),
+            int(info.rcCaret.right),
+            sel_start,
+            sel_end,
+        )
+    except Exception:
+        logger.debug("Failed to read foreground region token", exc_info=True)
+        return (0, 0, 0, 0, 0, 0, -1, -1)
+
+
 def get_foreground_window_title(max_chars: int = 64) -> str:
     """Return the title of the current active foreground window (local-only, 0 MB).
 

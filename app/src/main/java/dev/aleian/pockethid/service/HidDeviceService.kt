@@ -599,7 +599,7 @@ class HidDeviceService : Service() {
                     cancelContinuousRestart()
                     isTier1SessionActive = false
                     voiceController.cancel()
-                    BluetoothVoiceBridge.sendStatus("idle", sessionId = sid)
+                    BluetoothVoiceBridge.sendStatus("canceled", sessionId = sid)
                     updateNotification(
                         lastStatusNotificationText.ifBlank {
                             PocketStrings.notifReady(SettingsRepository.settings.value.language)
@@ -629,7 +629,7 @@ class HidDeviceService : Service() {
         }
         activeVoiceMode = "dictation"
         BluetoothVoiceBridge.setRemoteVoiceMode("dictation")
-        BluetoothVoiceBridge.sendStatus("idle", sessionId = sid)
+        BluetoothVoiceBridge.sendStatus("canceled", sessionId = sid)
         updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
     }
 
@@ -924,7 +924,7 @@ class HidDeviceService : Service() {
         activeSessionId = ""
         activeVoiceMode = "dictation"
         BluetoothVoiceBridge.setRemoteVoiceMode("dictation")
-        BluetoothVoiceBridge.sendStatus("idle", sessionId = cancelSid)
+        BluetoothVoiceBridge.sendStatus("canceled", sessionId = cancelSid)
         updateNotification(lastStatusNotificationText.ifBlank { PocketStrings.notifReady(appLang) })
     }
 

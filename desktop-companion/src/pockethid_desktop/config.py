@@ -208,7 +208,7 @@ class DesktopConfig:
     auto_voice_commands: bool = True
     inline_voice_punctuation: bool = True
     append_trailing_space: bool = True
-    live_type_enabled: bool = True
+    live_type_enabled: bool = False
     tiny_ai_mode: str = DEFAULT_TINY_AI_MODE
     tiny_ai_model: str = TINY_AI_SMALL_MODEL
     eval_logging_enabled: bool = False
