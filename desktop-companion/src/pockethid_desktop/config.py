@@ -187,7 +187,7 @@ class DesktopConfig:
 
     hotkey: str = DEFAULT_HOTKEY
     agent_hotkey: str = DEFAULT_AGENT_HOTKEY
-    agent_ai_fallback: bool = True
+    agent_ai_fallback: bool = False
     agent_macros: dict[str, str] = field(default_factory=dict)
     glossary_enabled: bool = True
     domain_context_enabled: bool = True

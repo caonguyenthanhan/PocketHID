@@ -26,6 +26,8 @@ export interface DesktopStatus {
   agent_ai_fallback: boolean;
   capture_mode: CaptureMode;
   pending_confirm_label: string;
+  pending_confirm_id?: string;
+  pending_confirm_source?: string;
   last_transcript: string;
   version: string;
   phone_connected: boolean;
@@ -272,6 +274,8 @@ export interface ControllerSseEvent {
   phone_transport?: PhoneTransport;
   capture_mode?: CaptureMode;
   pending_confirm_label?: string;
+  pending_confirm_id?: string;
+  pending_confirm_source?: string;
   live_caption?: string;
   audio_ducked?: boolean;
   latest_transcript?: string;

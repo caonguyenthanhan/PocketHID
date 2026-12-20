@@ -250,6 +250,14 @@ export function HubApp() {
                 ev.pending_confirm_label !== undefined
                   ? ev.pending_confirm_label
                   : prev.status.pending_confirm_label,
+              pending_confirm_id:
+                ev.pending_confirm_id !== undefined
+                  ? ev.pending_confirm_id
+                  : prev.status.pending_confirm_id,
+              pending_confirm_source:
+                ev.pending_confirm_source !== undefined
+                  ? ev.pending_confirm_source
+                  : prev.status.pending_confirm_source,
               last_transcript:
                 ev.last_transcript !== undefined
                   ? ev.last_transcript
@@ -738,9 +746,12 @@ export function HubApp() {
   };
 
   const handleConfirmPending = async () => {
-    if (!api) return;
+    if (!api || !stateData?.status.pending_confirm_id) return;
     try {
-      await api.confirmAgent();
+      await api.confirmAgent(
+        stateData.status.pending_confirm_id,
+        stateData.status.pending_confirm_source || undefined,
+      );
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : 'Không xác nhận được thao tác.');
     }

@@ -691,22 +691,24 @@ class DesktopLanServer:
                     return
 
                 if route == "/agent/confirm":
-                    ok, body = self._read_json_body(required=False)
+                    ok, body = self._read_json_body(required=True)
                     if not ok:
                         return
-                    plan_id = None
+                    plan_id = ""
                     if isinstance(body, dict) and body.get("plan_id") is not None:
-                        plan_id = str(body.get("plan_id"))
+                        plan_id = str(body.get("plan_id")).strip()
+                    if not plan_id:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "action": "agent_confirm_rejected", "reason": "missing_plan_id"},
+                        )
+                        return
                     confirm_fn = getattr(target, "confirm_pending_agent_action", None)
                     if callable(confirm_fn):
                         try:
-                            res = (
-                                confirm_fn(plan_id=plan_id)
-                                if plan_id is not None
-                                else confirm_fn()
-                            )
+                            res = confirm_fn(plan_id=plan_id, source="phone")
                         except TypeError:
-                            res = confirm_fn()
+                            res = confirm_fn(plan_id=plan_id)
                     else:
                         res = {"action": "noop"}
                     self._send_json(HTTPStatus.OK, {"ok": True, **res})

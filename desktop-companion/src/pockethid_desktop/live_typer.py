@@ -13,7 +13,10 @@ import threading
 from typing import Callable
 import unicodedata
 
-from pockethid_desktop.win32_system import get_foreground_window_hwnd
+from pockethid_desktop.win32_system import (
+    get_foreground_focus_token,
+    get_foreground_window_hwnd,
+)
 
 MAX_LIVE_BACKSPACES: int = 120
 MAX_LIVE_PARTIAL_CHARS: int = 500
@@ -82,13 +85,22 @@ class InPlaceLiveTyper:
         self,
         *,
         get_hwnd: Callable[[], int] = get_foreground_window_hwnd,
+        get_focus_token: Callable[[], tuple[int, int, int, int]] | None = None,
         max_backspaces: int = MAX_LIVE_BACKSPACES,
     ) -> None:
         self._lock = threading.Lock()
         self._get_hwnd = get_hwnd
+        self._get_focus_token = (
+            get_focus_token
+            if get_focus_token is not None
+            else (get_foreground_focus_token if get_hwnd is get_foreground_window_hwnd else None)
+        )
         self._max_backspaces = max(0, int(max_backspaces))
         self._active_text: str = ""
         self._active_hwnd: int = 0
+        self._active_focus_hwnd: int = 0
+        self._active_caret_hwnd: int = 0
+        self._active_caret_top: int | None = None
         self.last_commit_skipped_reason: str = ""
 
     @property
@@ -111,6 +123,38 @@ class InPlaceLiveTyper:
         except Exception:
             return 0
 
+    def _resolve_focus_token(self, hwnd: int | None) -> tuple[int, int, int, int]:
+        if hwnd is not None:
+            return (int(hwnd), 0, 0, 0)
+        if self._get_focus_token is not None:
+            try:
+                tok = self._get_focus_token()
+                if isinstance(tok, tuple) and len(tok) == 4:
+                    return (int(tok[0]), int(tok[1]), int(tok[2]), int(tok[3]))
+            except Exception:
+                pass
+        return (self._resolve_hwnd(hwnd), 0, 0, 0)
+
+    def _focus_drifted_locked(self, cur_hwnd: int, cur_focus: int, cur_caret: int, cur_top: int) -> bool:
+        if not self._active_text:
+            return False
+        if self._active_hwnd != 0 and cur_hwnd != self._active_hwnd:
+            return True
+        if self._active_focus_hwnd != 0 and cur_focus != 0 and cur_focus != self._active_focus_hwnd:
+            return True
+        if self._active_caret_hwnd != 0 and cur_caret != 0 and cur_caret != self._active_caret_hwnd:
+            return True
+        # Caret jumped vertically (different line in same control) while live partial has no newline
+        if (
+            self._active_caret_hwnd != 0
+            and cur_caret == self._active_caret_hwnd
+            and self._active_caret_top is not None
+            and cur_top != self._active_caret_top
+            and "\n" not in self._active_text
+        ):
+            return True
+        return False
+
     def plan_partial(
         self,
         partial_text: str,
@@ -120,25 +164,29 @@ class InPlaceLiveTyper:
         """Plan an incremental live-type revision for a partial STT hypothesis.
 
         Returns ``(backspaces, insert_text)`` to send via ``replace_text()``.
-        Never backspaces into a newly focused window if the foreground HWND changed,
-        and never exceeds ``max_backspaces``.
+        Never backspaces into a newly focused window, different input field, or
+        moved caret line, and never exceeds ``max_backspaces``.
         """
         raw = "" if partial_text is None else str(partial_text)
         nfc = unicodedata.normalize("NFC", raw)
         collapsed = _NEWLINES_RE.sub(" ", nfc)
-        cur_hwnd = self._resolve_hwnd(hwnd)
+        cur_hwnd, cur_focus, cur_caret, cur_top = self._resolve_focus_token(hwnd)
 
         with self._lock:
-            # Window-Switch Safety Guard: never backspace or inject the rest of
-            # an utterance into a different window (or when focus is lost).
-            if (
-                self._active_text
-                and self._active_hwnd != 0
-                and cur_hwnd != self._active_hwnd
-            ):
+            # Window / Focus / Caret Safety Guard: fail closed on switch or lost focus;
+            # never backspace or inject the rest of an utterance into a different target.
+            if self._focus_drifted_locked(cur_hwnd, cur_focus, cur_caret, cur_top):
+                reason = (
+                    "window_switched"
+                    if (self._active_hwnd != 0 and cur_hwnd != self._active_hwnd)
+                    else "focus_changed"
+                )
                 self._active_text = ""
                 self._active_hwnd = 0
-                self.last_commit_skipped_reason = "window_switched"
+                self._active_focus_hwnd = 0
+                self._active_caret_hwnd = 0
+                self._active_caret_top = None
+                self.last_commit_skipped_reason = reason
                 return 0, ""
 
             clean_new = collapsed.lstrip()
@@ -149,13 +197,25 @@ class InPlaceLiveTyper:
             if backspaces > self._max_backspaces:
                 self._active_text = ""
                 self._active_hwnd = 0
+                self._active_focus_hwnd = 0
+                self._active_caret_hwnd = 0
+                self._active_caret_top = None
                 return 0, ""
 
             self._active_text = clean_new
             if not clean_new:
                 self._active_hwnd = 0
-            elif cur_hwnd != 0:
-                self._active_hwnd = cur_hwnd
+                self._active_focus_hwnd = 0
+                self._active_caret_hwnd = 0
+                self._active_caret_top = None
+            else:
+                if cur_hwnd != 0:
+                    self._active_hwnd = cur_hwnd
+                if cur_focus != 0:
+                    self._active_focus_hwnd = cur_focus
+                if cur_caret != 0:
+                    self._active_caret_hwnd = cur_caret
+                    self._active_caret_top = cur_top
 
             return backspaces, insert_text
 
@@ -167,25 +227,27 @@ class InPlaceLiveTyper:
     ) -> tuple[int, str]:
         """Plan the final commit diff and clear active live-typed state.
 
-        Preserves newlines and trailing spaces in ``final_text``. Obeys both the
-        window-switch guard and ``max_backspaces`` cap so commits never corrupt
-        unrelated editor content.
+        Preserves newlines and trailing spaces in ``final_text``. Obeys window,
+        child focus, caret line drift, and ``max_backspaces`` guards so commits
+        never corrupt unrelated text or append duplicate copies.
         """
         raw = "" if final_text is None else str(final_text)
         final_nfc = unicodedata.normalize("NFC", raw)
-        cur_hwnd = self._resolve_hwnd(hwnd)
+        cur_hwnd, cur_focus, cur_caret, cur_top = self._resolve_focus_token(hwnd)
 
         with self._lock:
-            window_switched = bool(
-                self._active_text
-                and self._active_hwnd != 0
-                and cur_hwnd != self._active_hwnd
-            )
-            if window_switched:
-                # Never dump the final text into a different window after partial live-typing.
+            if self._active_text and self._focus_drifted_locked(cur_hwnd, cur_focus, cur_caret, cur_top):
+                reason = (
+                    "window_switched"
+                    if (self._active_hwnd != 0 and cur_hwnd != self._active_hwnd)
+                    else "focus_changed"
+                )
                 self._active_text = ""
                 self._active_hwnd = 0
-                self.last_commit_skipped_reason = "window_switched"
+                self._active_focus_hwnd = 0
+                self._active_caret_hwnd = 0
+                self._active_caret_top = None
+                self.last_commit_skipped_reason = reason
                 return 0, ""
 
             backspaces, insert_text = compute_lcp_diff(self._active_text, final_nfc)
@@ -194,12 +256,18 @@ class InPlaceLiveTyper:
                 # Caller keeps final_nfc in transcript history so the user can Copy safely.
                 self._active_text = ""
                 self._active_hwnd = 0
+                self._active_focus_hwnd = 0
+                self._active_caret_hwnd = 0
+                self._active_caret_top = None
                 self.last_commit_skipped_reason = "diff_too_large"
                 return 0, ""
 
             self.last_commit_skipped_reason = ""
             self._active_text = ""
             self._active_hwnd = 0
+            self._active_focus_hwnd = 0
+            self._active_caret_hwnd = 0
+            self._active_caret_top = None
             return backspaces, insert_text
 
     def plan_erase(self, *, hwnd: int | None = None) -> int:
@@ -207,26 +275,32 @@ class InPlaceLiveTyper:
 
         Used on explicit cancellation or when executing a standalone voice
         command (e.g. "xóa từ") whose spoken phrase was partially live-typed.
-        Returns ``0`` if the user has already switched foreground windows.
+        Returns ``0`` if window, child focus, or caret line changed.
         """
-        cur_hwnd = self._resolve_hwnd(hwnd)
+        cur_hwnd, cur_focus, cur_caret, cur_top = self._resolve_focus_token(hwnd)
 
         with self._lock:
             if not self._active_text:
                 self._active_hwnd = 0
+                self._active_focus_hwnd = 0
+                self._active_caret_hwnd = 0
+                self._active_caret_top = None
                 return 0
 
-            if (
-                self._active_hwnd != 0
-                and cur_hwnd != self._active_hwnd
-            ):
+            if self._focus_drifted_locked(cur_hwnd, cur_focus, cur_caret, cur_top):
                 self._active_text = ""
                 self._active_hwnd = 0
+                self._active_focus_hwnd = 0
+                self._active_caret_hwnd = 0
+                self._active_caret_top = None
                 return 0
 
             backspaces = min(len(self._active_text), self._max_backspaces)
             self._active_text = ""
             self._active_hwnd = 0
+            self._active_focus_hwnd = 0
+            self._active_caret_hwnd = 0
+            self._active_caret_top = None
             return backspaces
 
     def reset(self) -> None:
@@ -234,3 +308,7 @@ class InPlaceLiveTyper:
         with self._lock:
             self._active_text = ""
             self._active_hwnd = 0
+            self._active_focus_hwnd = 0
+            self._active_caret_hwnd = 0
+            self._active_caret_top = None
+            self.last_commit_skipped_reason = ""

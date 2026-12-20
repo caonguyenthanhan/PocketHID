@@ -27,7 +27,14 @@ import { Card } from '../ui/Card';
 import { CopyButton } from '../ui/CopyButton';
 import { Toggle } from '../ui/Toggle';
 
-export type DiffFilter = 'all' | 'changed' | 'pending' | 'wrong' | 'edited';
+export type DiffFilter =
+  | 'all'
+  | 'changed'
+  | 'ai_changed'
+  | 'pending'
+  | 'wrong_meaning'
+  | 'undo'
+  | 'edited';
 
 export interface AiDiffViewProps {
   traces: EvalTraceEntry[];
@@ -94,71 +101,95 @@ function renderSegments(segments: DiffSegment[], side: 'before' | 'after') {
   });
 }
 
-function getComparisonPair(trace: EvalTraceEntry): {
-  before: string;
-  after: string;
-  stageLabel: string;
-  stageTone: BadgeTone;
-  hasChange: boolean;
-} {
+interface StageBreakdown {
+  raw: string;
+  glossaryOut: string;
+  hasGlossarySnapshot: boolean;
+  glossaryChanged: boolean;
+  hasPunctSnapshot: boolean;
+  punctOut: string;
+  punctChanged: boolean;
+  /** Exact text entering Tiny AI (or empty if missing on legacy trace). */
+  beforeAiText: string;
+  beforeAiMissingPunct: boolean;
+  /** Exact text emitted by Tiny AI (non-empty only when AI actually edited). */
+  afterAiText: string;
+  aiStatus: 'off' | 'blocked' | 'edited' | 'unchanged' | 'shadow';
+  aiStatusLabel: string;
+  aiStatusTone: BadgeTone;
+  hasAnyChange: boolean;
+  hasAiChange: boolean;
+  shadowText: string;
+}
+
+function analyzeTrace(trace: EvalTraceEntry): StageBreakdown {
   const raw = trace.raw_text ?? '';
-  const glossaryOut = trace.after_glossary || raw;
+  const hasGlossarySnapshot = Boolean(trace.after_glossary);
+  const glossaryOut = hasGlossarySnapshot ? trace.after_glossary : raw;
+  const glossaryChanged = hasGlossarySnapshot && hasMeaningfulChange(raw, glossaryOut);
+
   const hasPunctSnapshot = Boolean(trace.after_punctuation);
   const punctOut = hasPunctSnapshot ? (trace.after_punctuation ?? '') : glossaryOut;
-  const aiOut = trace.after_tiny_ai ?? '';
-  const finalOut = trace.final_text || punctOut;
+  const punctChanged = hasPunctSnapshot && hasMeaningfulChange(glossaryOut, punctOut);
 
-  if (aiOut && hasMeaningfulChange(punctOut, aiOut)) {
-    return {
-      before: punctOut,
-      after: aiOut,
-      stageLabel: 'AI sửa',
-      stageTone: 'info',
-      hasChange: true,
-    };
-  }
-  if (hasPunctSnapshot && hasMeaningfulChange(glossaryOut, punctOut)) {
-    return {
-      before: glossaryOut,
-      after: punctOut,
-      stageLabel: 'Dấu câu',
-      stageTone: 'warning',
-      hasChange: true,
-    };
-  }
-  if (hasMeaningfulChange(raw, glossaryOut)) {
-    return {
-      before: raw,
-      after: glossaryOut,
-      stageLabel: 'Từ điển',
-      stageTone: 'info',
-      hasChange: true,
-    };
-  }
-  if (hasMeaningfulChange(raw, finalOut)) {
-    return {
-      before: raw,
-      after: finalOut,
-      stageLabel: 'Biến đổi',
-      stageTone: 'warning',
-      hasChange: true,
-    };
-  }
+  const beforeAiText = hasPunctSnapshot
+    ? punctOut
+    : hasGlossarySnapshot
+      ? glossaryOut
+      : '';
+  const beforeAiMissingPunct = !hasPunctSnapshot;
+
+  const afterAiText = trace.after_tiny_ai ?? '';
+  const hasAiChange = Boolean(afterAiText) && hasMeaningfulChange(beforeAiText || raw, afterAiText);
+  const shadowProposal = trace.shadow_proposal;
+  const shadowText =
+    shadowProposal && !shadowProposal.would_abstain && shadowProposal.candidate
+      ? String(shadowProposal.candidate)
+      : '';
+
+  let aiStatus: StageBreakdown['aiStatus'];
+  let aiStatusLabel: string;
+  let aiStatusTone: BadgeTone;
+
   if (trace.tiny_ai_reject_reason) {
-    return {
-      before: raw,
-      after: finalOut,
-      stageLabel: 'Đã chặn AI',
-      stageTone: 'idle',
-      hasChange: false,
-    };
+    aiStatus = 'blocked';
+    aiStatusLabel = `AI bị chặn: ${trace.tiny_ai_reject_reason}`;
+    aiStatusTone = 'warning';
+  } else if (hasAiChange) {
+    aiStatus = 'edited';
+    aiStatusLabel = 'AI đã sửa';
+    aiStatusTone = 'info';
+  } else if (shadowText) {
+    aiStatus = 'shadow';
+    aiStatusLabel = 'Chỉ đề xuất (Shadow)';
+    aiStatusTone = 'info';
+  } else if (trace.tiny_ai_mode === 'off') {
+    aiStatus = 'off';
+    aiStatusLabel = 'AI tắt';
+    aiStatusTone = 'idle';
+  } else {
+    aiStatus = 'unchanged';
+    aiStatusLabel = 'AI giữ nguyên';
+    aiStatusTone = 'idle';
   }
+
   return {
-    before: raw,
-    after: finalOut,
-    stageLabel: 'Giữ nguyên',
-    stageTone: 'idle',
-    hasChange: false,
+    raw,
+    glossaryOut,
+    hasGlossarySnapshot,
+    glossaryChanged,
+    hasPunctSnapshot,
+    punctOut,
+    punctChanged,
+    beforeAiText,
+    beforeAiMissingPunct,
+    afterAiText,
+    aiStatus,
+    aiStatusLabel,
+    aiStatusTone,
+    hasAnyChange: glossaryChanged || punctChanged || hasAiChange,
+    hasAiChange,
+    shadowText,
   };
 }
 
@@ -167,10 +198,9 @@ function getStatusBadge(trace: EvalTraceEntry): { label: string; tone: BadgeTone
     return { label: 'Đúng', tone: 'success' };
   }
   if (trace.user_status === 'rejected_undo') {
-    return {
-      label: trace.feedback_reason === 'wrong_meaning' ? 'Sai nghĩa' : 'Hoàn tác',
-      tone: 'error',
-    };
+    return trace.feedback_reason === 'wrong_meaning'
+      ? { label: 'Sai nghĩa', tone: 'error' }
+      : { label: 'Hoàn tác', tone: 'warning' };
   }
   if (trace.user_status === 'edited') {
     return { label: 'Đã sửa', tone: 'info' };
@@ -178,7 +208,7 @@ function getStatusBadge(trace: EvalTraceEntry): { label: string; tone: BadgeTone
   return { label: 'Chờ duyệt', tone: 'idle' };
 }
 
-function getDecisionLabel(decision: string): { label: string; tone: BadgeTone } {
+function getDecisionBadge(decision: string): { label: string; tone: BadgeTone } {
   if (!decision || decision === 'text') {
     return { label: 'Đã chèn', tone: 'success' };
   }
@@ -218,33 +248,73 @@ export function AiDiffView({
   const enriched = useMemo(
     () =>
       traces.map((trace) => {
-        const pair = getComparisonPair(trace);
-        const diff = computeWordDiff(pair.before, pair.after);
-        return { trace, pair, diff };
+        const stages = analyzeTrace(trace);
+        const beforeDisplay = stages.beforeAiText;
+        const afterDisplay = stages.hasAiChange
+          ? stages.afterAiText
+          : stages.shadowText
+            ? stages.shadowText
+            : beforeDisplay;
+        const aiDiff =
+          beforeDisplay && afterDisplay
+            ? computeWordDiff(beforeDisplay, afterDisplay)
+            : { before: [], after: [], changedCount: 0, hasNewlineChange: false };
+        const hasPunctNewline =
+          stages.punctChanged &&
+          computeWordDiff(stages.glossaryOut, stages.punctOut).hasNewlineChange;
+        return { trace, stages, aiDiff, hasPunctNewline };
       }),
     [traces],
   );
 
   const stats = useMemo(() => {
     let changed = 0;
+    let aiChanged = 0;
     let accepted = 0;
-    let wrong = 0;
+    let wrongMeaning = 0;
+    let undo = 0;
     let edited = 0;
     let pending = 0;
     for (const item of enriched) {
-      if (item.pair.hasChange) changed++;
+      if (item.stages.hasAnyChange) changed++;
+      if (item.stages.hasAiChange) aiChanged++;
       if (item.trace.user_status === 'accepted') accepted++;
-      else if (item.trace.user_status === 'rejected_undo') wrong++;
-      else if (item.trace.user_status === 'edited') edited++;
+      else if (item.trace.user_status === 'rejected_undo') {
+        if (item.trace.feedback_reason === 'wrong_meaning') wrongMeaning++;
+        else undo++;
+      } else if (item.trace.user_status === 'edited') edited++;
       else pending++;
     }
-    return { total: enriched.length, changed, accepted, wrong, edited, pending };
+    return {
+      total: enriched.length,
+      changed,
+      aiChanged,
+      accepted,
+      wrongMeaning,
+      undo,
+      edited,
+      pending,
+    };
   }, [enriched]);
 
   const filtered = useMemo(() => {
-    if (filter === 'changed') return enriched.filter((x) => x.pair.hasChange);
+    if (filter === 'changed') return enriched.filter((x) => x.stages.hasAnyChange);
+    if (filter === 'ai_changed') return enriched.filter((x) => x.stages.hasAiChange);
     if (filter === 'pending') return enriched.filter((x) => x.trace.user_status === 'pending');
-    if (filter === 'wrong') return enriched.filter((x) => x.trace.user_status === 'rejected_undo');
+    if (filter === 'wrong_meaning') {
+      return enriched.filter(
+        (x) =>
+          x.trace.user_status === 'rejected_undo' &&
+          x.trace.feedback_reason === 'wrong_meaning',
+      );
+    }
+    if (filter === 'undo') {
+      return enriched.filter(
+        (x) =>
+          x.trace.user_status === 'rejected_undo' &&
+          x.trace.feedback_reason !== 'wrong_meaning',
+      );
+    }
     if (filter === 'edited') return enriched.filter((x) => x.trace.user_status === 'edited');
     return enriched;
   }, [enriched, filter]);
@@ -284,7 +354,7 @@ export function AiDiffView({
 
   return (
     <div className="space-y-3">
-      {/* Compact Opt-in Privacy + Real KPI Strip */}
+      {/* Compact Opt-in Privacy + Real KPI Strip (Sai nghĩa tách riêng khỏi Hoàn tác) */}
       <Card>
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -301,14 +371,14 @@ export function AiDiffView({
               <Badge tone="idle">
                 <span className="tabular-nums">Tổng: {formatNumber(stats.total)}</span>
               </Badge>
-              <Badge tone={stats.changed > 0 ? 'warning' : 'idle'}>
-                <span className="tabular-nums">Có sửa: {formatNumber(stats.changed)}</span>
-              </Badge>
               <Badge tone={stats.accepted > 0 ? 'success' : 'idle'}>
                 <span className="tabular-nums">Đúng: {formatNumber(stats.accepted)}</span>
               </Badge>
-              <Badge tone={stats.wrong > 0 ? 'error' : 'idle'}>
-                <span className="tabular-nums">Sai nghĩa: {formatNumber(stats.wrong)}</span>
+              <Badge tone={stats.wrongMeaning > 0 ? 'error' : 'idle'}>
+                <span className="tabular-nums">Sai nghĩa: {formatNumber(stats.wrongMeaning)}</span>
+              </Badge>
+              <Badge tone={stats.undo > 0 ? 'warning' : 'idle'}>
+                <span className="tabular-nums">Hoàn tác: {formatNumber(stats.undo)}</span>
               </Badge>
               <Badge tone={stats.edited > 0 ? 'info' : 'idle'}>
                 <span className="tabular-nums">Đã sửa: {formatNumber(stats.edited)}</span>
@@ -405,9 +475,11 @@ export function AiDiffView({
           {(
             [
               { id: 'all', label: `Tất cả (${stats.total})` },
-              { id: 'changed', label: `Có sửa đổi (${stats.changed})` },
+              { id: 'changed', label: `Có thay đổi (${stats.changed})` },
+              { id: 'ai_changed', label: `AI sửa (${stats.aiChanged})` },
+              { id: 'wrong_meaning', label: `Sai nghĩa (${stats.wrongMeaning})` },
+              { id: 'undo', label: `Hoàn tác (${stats.undo})` },
               { id: 'pending', label: `Chờ duyệt (${stats.pending})` },
-              { id: 'wrong', label: `Sai nghĩa (${stats.wrong})` },
               { id: 'edited', label: `Đã sửa (${stats.edited})` },
             ] as Array<{ id: DiffFilter; label: string }>
           ).map((f) => {
@@ -418,7 +490,7 @@ export function AiDiffView({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setFilter(f.id)}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition focus:outline-none focus:ring-2 focus:ring-focus ${
+                className={`px-2 py-1 text-xs font-semibold rounded-md transition focus:outline-none focus:ring-2 focus:ring-focus ${
                   active
                     ? 'bg-surface text-ink border border-line shadow-sm'
                     : 'text-muted hover:text-ink border border-transparent'
@@ -498,7 +570,7 @@ export function AiDiffView({
               {traces.length === 0
                 ? enabled
                   ? 'Hãy đọc thử một câu qua micro ĐT hoặc PC để xem đối chiếu 6 chặng (STT → Từ điển → Dấu câu → AI → Thực tế chèn → Sửa tay).'
-                  : 'Bật công tắc phía trên khi muốn kiểm tra chính xác AI đang thay đổi những từ nào. Không có dữ liệu giả lập.'
+                  : 'Bật công tắc phía trên khi muốn kiểm tra chính xác STT, từ điển, dấu câu và AI thay đổi những từ nào. Không có dữ liệu giả lập.'
                 : 'Thử chọn bộ lọc "Tất cả" để xem toàn bộ lịch sử đối chiếu đã lưu.'}
             </p>
             {traces.length === 0 && !enabled && (
@@ -520,22 +592,19 @@ export function AiDiffView({
               <thead>
                 <tr className="bg-surface2 border-b border-line text-xs font-semibold text-muted uppercase tracking-wider">
                   <th className="py-2.5 px-3 w-8" aria-label="Chi tiết" />
-                  <th className="py-2.5 px-3 min-w-44">Trước AI</th>
-                  <th className="py-2.5 px-3 min-w-44">Sau AI</th>
+                  <th className="py-2.5 px-3 min-w-48">Trước AI (sau từ điển & dấu câu)</th>
+                  <th className="py-2.5 px-3 min-w-48">Sau AI</th>
                   <th className="py-2.5 px-3 w-28">Đánh giá</th>
                   <th className="py-2.5 px-3 w-64">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line-subtle text-sm">
-                {filtered.map(({ trace, pair, diff }) => {
+                {filtered.map(({ trace, stages, aiDiff, hasPunctNewline }) => {
                   const isExpanded = expandedId === trace.trace_id;
                   const isEditing = editingId === trace.trace_id;
                   const busy = busyTraceId === trace.trace_id;
                   const statusBadge = getStatusBadge(trace);
-                  const decisionBadge = getDecisionLabel(trace.decision);
-                  const glossaryOut = trace.after_glossary || trace.raw_text;
-                  const hasPunct = Boolean(trace.after_punctuation);
-                  const punctOut = hasPunct ? (trace.after_punctuation ?? '') : glossaryOut;
+                  const decisionBadge = getDecisionBadge(trace.decision);
 
                   return (
                     <Fragment key={trace.trace_id}>
@@ -560,28 +629,64 @@ export function AiDiffView({
                           </button>
                         </td>
 
+                        {/* Strictly BEFORE AI column */}
                         <td className="py-2.5 px-3">
-                          <div className="whitespace-pre-wrap break-words text-ink-body leading-relaxed">
-                            {renderSegments(diff.before, 'before')}
-                          </div>
+                          {stages.beforeAiText ? (
+                            <div className="whitespace-pre-wrap break-words text-ink-body leading-relaxed">
+                              {stages.hasAiChange || stages.shadowText
+                                ? renderSegments(aiDiff.before, 'before')
+                                : stages.beforeAiText}
+                            </div>
+                          ) : (
+                            <span className="text-xs italic text-muted">
+                              (Thiếu dữ liệu trước AI)
+                            </span>
+                          )}
                           <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-xs text-muted">
                             <span className="tabular-nums">{formatTimestamp(trace.timestamp)}</span>
                             <span>·</span>
                             <span>{trace.source === 'phone' ? 'ĐT' : 'PC'}</span>
                             <span>·</span>
                             <span>{APP_CLASS_LABELS[trace.app_class] ?? trace.app_class}</span>
+                            {stages.glossaryChanged && <Badge tone="info">Từ điển sửa</Badge>}
+                            {stages.punctChanged && (
+                              <Badge tone="warning">
+                                {hasPunctNewline ? 'Dấu câu → ↵' : 'Dấu câu sửa'}
+                              </Badge>
+                            )}
+                            {stages.beforeAiMissingPunct && (
+                              <Badge tone="idle">Thiếu mốc dấu câu</Badge>
+                            )}
                           </div>
                         </td>
 
+                        {/* Strictly AFTER AI column */}
                         <td className="py-2.5 px-3">
-                          <div className="whitespace-pre-wrap break-words text-ink leading-relaxed">
-                            {renderSegments(diff.after, 'after')}
-                          </div>
+                          {stages.hasAiChange ? (
+                            <div className="whitespace-pre-wrap break-words text-ink leading-relaxed">
+                              {renderSegments(aiDiff.after, 'after')}
+                            </div>
+                          ) : stages.shadowText ? (
+                            <div className="space-y-1">
+                              <div className="whitespace-pre-wrap break-words text-info leading-relaxed">
+                                {renderSegments(aiDiff.after, 'after')}
+                              </div>
+                              <span className="text-xs text-muted">
+                                Chưa áp dụng vào văn bản thật.
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="text-xs text-muted italic">
+                              {stages.aiStatus === 'off'
+                                ? 'Không chạy AI — giữ nguyên bản trước AI.'
+                                : stages.aiStatus === 'blocked'
+                                  ? `Bị guardrail chặn (${trace.tiny_ai_reject_reason}) — giữ nguyên bản trước AI.`
+                                  : 'AI không chỉnh sửa câu này.'}
+                            </div>
+                          )}
                           <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                            <Badge tone={pair.stageTone}>{pair.stageLabel}</Badge>
-                            {diff.hasNewlineChange && (
-                              <Badge tone="warning">Có xuống dòng ↵</Badge>
-                            )}
+                            <Badge tone={stages.aiStatusTone}>{stages.aiStatusLabel}</Badge>
+                            <Badge tone={decisionBadge.tone}>{decisionBadge.label}</Badge>
                             {trace.tiny_ai_elapsed_ms && trace.tiny_ai_elapsed_ms > 0 ? (
                               <span className="text-xs text-muted tabular-nums">
                                 AI: {Math.round(trace.tiny_ai_elapsed_ms)} ms
@@ -634,8 +739,15 @@ export function AiDiffView({
                             </button>
                             <CopyButton
                               value={trace.raw_text}
-                              label="Copy bản gốc"
+                              label="Copy bản STT"
                               compact={false}
+                              className="h-7 px-2 text-xs"
+                            />
+                            <CopyButton
+                              value={stages.beforeAiText}
+                              label="Copy bản trước AI"
+                              compact={false}
+                              disabled={!stages.beforeAiText}
                               className="h-7 px-2 text-xs"
                             />
                           </div>
@@ -687,7 +799,7 @@ export function AiDiffView({
                             )}
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                              {/* Stage 1 */}
+                              {/* Stage 1: STT */}
                               <div className="bg-surface border border-line rounded-md p-2.5 space-y-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-semibold text-ink">1. STT ban đầu</span>
@@ -699,91 +811,78 @@ export function AiDiffView({
                                   </span>
                                 </div>
                                 <p className="text-xs text-ink-body whitespace-pre-wrap break-words">
-                                  {trace.raw_text || '(trống)'}
+                                  {trace.raw_text || '(thiếu dữ liệu STT)'}
                                 </p>
                               </div>
 
-                              {/* Stage 2 */}
+                              {/* Stage 2: Glossary */}
                               <div className="bg-surface border border-line rounded-md p-2.5 space-y-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-semibold text-ink">2. Sau từ điển</span>
-                                  <Badge
-                                    tone={hasMeaningfulChange(trace.raw_text, glossaryOut) ? 'info' : 'idle'}
-                                  >
-                                    {hasMeaningfulChange(trace.raw_text, glossaryOut)
-                                      ? 'Có thay đổi'
-                                      : 'Không đổi'}
+                                  <Badge tone={stages.glossaryChanged ? 'info' : 'idle'}>
+                                    {!stages.hasGlossarySnapshot
+                                      ? 'Thiếu snapshot'
+                                      : stages.glossaryChanged
+                                        ? 'Từ điển có sửa'
+                                        : 'Không đổi'}
                                   </Badge>
                                 </div>
                                 <p className="text-xs text-ink-body whitespace-pre-wrap break-words">
-                                  {renderSegments(
-                                    computeWordDiff(trace.raw_text, glossaryOut).after,
-                                    'after',
-                                  )}
-                                </p>
-                              </div>
-
-                              {/* Stage 3 */}
-                              <div className="bg-surface border border-line rounded-md p-2.5 space-y-1">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs font-semibold text-ink">3. Sau dấu câu</span>
-                                  {!hasPunct ? (
-                                    <Badge tone="idle">Log cũ chưa tách</Badge>
-                                  ) : (
-                                    <Badge
-                                      tone={hasMeaningfulChange(glossaryOut, punctOut) ? 'warning' : 'idle'}
-                                    >
-                                      {hasMeaningfulChange(glossaryOut, punctOut)
-                                        ? 'Có thay đổi'
-                                        : 'Không đổi'}
-                                    </Badge>
-                                  )}
-                                </div>
-                                <p className="text-xs text-ink-body whitespace-pre-wrap break-words">
-                                  {!hasPunct
-                                    ? '(Bản ghi này được lưu trước khi tách chặng dấu câu.)'
+                                  {!stages.hasGlossarySnapshot
+                                    ? '(Thiếu snapshot sau từ điển ở bản ghi cũ.)'
                                     : renderSegments(
-                                        computeWordDiff(glossaryOut, punctOut).after,
+                                        computeWordDiff(trace.raw_text, stages.glossaryOut).after,
                                         'after',
                                       )}
                                 </p>
                               </div>
 
-                              {/* Stage 4 */}
+                              {/* Stage 3: Punctuation */}
+                              <div className="bg-surface border border-line rounded-md p-2.5 space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-ink">3. Sau dấu câu</span>
+                                  {!stages.hasPunctSnapshot ? (
+                                    <Badge tone="idle">Thiếu snapshot</Badge>
+                                  ) : (
+                                    <Badge tone={stages.punctChanged ? 'warning' : 'idle'}>
+                                      {stages.punctChanged ? 'Dấu câu có sửa' : 'Không đổi'}
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-xs text-ink-body whitespace-pre-wrap break-words">
+                                  {!stages.hasPunctSnapshot
+                                    ? '(Bản ghi cũ chưa tách riêng chặng dấu câu.)'
+                                    : renderSegments(
+                                        computeWordDiff(stages.glossaryOut, stages.punctOut).after,
+                                        'after',
+                                      )}
+                                </p>
+                              </div>
+
+                              {/* Stage 4: Tiny AI */}
                               <div className="bg-surface border border-line rounded-md p-2.5 space-y-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-semibold text-ink">4. Sau AI hiệu chỉnh</span>
-                                  <Badge
-                                    tone={
-                                      trace.tiny_ai_reject_reason
-                                        ? 'warning'
-                                        : trace.after_tiny_ai
-                                          ? 'info'
-                                          : 'idle'
-                                    }
-                                  >
-                                    {trace.tiny_ai_mode === 'off'
-                                      ? 'Tiny AI tắt'
-                                      : trace.tiny_ai_reject_reason
-                                        ? `Chặn: ${trace.tiny_ai_reject_reason}`
-                                        : trace.after_tiny_ai
-                                          ? 'Có sửa'
-                                          : 'Không đổi'}
-                                  </Badge>
+                                  <Badge tone={stages.aiStatusTone}>{stages.aiStatusLabel}</Badge>
                                 </div>
                                 <p className="text-xs text-ink-body whitespace-pre-wrap break-words">
-                                  {trace.after_tiny_ai
+                                  {stages.hasAiChange
                                     ? renderSegments(
-                                        computeWordDiff(punctOut, trace.after_tiny_ai).after,
+                                        computeWordDiff(
+                                          stages.beforeAiText || trace.raw_text,
+                                          stages.afterAiText,
+                                        ).after,
                                         'after',
                                       )
-                                    : trace.tiny_ai_mode === 'off'
-                                      ? '(Không chạy AI — giữ nguyên đầu ra trước đó.)'
-                                      : '(AI không sửa đổi câu này.)'}
+                                    : stages.aiStatus === 'off'
+                                      ? '(Tiny AI đang tắt — không can thiệp.)'
+                                      : stages.aiStatus === 'blocked'
+                                        ? `(AI bị chặn: ${trace.tiny_ai_reject_reason}.)`
+                                        : '(AI không sửa đổi câu này.)'}
                                 </p>
                                 {trace.shadow_proposal && (
                                   <p className="text-xs text-info border-t border-line-subtle pt-1">
-                                    Shadow đề xuất:{' '}
+                                    Chỉ đề xuất (Shadow):{' '}
                                     {trace.shadow_proposal.would_abstain
                                       ? 'Bỏ qua (không đủ tin cậy)'
                                       : String(trace.shadow_proposal.candidate || '')}
@@ -791,7 +890,7 @@ export function AiDiffView({
                                 )}
                               </div>
 
-                              {/* Stage 5 */}
+                              {/* Stage 5: Actually injected */}
                               <div className="bg-surface border border-line rounded-md p-2.5 space-y-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-semibold text-ink">5. Thực tế được chèn</span>
@@ -802,7 +901,7 @@ export function AiDiffView({
                                 </p>
                               </div>
 
-                              {/* Stage 6 */}
+                              {/* Stage 6: User feedback */}
                               <div className="bg-surface border border-line rounded-md p-2.5 space-y-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-semibold text-ink">6. Người dùng sửa lại</span>
@@ -814,7 +913,9 @@ export function AiDiffView({
                                     : trace.user_status === 'accepted'
                                       ? 'Đã xác nhận đúng ý.'
                                       : trace.user_status === 'rejected_undo'
-                                        ? 'Đã đánh dấu sai nghĩa / hoàn tác.'
+                                        ? trace.feedback_reason === 'wrong_meaning'
+                                          ? 'Đã đánh dấu Sai nghĩa.'
+                                          : 'Đã hoàn tác (chưa ghi lý do chi tiết).'
                                         : 'Chưa có phản hồi từ người dùng.'}
                                 </p>
                               </div>

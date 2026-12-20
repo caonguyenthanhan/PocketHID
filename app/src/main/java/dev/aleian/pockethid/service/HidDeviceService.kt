@@ -453,11 +453,13 @@ class HidDeviceService : Service() {
             BluetoothVoiceBridge.incomingGlossarySync.collect { incoming ->
                 val local = GlossarySyncHelper.fromSettings(SettingsRepository.settings.value)
                 when {
-                    incoming.updatedAt > local.updatedAt -> {
+                    incoming.updatedAt > local.updatedAt ||
+                        (incoming.updatedAt == local.updatedAt && incoming.migrationVersion > local.migrationVersion) -> {
                         lastAppliedIncomingGlossaryTs = incoming.updatedAt
                         SettingsRepository.applyGlossarySync(incoming)
                     }
-                    local.updatedAt > incoming.updatedAt -> {
+                    local.updatedAt > incoming.updatedAt ||
+                        (local.updatedAt == incoming.updatedAt && local.migrationVersion > incoming.migrationVersion) -> {
                         BluetoothVoiceBridge.sendGlossarySync(local)
                     }
                 }

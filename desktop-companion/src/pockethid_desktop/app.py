@@ -49,7 +49,11 @@ from pockethid_desktop.context_glossary import (
     strip_deprecated_default_aliases,
 )
 from pockethid_desktop.eval_log import EvalTraceLogger
-from pockethid_desktop.live_typer import InPlaceLiveTyper, is_status_placeholder
+from pockethid_desktop.live_typer import (
+    InPlaceLiveTyper,
+    compute_lcp_diff,
+    is_status_placeholder,
+)
 from pockethid_desktop.stt_engine import (
     AGENT_INITIAL_PROMPT,
     FasterWhisperEngine,
@@ -69,6 +73,7 @@ from pockethid_desktop.voice_commands import (
 )
 from pockethid_desktop.win32_injector import TextInjector, VALID_MOUSE_ACTIONS
 from pockethid_desktop.win32_system import (
+    get_foreground_focus_token,
     get_foreground_window_hwnd,
     get_foreground_window_title,
     is_non_text_shell_window,
@@ -129,6 +134,7 @@ class ControllerEvent:
     capture_mode: str = "dictation"
     pending_confirm_label: str = ""
     pending_confirm_id: str = ""
+    pending_confirm_source: str = ""
     live_caption: str = ""
     audio_ducked: bool = False
     latest_transcript: str = ""
@@ -523,6 +529,8 @@ class DesktopCompanionController:
         )
         self.audio_duck: AudioDuckManager = AudioDuckManager()
         self.audio_duck.recover_stale_state()
+        self._last_inject_skip_reason: str = ""
+        self._stale_partial_guard: tuple[str, int, float] | None = None
         self._unfocused_fallback_cb: Callable[[str], None] | None = None
 
         self._lock = threading.Lock()
@@ -537,6 +545,7 @@ class DesktopCompanionController:
         self._pending_yellow_plan: AgentPlan | None = None
         self._pending_yellow_id: str = ""
         self._pending_yellow_hwnd: int = 0
+        self._pending_yellow_focus_token: tuple[int, int, int, int] = (0, 0, 0, 0)
         self._pending_yellow_origin: str = "pc"
         self._pending_yellow_gen: int = 0
         self._pending_yellow_timer: threading.Timer | None = None
@@ -612,12 +621,14 @@ class DesktopCompanionController:
         return entry.text if entry is not None else ""
 
     def clear_recent_transcripts(self) -> None:
-        """Clear locally saved dictations, rolling context window, and opt-in eval logs."""
+        """Clear locally saved dictations, context window, eval logs, and notify listeners."""
         self.transcript_history.clear()
         self.context_window.clear()
         self.eval_logger.clear()
         with self._lock:
+            current_state = self._state
             self._last_transcript = ""
+        self._emit(current_state, message="Đã xóa lịch sử", last_transcript="")
 
     def _safe_inject_dictation(
         self,
@@ -627,10 +638,11 @@ class DesktopCompanionController:
         window_title: str,
         use_live_typer: bool = False,
     ) -> bool:
-        """Record text to local anti-loss vault, then inject (or copy fallback on Desktop shell).
+        """Record text to local anti-loss vault, then inject (or copy fallback safely).
 
-        Returns ``True`` if injected into a target app, ``False`` if held safely
-        in ``TranscriptHistory`` + clipboard fallback because Desktop/Taskbar had focus.
+        Returns ``True`` if injected into a target app, ``False`` if skipped and
+        held safely in ``TranscriptHistory`` + clipboard fallback (e.g. unfocused
+        Desktop shell, window switch, focus/caret drift, or diff > max_backspaces).
         """
         non_text_shell = is_non_text_shell_window()
         self.transcript_history.record(
@@ -642,6 +654,7 @@ class DesktopCompanionController:
         if non_text_shell:
             if use_live_typer:
                 self.live_typer.reset()
+                self._stale_partial_guard = None
             self._last_inject_skip_reason = "unfocused_shell"
             with self._lock:
                 cb = self._unfocused_fallback_cb
@@ -652,32 +665,52 @@ class DesktopCompanionController:
                     logger.debug("Unfocused dictation fallback callback failed", exc_info=True)
             return False
 
+        def _skip_with_fallback(reason: str) -> bool:
+            self._last_inject_skip_reason = reason
+            logger.info(
+                "Dictation injection skipped (%s); preserved text in TranscriptHistory",
+                reason,
+            )
+            with self._lock:
+                cb = self._unfocused_fallback_cb
+            if cb is not None:
+                try:
+                    cb(final_text)
+                except Exception:
+                    logger.debug("Skipped dictation fallback callback failed", exc_info=True)
+            return False
+
         if use_live_typer and self.config.live_type_enabled and self.live_typer.has_active_text:
+            self._stale_partial_guard = None
             backspaces, insert_text = self.live_typer.plan_commit(final_text)
             skip_reason = self.live_typer.last_commit_skipped_reason
             if skip_reason:
-                self._last_inject_skip_reason = skip_reason
-                logger.info(
-                    "Live-type commit skipped (%s); preserved text in TranscriptHistory",
-                    skip_reason,
-                )
-                with self._lock:
-                    cb = self._unfocused_fallback_cb
-                if cb is not None:
-                    try:
-                        cb(final_text)
-                    except Exception:
-                        logger.debug("Live-type skip fallback callback failed", exc_info=True)
-                return False
+                return _skip_with_fallback(skip_reason)
             self._last_inject_skip_reason = ""
             with self._inject_lock:
                 self._apply_live_replace_locked(backspaces, insert_text)
-        else:
-            if use_live_typer:
-                self.live_typer.reset()
-            self._last_inject_skip_reason = ""
-            with self._inject_lock:
-                self.injector.inject_text(final_text)
+            return True
+
+        if use_live_typer and self.config.live_type_enabled and self._stale_partial_guard is not None:
+            stale_text, stale_hwnd, stale_ts = self._stale_partial_guard
+            self._stale_partial_guard = None
+            if (self._clock() - stale_ts) <= 5.0 and stale_text:
+                cur_hwnd = self.live_typer._resolve_hwnd(None)
+                if stale_hwnd != 0 and cur_hwnd != 0 and cur_hwnd != stale_hwnd:
+                    return _skip_with_fallback("window_switched")
+                backspaces, insert_text = compute_lcp_diff(stale_text, final_text)
+                if backspaces > self.live_typer._max_backspaces:
+                    return _skip_with_fallback("diff_too_large")
+                self._last_inject_skip_reason = ""
+                with self._inject_lock:
+                    self._apply_live_replace_locked(backspaces, insert_text)
+                return True
+
+        if use_live_typer:
+            self.live_typer.reset()
+        self._last_inject_skip_reason = ""
+        with self._inject_lock:
+            self.injector.inject_text(final_text)
         return True
 
     def is_bluetooth_bridge_running(self) -> bool:
@@ -762,6 +795,11 @@ class DesktopCompanionController:
                 if self._pending_yellow_plan is not None
                 else ""
             )
+            pending_source = (
+                self._pending_yellow_origin
+                if self._pending_yellow_plan is not None
+                else ""
+            )
         active_source = active_capture or self.resolve_active_source()
 
         event = ControllerEvent(
@@ -776,6 +814,7 @@ class DesktopCompanionController:
             capture_mode=capture_mode,
             pending_confirm_label=pending_label,
             pending_confirm_id=pending_id,
+            pending_confirm_source=pending_source,
             live_caption=live_caption,
             audio_ducked=self.audio_duck.is_active,
             latest_transcript=self.get_latest_transcript_text(),
@@ -814,6 +853,11 @@ class DesktopCompanionController:
                 ),
                 "pending_confirm_id": (
                     self._pending_yellow_id
+                    if self._pending_yellow_plan is not None
+                    else ""
+                ),
+                "pending_confirm_source": (
+                    self._pending_yellow_origin
                     if self._pending_yellow_plan is not None
                     else ""
                 ),
@@ -1278,8 +1322,6 @@ class DesktopCompanionController:
 
         if incoming_ts < local_ts:
             return {"action": "keep_local", "glossary": self.get_glossary_sync_payload()}
-        if incoming_ts == local_ts:
-            return {"action": "in_sync", "glossary": self.get_glossary_sync_payload()}
 
         raw_g_en = payload.get("glossary_enabled")
         raw_d_en = payload.get("domain_context_enabled")
@@ -1303,6 +1345,34 @@ class DesktopCompanionController:
         removed_aliases: list[str] = []
         if raw_al is not None and incoming_mig < CURRENT_GLOSSARY_MIGRATION_VERSION:
             raw_al, removed_aliases = strip_deprecated_default_aliases(raw_al)
+
+        with self._lock:
+            local_g_en = bool(self.config.glossary_enabled)
+            local_d_en = bool(self.config.domain_context_enabled)
+            local_kw = list(self.config.user_keywords)
+            local_al = dict(self.config.user_aliases)
+            local_mig = int(self.config.glossary_migration_version)
+
+        if incoming_ts == local_ts:
+            same_content = (
+                (raw_g_en is None or raw_g_en == local_g_en)
+                and (raw_d_en is None or raw_d_en == local_d_en)
+                and (raw_kw is None or raw_kw == local_kw)
+                and (raw_al is None or dict(raw_al) == local_al)
+            )
+            if same_content and not removed_aliases and incoming_mig >= local_mig:
+                return {"action": "in_sync", "glossary": self.get_glossary_sync_payload()}
+            if removed_aliases or incoming_mig < local_mig:
+                # Local migrated state is newer semantically; bump timestamp so peer updates.
+                self.set_glossary_settings(
+                    updated_at=local_ts + 1,
+                    persist=persist,
+                    push_remote=False,
+                )
+                return {"action": "migrated", "glossary": self.get_glossary_sync_payload()}
+            if not same_content:
+                return {"action": "needs_sync", "glossary": self.get_glossary_sync_payload()}
+            return {"action": "in_sync", "glossary": self.get_glossary_sync_payload()}
 
         effective_ts = incoming_ts + 1 if removed_aliases else incoming_ts
         self.set_glossary_settings(
@@ -1348,11 +1418,30 @@ class DesktopCompanionController:
             )
         return build_dictation_prompt(base, keywords)
 
+    def _capture_agent_focus_token(self) -> tuple[int, int, int, int]:
+        """Return ``(top_hwnd, focus_hwnd, caret_hwnd, caret_top)`` for Agent target binding."""
+        hwnd = int(get_foreground_window_hwnd() or 0)
+        if hwnd == 0:
+            return (0, 0, 0, 0)
+        try:
+            tok = get_foreground_focus_token()
+            if tok and int(tok[0] or 0) == hwnd:
+                return (
+                    hwnd,
+                    int(tok[1] or 0),
+                    int(tok[2] or 0),
+                    int(tok[3] or 0),
+                )
+        except Exception:
+            logger.debug("Agent focus token lookup failed", exc_info=True)
+        return (hwnd, 0, 0, 0)
+
     def _clear_pending_yellow_locked(self) -> None:
         self._pending_yellow_gen += 1
         self._pending_yellow_plan = None
         self._pending_yellow_id = ""
         self._pending_yellow_hwnd = 0
+        self._pending_yellow_focus_token = (0, 0, 0, 0)
         self._pending_yellow_origin = "pc"
         timer = self._pending_yellow_timer
         self._pending_yellow_timer = None
@@ -1459,15 +1548,17 @@ class DesktopCompanionController:
             }
 
         if plan.safety == AgentSafetyLevel.YELLOW:
-            target_hwnd = get_foreground_window_hwnd()
+            target_token = self._capture_agent_focus_token()
+            target_hwnd = target_token[0]
             plan_id = uuid.uuid4().hex[:12]
             with self._lock:
                 self._pending_yellow_gen += 1
                 gen = self._pending_yellow_gen
                 self._pending_yellow_plan = plan
                 self._pending_yellow_id = plan_id
-                self._pending_yellow_hwnd = int(target_hwnd or 0)
-                self._pending_yellow_origin = str(source or "pc")
+                self._pending_yellow_hwnd = target_hwnd
+                self._pending_yellow_focus_token = target_token
+                self._pending_yellow_origin = str(source or "pc").strip().lower() or "pc"
             self._schedule_pending_yellow_expiry(gen)
             msg = f"⚠️ Xác nhận bấm {plan.summary}?"
             logger.info(
@@ -1515,43 +1606,110 @@ class DesktopCompanionController:
         }
 
     def confirm_pending_agent_action(
-        self, *, plan_id: str | None = None
+        self,
+        *,
+        plan_id: str | None = None,
+        source: str | None = None,
     ) -> dict[str, Any]:
-        """Execute a Yellow-tier Agent plan explicitly approved by the user.
+        """Execute a Yellow-tier Agent plan ONLY when ID, source, window, and control match.
 
-        Enforces both optional ``plan_id`` matching (preventing stale UI buttons
-        from approving a newer command) and target foreground ``hwnd`` matching
-        (preventing late confirmations from acting on a switched window).
+        Fail-closed P0 contract:
+        - Missing, empty, or mismatched ``plan_id`` is rejected without firing keys.
+        - Mismatched ``source`` (when provided) is rejected without firing keys.
+        - Unknown initial/current target HWND (``0``), switched top-level window,
+          switched child focus control, or moved caret control/line aborts safely.
         """
+        clean_id = str(plan_id).strip() if plan_id is not None else ""
+        if not clean_id:
+            return {"action": "agent_confirm_rejected", "reason": "missing_plan_id"}
+
         with self._lock:
             plan = self._pending_yellow_plan
             pending_id = self._pending_yellow_id
             pending_hwnd = self._pending_yellow_hwnd
-            origin_source = self._pending_yellow_origin or "pc"
+            pending_token = self._pending_yellow_focus_token
+            origin_source = (self._pending_yellow_origin or "pc").strip().lower()
             cur_state = self._state
             if plan is None:
                 return {"action": "noop"}
-            if plan_id is not None and str(plan_id).strip() and str(plan_id).strip() != pending_id:
+            if clean_id != pending_id:
                 return {"action": "agent_confirm_mismatch", "reason": "plan_id_mismatch"}
+            if source is not None:
+                clean_src = str(source).strip().lower()
+                if not clean_src or clean_src != origin_source:
+                    return {
+                        "action": "agent_confirm_mismatch",
+                        "reason": "source_mismatch",
+                    }
             self._clear_pending_yellow_locked()
 
-        if pending_hwnd != 0:
-            cur_hwnd = int(get_foreground_window_hwnd() or 0)
-            if cur_hwnd != pending_hwnd:
-                logger.info(
-                    "Agent YELLOW aborted (id=%s): foreground hwnd changed %s -> %s",
-                    pending_id,
-                    pending_hwnd,
-                    cur_hwnd,
-                )
-                self._emit(
-                    cur_state,
-                    message="⚠️ Đã hủy xác nhận vì cửa sổ đích đã thay đổi",
-                )
-                return {
-                    "action": "agent_confirm_aborted",
-                    "reason": "window_switched",
-                }
+        cur_token = self._capture_agent_focus_token()
+        cur_hwnd, cur_focus, cur_caret, cur_top = cur_token
+        _, pend_focus, pend_caret, pend_top = pending_token
+        if pending_hwnd == 0 or cur_hwnd == 0:
+            logger.info(
+                "Agent YELLOW aborted (id=%s): target hwnd unknown (%s -> %s)",
+                pending_id,
+                pending_hwnd,
+                cur_hwnd,
+            )
+            self._emit(
+                cur_state,
+                message="⚠️ Đã hủy xác nhận vì không xác định được cửa sổ đích",
+            )
+            return {
+                "action": "agent_confirm_aborted",
+                "reason": "target_unknown",
+            }
+        if cur_hwnd != pending_hwnd:
+            logger.info(
+                "Agent YELLOW aborted (id=%s): foreground hwnd changed %s -> %s",
+                pending_id,
+                pending_hwnd,
+                cur_hwnd,
+            )
+            self._emit(
+                cur_state,
+                message="⚠️ Đã hủy xác nhận vì cửa sổ đích đã thay đổi",
+            )
+            return {
+                "action": "agent_confirm_aborted",
+                "reason": "window_switched",
+            }
+        if pend_focus != 0 and (cur_focus == 0 or cur_focus != pend_focus):
+            logger.info(
+                "Agent YELLOW aborted (id=%s): child focus changed %s -> %s",
+                pending_id,
+                pend_focus,
+                cur_focus,
+            )
+            self._emit(
+                cur_state,
+                message="⚠️ Đã hủy xác nhận vì ô nhập đích đã thay đổi",
+            )
+            return {
+                "action": "agent_confirm_aborted",
+                "reason": "focus_changed",
+            }
+        if pend_caret != 0 and (
+            cur_caret == 0 or cur_caret != pend_caret or cur_top != pend_top
+        ):
+            logger.info(
+                "Agent YELLOW aborted (id=%s): caret control/line changed (%s,%s) -> (%s,%s)",
+                pending_id,
+                pend_caret,
+                pend_top,
+                cur_caret,
+                cur_top,
+            )
+            self._emit(
+                cur_state,
+                message="⚠️ Đã hủy xác nhận vì vị trí con trỏ đã thay đổi",
+            )
+            return {
+                "action": "agent_confirm_aborted",
+                "reason": "focus_changed",
+            }
 
         self._run_agent_plan_steps(plan, source=origin_source, duration_s=0.0)
         summary_str = f"⚡ {plan.summary}"
@@ -2189,7 +2347,14 @@ class DesktopCompanionController:
                     self._idle_event.set()
             self._emit(AppState.ERROR, message="Lỗi Mic ĐT", error=err_msg)
         else:
-            # "idle"
+            # "idle": keep brief stale-partial snapshot so a late final commit replaces
+            # instead of appending a duplicate copy after early idle.
+            if self.live_typer.has_active_text:
+                self._stale_partial_guard = (
+                    self.live_typer.active_text,
+                    self.live_typer._resolve_hwnd(None),
+                    self._clock(),
+                )
             self.live_typer.reset()
             self._release_phone_audio_duck()
             with self._lock:
@@ -2236,6 +2401,7 @@ class DesktopCompanionController:
             duck_mode = self.config.audio_duck_mode
             exclude_hp = self.config.audio_duck_exclude_headphones
         # Mute/duck BEFORE opening hardware mic so playback never leaks into the start of recording.
+        self._stale_partial_guard = None
         self.audio_duck.acquire("pc", mode=duck_mode, exclude_headphones=exclude_hp)
         try:
             self.recorder.start()
@@ -2499,6 +2665,7 @@ class DesktopCompanionController:
                 if had_pending_handoff:
                     self._last_phone_abort_at = None
                     self._cancel_phone_finish_timer_locked()
+                    self._stale_partial_guard = None
                     self._phone_audio_active = False
                     self._phone_audio_chunks = []
                     self._phone_audio_samples = 0
@@ -2514,6 +2681,7 @@ class DesktopCompanionController:
                 language = self.config.language
                 self._cancel_phone_finish_timer_locked()
                 self._last_phone_abort_at = None
+                self._stale_partial_guard = None
                 self._phone_audio_active = False
                 self._phone_audio_chunks = []
                 self._phone_audio_samples = 0
@@ -2715,7 +2883,7 @@ class DesktopCompanionController:
                     message=(
                         final_text
                         if injected_ok
-                        else "⚠️ Chưa chọn ô gõ — Đã lưu Lịch sử & chép Clipboard!"
+                        else "Chưa chèn — Đã lưu lịch sử"
                     ),
                     last_transcript=final_text,
                 )
@@ -2872,17 +3040,13 @@ class DesktopCompanionController:
             current_state = self._state
         if self.is_phone_connected():
             self._phone_session.update_status("idle")
-        if injected_ok:
-            emit_msg = final_text
-        elif skip_reason == "window_switched":
-            emit_msg = "⚠️ Đã đổi cửa sổ — Đã lưu Lịch sử & chép Clipboard!"
-        elif skip_reason == "diff_too_large":
-            emit_msg = "⚠️ Thay đổi quá lớn — Đã lưu Lịch sử & chép Clipboard!"
-        else:
-            emit_msg = "⚠️ Chưa chọn ô gõ — Đã lưu Lịch sử & chép Clipboard!"
         self._emit(
             current_state,
-            message=emit_msg,
+            message=(
+                final_text
+                if injected_ok
+                else "Chưa chèn — Đã lưu lịch sử"
+            ),
             last_transcript=final_text,
         )
         res_payload: dict[str, Any] = {

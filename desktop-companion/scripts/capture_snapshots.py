@@ -200,10 +200,10 @@ SNAPSHOT_REGISTRY: tuple[SnapshotSpec, ...] = (
         key="pill",
         target="desktop",
         filename="screenshot_desktop_pill.png",
-        viewport_w=390,
+        viewport_w=440,
         viewport_h=52,
         url_query="&window=pill",
-        description="Desktop v3.0.0 Floating Mic Pill (390x52)",
+        description="Desktop v3.1.3 Floating Mic Pill (440x52)",
     ),
     SnapshotSpec(
         key="iphone",

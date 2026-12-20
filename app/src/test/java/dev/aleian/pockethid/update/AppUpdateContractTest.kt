@@ -350,6 +350,81 @@ class AppUpdateContractTest {
         )
     }
 
+    @Test
+    fun `parseLatestAndroidReleaseFromListJson skips desktop-only and prerelease entries`() {
+        val listJson = """
+            [
+              {
+                "tag_name": "v3.1.3",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "PocketHID-Desktop-Setup-v3.1.3.exe",
+                    "size": 100000,
+                    "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v3.1.3/PocketHID-Desktop-Setup-v3.1.3.exe"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v2.4.4-rc1",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                  {
+                    "name": "PocketHID-v2.4.4-rc1-android.apk",
+                    "size": 48000000,
+                    "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.4-rc1/PocketHID-v2.4.4-rc1-android.apk"
+                  },
+                  {
+                    "name": "PocketHID-v2.4.4-rc1-android.apk.sha256",
+                    "size": 102,
+                    "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.4-rc1/PocketHID-v2.4.4-rc1-android.apk.sha256"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v2.4.3",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "PocketHID-v2.4.3-android-release.apk",
+                    "size": 47900000,
+                    "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.3/PocketHID-v2.4.3-android-release.apk"
+                  },
+                  {
+                    "name": "PocketHID-v2.4.3-android-release.apk.sha256",
+                    "size": 102,
+                    "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.3/PocketHID-v2.4.3-android-release.apk.sha256"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v2.4.4",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "PocketHID-v2.4.4-android-release.apk",
+                    "size": 48100000,
+                    "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.4/PocketHID-v2.4.4-android-release.apk"
+                  },
+                  {
+                    "name": "PocketHID-v2.4.4-android-release.apk.sha256",
+                    "size": 102,
+                    "browser_download_url": "https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.4/PocketHID-v2.4.4-android-release.apk.sha256"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val picked = AppUpdateContract.parseLatestAndroidReleaseFromListJson(listJson)
+        assertNotNull(picked)
+        assertEquals("v2.4.4", picked!!.tagName)
+        assertEquals(SemVer(2, 4, 4), picked.version)
+    }
+
     // --- Layer 2: SHA-256 Digest Parser & Verifier ---
 
     @Test

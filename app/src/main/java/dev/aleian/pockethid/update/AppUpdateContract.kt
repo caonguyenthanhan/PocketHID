@@ -83,6 +83,8 @@ object AppUpdateContract {
     const val GITHUB_REPO = "PocketHID"
     const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/caonguyenthanhan/PocketHID/releases/latest"
+    const val RELEASES_LIST_API_URL =
+        "https://api.github.com/repos/caonguyenthanhan/PocketHID/releases?per_page=15"
     const val EXPECTED_APPLICATION_ID = "dev.aleian.pockethid"
     const val TRUSTED_RELEASE_CERT_SHA256 =
         "21b4dd3c2919b844a5eb5c5de8c0d2a39ae9bec5b6042cabaf722e82d32961a9"
@@ -214,6 +216,27 @@ object AppUpdateContract {
      */
     fun parseLatestReleaseJson(json: String): ReleaseInfo? {
         val root = parseJsonValue(json) as? Map<*, *> ?: return null
+        return parseReleaseObject(root)
+    }
+
+    /**
+     * Fallback parser for `/releases?per_page=15` when `/releases/latest` points to a
+     * Desktop-only release (no `.apk` asset). Returns the highest valid stable Android release.
+     */
+    fun parseLatestAndroidReleaseFromListJson(json: String): ReleaseInfo? {
+        val list = parseJsonValue(json) as? List<*> ?: return null
+        var best: ReleaseInfo? = null
+        for (item in list) {
+            val obj = item as? Map<*, *> ?: continue
+            val candidate = parseReleaseObject(obj) ?: continue
+            if (best == null || candidate.version > best.version) {
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    private fun parseReleaseObject(root: Map<*, *>): ReleaseInfo? {
 
         if (root.containsKey("draft") && root["draft"] != false) return null
         if (root.containsKey("prerelease") && root["prerelease"] != false) return null

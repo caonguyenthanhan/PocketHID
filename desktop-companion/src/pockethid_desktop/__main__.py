@@ -829,7 +829,9 @@ def _run_service_mode(
     event_hub = ServiceEventHub()
     event_hub.attach_controller(controller)
     recorder.on_level = event_hub.publish_audio_level
-    controller.set_unfocused_dictation_callback(copy_text_to_clipboard)
+    # P0: Never silently overwrite the user's clipboard on skipped/unfocused dictation;
+    # text stays safely in TranscriptHistory for manual Copy on Pill or Hub.
+    controller.set_unfocused_dictation_callback(None)
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if sys.platform != "win32":

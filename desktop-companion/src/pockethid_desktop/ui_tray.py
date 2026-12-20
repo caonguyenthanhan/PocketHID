@@ -4048,7 +4048,11 @@ class TrayApp:
         self.controller.toggle_agent_recording()
 
     def _handle_confirm_agent(self) -> None:
-        self.controller.confirm_pending_agent_action()
+        st = self.controller.get_status()
+        self.controller.confirm_pending_agent_action(
+            plan_id=str(st.get("pending_confirm_id") or ""),
+            source=str(st.get("pending_confirm_source") or ""),
+        )
 
     def _handle_dismiss_agent(self) -> None:
         self.controller.dismiss_pending_agent_action()
@@ -4060,9 +4064,10 @@ class TrayApp:
         self.controller.cycle_quick_mic_source(persist=True)
 
     def _handle_unfocused_dictation(self, text: str) -> None:
-        self.pill.copy_to_clipboard(text)
+        # P0: Never silently overwrite the user's clipboard; keep text safe in History.
+        _ = text
         self._notify(
-            "Chưa chọn ô nhập chữ trên PC — đoạn văn vừa nói đã được lưu vào Lịch sử và sao chép sẵn vào Clipboard (Ctrl+V để dán)!",
+            "Chưa chèn — Đã lưu vào Lịch sử (mở thanh nổi hoặc tab Lịch sử để Copy).",
             "PocketHID — Đã bảo vệ bản ghi âm",
         )
 

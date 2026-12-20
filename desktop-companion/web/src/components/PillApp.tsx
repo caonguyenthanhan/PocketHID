@@ -199,6 +199,14 @@ export function PillApp() {
               ev.pending_confirm_label !== undefined
                 ? ev.pending_confirm_label
                 : prev.pending_confirm_label,
+            pending_confirm_id:
+              ev.pending_confirm_id !== undefined
+                ? ev.pending_confirm_id
+                : prev.pending_confirm_id,
+            pending_confirm_source:
+              ev.pending_confirm_source !== undefined
+                ? ev.pending_confirm_source
+                : prev.pending_confirm_source,
             audio_ducked:
               ev.audio_ducked !== undefined ? ev.audio_ducked : prev.audio_ducked,
             last_transcript:
@@ -308,8 +316,14 @@ export function PillApp() {
             </div>
             <button
               type="button"
-              disabled={!api}
-              onClick={() => void api?.confirmAgent()}
+              disabled={!api || !status.pending_confirm_id}
+              onClick={() => {
+                if (!status.pending_confirm_id) return;
+                void api?.confirmAgent(
+                  status.pending_confirm_id,
+                  status.pending_confirm_source || undefined,
+                );
+              }}
               className="h-8 px-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <Check className="w-3.5 h-3.5" aria-hidden="true" />

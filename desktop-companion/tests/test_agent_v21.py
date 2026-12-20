@@ -231,8 +231,8 @@ def test_agent_tier2_tiny_ai_fallback_validates_and_classifies() -> None:
     assert p1.tier == "tier1_instant"
     assert editor._generator.calls == 0
 
-    # Complex natural request falls back cleanly to Tier-2 Tiny AI,
-    # ALWAYS requiring YELLOW confirmation (LLM never auto-executes actions).
+    # Complex natural request falls back cleanly to Tier-2 Tiny AI and MUST require
+    # YELLOW confirmation (R06: never auto-execute AI-guessed Agent hotkeys).
     p2 = engine.plan("lấy lại cái trang web hồi nãy mới bấm nhầm dấu x")
     assert p2.tier == "tier2_tiny_ai"
     assert p2.safety == AgentSafetyLevel.YELLOW
@@ -288,7 +288,23 @@ def test_controller_agent_pc_mic_yellow_confirm_and_bridges() -> None:
     assert injector.hotkeys == [("win", "v")]  # NOT fired yet!
     assert controller.get_status()["pending_confirm_label"] == "Alt + F4"
 
-    confirmed = controller.confirm_pending_agent_action()
+    # Missing plan_id must be rejected without firing hotkeys (P0 fail-closed)
+    rejected = controller.confirm_pending_agent_action()
+    assert rejected["action"] == "agent_confirm_rejected"
+    assert rejected["reason"] == "missing_plan_id"
+    assert injector.hotkeys == [("win", "v")]
+    # Wrong source must be rejected without firing hotkeys (P0 fail-closed)
+    wrong_src = controller.confirm_pending_agent_action(
+        plan_id=res["plan_id"],
+        source="phone",
+    )
+    assert wrong_src["action"] == "agent_confirm_mismatch"
+    assert wrong_src["reason"] == "source_mismatch"
+    assert injector.hotkeys == [("win", "v")]
+    confirmed = controller.confirm_pending_agent_action(
+        plan_id=res["plan_id"],
+        source="pc",
+    )
     assert confirmed["action"] == "agent_executed"
     assert injector.hotkeys == [("win", "v"), ("alt", "f4")]
     assert controller.get_status()["pending_confirm_label"] == ""

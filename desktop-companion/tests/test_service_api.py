@@ -457,7 +457,16 @@ def test_action_settings_glossary_history_stats_and_system_endpoints(
     assert st == 200 and res == {"ok": True, "dismissed": True}
     agent_res = controller.execute_agent_utterance("đóng cửa sổ", source="pc")
     assert agent_res["action"] == "agent_confirm"
-    st, _, res = _http_request(port, "POST", "/api/action/confirm-agent", token=token)
+    # P0: missing plan_id must be rejected with HTTP 400
+    st_bad, _, _ = _http_request(port, "POST", "/api/action/confirm-agent", token=token)
+    assert st_bad == 400
+    st, _, res = _http_request(
+        port,
+        "POST",
+        "/api/action/confirm-agent",
+        token=token,
+        body={"plan_id": agent_res["plan_id"], "source": "pc"},
+    )
     assert st == 200 and res is not None and res["ok"] is True and res["action"] == "agent_executed"
 
     # Unload AI

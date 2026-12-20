@@ -215,6 +215,7 @@ def _serialize_controller_event(event: ControllerEvent) -> dict[str, Any]:
         "capture_mode": event.capture_mode,
         "pending_confirm_label": event.pending_confirm_label,
         "pending_confirm_id": event.pending_confirm_id,
+        "pending_confirm_source": event.pending_confirm_source,
         "live_caption": event.live_caption,
         "audio_ducked": event.audio_ducked,
         "latest_transcript": event.latest_transcript,
@@ -751,25 +752,38 @@ def create_service_app(
         }
 
     @app.post("/api/action/confirm-agent")
-    async def action_confirm_agent(request: Request) -> dict[str, Any]:
-        plan_id: str | None = None
+    async def action_confirm_agent(request: Request) -> JSONResponse:
+        plan_id = ""
+        source: str | None = None
         try:
             raw_body = await request.body()
-            if raw_body:
-                parsed = json.loads(raw_body.decode("utf-8"))
-                if isinstance(parsed, dict) and parsed.get("plan_id") is not None:
-                    plan_id = str(parsed.get("plan_id"))
+            if not raw_body:
+                return JSONResponse(
+                    {"ok": False, "action": "agent_confirm_rejected", "reason": "missing_plan_id"},
+                    status_code=400,
+                )
+            parsed = json.loads(raw_body.decode("utf-8"))
+            if isinstance(parsed, dict):
+                raw_pid = parsed.get("plan_id")
+                plan_id = str(raw_pid).strip() if raw_pid is not None else ""
+                raw_src = parsed.get("source")
+                if raw_src is not None:
+                    source = str(raw_src).strip().lower()
         except Exception:
-            plan_id = None
-        try:
-            res = (
-                controller.confirm_pending_agent_action(plan_id=plan_id)
-                if plan_id is not None
-                else controller.confirm_pending_agent_action()
+            return JSONResponse(
+                {"ok": False, "action": "agent_confirm_rejected", "reason": "invalid_payload"},
+                status_code=400,
             )
+        if not plan_id:
+            return JSONResponse(
+                {"ok": False, "action": "agent_confirm_rejected", "reason": "missing_plan_id"},
+                status_code=400,
+            )
+        try:
+            res = controller.confirm_pending_agent_action(plan_id=plan_id, source=source)
         except TypeError:
-            res = controller.confirm_pending_agent_action()
-        return {"ok": True, **res}
+            res = controller.confirm_pending_agent_action(plan_id=plan_id)
+        return JSONResponse({"ok": True, **res})
 
     @app.post("/api/action/dismiss-agent")
     async def action_dismiss_agent() -> dict[str, Any]:
