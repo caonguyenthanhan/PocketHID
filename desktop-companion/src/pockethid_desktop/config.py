@@ -466,6 +466,17 @@ def load_config(
     known_fields = set(DesktopConfig.__dataclass_fields__.keys())
     filtered: dict[str, Any] = {k: v for k, v in raw_data.items() if k in known_fields}
 
+    # Migrate exact deprecated built-in aliases persisted by older versions (e.g. v3.1.0)
+    # while preserving any user-customized value for those keys.
+    if isinstance(filtered.get("user_aliases"), dict):
+        from pockethid_desktop.context_glossary import strip_deprecated_default_aliases
+
+        cleaned_aliases, removed_aliases = strip_deprecated_default_aliases(
+            filtered["user_aliases"]
+        )
+        if removed_aliases:
+            filtered["user_aliases"] = cleaned_aliases
+
     # Apply environment variable overrides
     str_env_map = {
         "POCKETHID_HOTKEY": "hotkey",

@@ -79,7 +79,7 @@ export function GlossaryTab({
         <div>
           <h1 className="text-2xl font-bold text-ink">Từ điển cá nhân</h1>
           <p className="text-sm text-muted mt-0.5">
-            Tự sửa lỗi nhận diện tức thời (0 ms) và đồng bộ hai chiều ĐT ↔ PC.
+            Tự sửa lỗi nhận diện tức thời và đồng bộ hai chiều ĐT ↔ PC.
           </p>
         </div>
         <Badge tone="info">
@@ -94,14 +94,14 @@ export function GlossaryTab({
         <Card
           className="lg:col-span-8"
           title="Cấu hình thuật ngữ &amp; sửa lỗi"
-          subtitle="Mỗi dòng một mục; từ điển áp dụng ngay mà không tốn thêm RAM."
+          subtitle="Mỗi dòng một mục; từ điển áp dụng cục bộ ngay trước khi gõ."
         >
           <div className="space-y-4">
             <div className="divide-y divide-line-subtle border-b border-line-subtle pb-2">
               <Toggle
                 checked={glossaryEnabled}
                 onChange={setGlossaryEnabled}
-                label="Tự sửa lỗi 0 ms theo từ điển"
+                label="Tự sửa lỗi theo từ điển"
                 description="Tự động thay cụm từ nghe nhầm sang thuật ngữ đúng có bảo vệ ranh giới từ."
               />
               <Toggle

@@ -76,6 +76,35 @@ DEFAULT_USER_ALIASES: dict[str, str] = {
     "độ chính xét": "độ chính xác",
 }
 
+# Exact deprecated built-in alias pairs removed during config migration.
+# Only matches when BOTH key and value equal the old default so user-customized
+# entries (e.g. "áp": "áp suất") are always preserved.
+DEPRECATED_DEFAULT_ALIASES: dict[str, str] = {
+    "áp": "app",
+    "asen": "Agent",
+    "asian": "Agent",
+    "cái lốc": "cái log",
+    "like option": "Live Caption",
+}
+
+
+def strip_deprecated_default_aliases(
+    aliases: Mapping[str, str],
+) -> tuple[dict[str, str], list[str]]:
+    """Remove exact deprecated built-in alias pairs while keeping custom values."""
+    cleaned: dict[str, str] = {}
+    removed: list[str] = []
+    for raw_k, raw_v in aliases.items():
+        if not isinstance(raw_k, str) or not isinstance(raw_v, str):
+            continue
+        k = raw_k.strip().lower()
+        v = raw_v.strip()
+        if k in DEPRECATED_DEFAULT_ALIASES and v == DEPRECATED_DEFAULT_ALIASES[k]:
+            removed.append(k)
+            continue
+        cleaned[raw_k] = raw_v
+    return cleaned, removed
+
 # Negative Vietnamese compound-word guards so short aliases never corrupt normal prose
 _ALIAS_PREV_GUARDS: dict[str, frozenset[str]] = {
     "áp": frozenset(

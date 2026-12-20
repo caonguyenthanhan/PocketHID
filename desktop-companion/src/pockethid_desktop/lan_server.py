@@ -583,7 +583,7 @@ class DesktopLanServer:
                             {"ok": False, "error": "field_error_must_be_string"},
                         )
                         return
-                    source = payload.get("source", "")
+                    source = body.get("source", "")
                     if not isinstance(source, str):
                         source = ""
                     try:

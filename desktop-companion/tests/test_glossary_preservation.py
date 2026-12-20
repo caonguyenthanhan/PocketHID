@@ -40,3 +40,40 @@ def test_default_glossary_preserves_valid_prose(valid_text: str) -> None:
 def test_default_glossary_fixes_unambiguous_aliases(raw: str, expected: str) -> None:
     glossary = PersonalGlossary(aliases=dict(DEFAULT_USER_ALIASES), enabled=True)
     assert glossary.apply(raw) == expected
+
+
+def test_load_config_migrates_deprecated_default_aliases_preserving_custom(tmp_path) -> None:
+    import json
+    from pockethid_desktop.config import load_config
+
+    cfg_path = tmp_path / "desktop_config.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "user_aliases": {
+                    "áp": "app",
+                    "asen": "Agent",
+                    "asian": "Agent",
+                    "cái lốc": "cái log",
+                    "like option": "Live Caption",
+                    "azern": "Agent",
+                    "custom_key": "MyCustomTerm",
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_config(config_path=cfg_path, env={})
+    for bad in ("áp", "asen", "asian", "cái lốc", "like option"):
+        assert bad not in loaded.user_aliases
+    assert loaded.user_aliases["azern"] == "Agent"
+    assert loaded.user_aliases["custom_key"] == "MyCustomTerm"
+
+    # Custom override with same key ("áp" -> "áp suất") MUST be preserved
+    cfg_path.write_text(
+        json.dumps({"user_aliases": {"áp": "áp suất"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    loaded_custom = load_config(config_path=cfg_path, env={})
+    assert loaded_custom.user_aliases["áp"] == "áp suất"

@@ -358,7 +358,7 @@ def test_health_state_pairing_rotate_and_lan_endpoints(service_env: dict[str, An
     st, _, health = _http_request(port, "GET", "/api/health", token=token)
     assert st == 200 and health is not None
     assert health["ok"] is True
-    assert health["version"] == __version__ == "3.1.0"
+    assert health["version"] == __version__
     assert health["service_pid"] == os.getpid()
     assert health["uptime_s"] >= 0.0
 
@@ -770,7 +770,7 @@ def test_cli_service_handshake_auth_and_stdin_eof_exit(tmp_path: Path) -> None:
         st_ok, _, body = _http_request(bound_port, "GET", "/api/health", token=token)
         assert st_ok == 200 and body is not None
         assert body["ok"] is True
-        assert body["version"] == "3.1.0"
+        assert body["version"] == __version__
 
         # Closing stdin pipe triggers clean shutdown (zero orphan processes)
         assert proc.stdin is not None
