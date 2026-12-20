@@ -10,7 +10,8 @@ data class GlossarySyncPayload(
     val domainContextEnabled: Boolean = true,
     val userKeywords: List<String> = emptyList(),
     val userAliases: Map<String, String> = emptyMap(),
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val migrationVersion: Int = GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION
 )
 
 /**
@@ -22,6 +23,27 @@ object GlossarySyncHelper {
     const val MAX_KEYWORDS: Int = 80
     const val MAX_ALIASES: Int = 150
     const val CMD_SYNC_GLOSSARY: String = "sync_glossary"
+    const val CURRENT_GLOSSARY_MIGRATION_VERSION: Int = 1
+
+    /** Exact deprecated built-in alias pairs stripped from un-migrated peers/payloads. */
+    val DEPRECATED_DEFAULT_ALIASES: Map<String, String> = mapOf(
+        "áp" to "app",
+        "asen" to "Agent",
+        "asian" to "Agent",
+        "cái lốc" to "cái log",
+        "like option" to "Live Caption"
+    )
+
+    fun stripDeprecatedDefaultAliases(aliases: Map<String, String>): Map<String, String> {
+        val cleaned = LinkedHashMap<String, String>()
+        for ((rawK, rawV) in aliases) {
+            val k = Normalizer.normalize(rawK.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
+            val v = Normalizer.normalize(rawV.trim(), Normalizer.Form.NFC)
+            if (DEPRECATED_DEFAULT_ALIASES[k] == v) continue
+            cleaned[rawK] = rawV
+        }
+        return cleaned
+    }
 
     private val KEYWORD_SPLIT_RE = Regex("[,\\r\\n]+")
     private val LINE_SPLIT_RE = Regex("\\r?\\n")
@@ -108,7 +130,8 @@ object GlossarySyncHelper {
             domainContextEnabled = payload.domainContextEnabled,
             userKeywords = cleanKeywords,
             userAliases = cleanAliases,
-            updatedAt = payload.updatedAt.coerceAtLeast(0L)
+            updatedAt = payload.updatedAt.coerceAtLeast(0L),
+            migrationVersion = payload.migrationVersion.coerceAtLeast(0)
         )
     }
 
@@ -198,6 +221,8 @@ object GlossarySyncHelper {
         }
         sb.append("},\"updated_at\":")
         sb.append(clean.updatedAt)
+        sb.append(",\"migration_version\":")
+        sb.append(clean.migrationVersion)
         sb.append('}')
         return sb.toString()
     }
@@ -213,7 +238,11 @@ object GlossarySyncHelper {
     fun parseSyncFrame(json: String, requireCmd: Boolean = true): GlossarySyncPayload? {
         val trimmed = json.trim()
         if (trimmed.isEmpty()) return null
-        val obj = parseGlossaryJsonObject(trimmed) ?: return null
+        val rootObj = parseGlossaryJsonObject(trimmed) ?: return null
+        // Unwrap Desktop POST /glossary response envelope: {"ok":true,"action":"...","glossary":{...}}
+        @Suppress("UNCHECKED_CAST")
+        val nestedGlossary = rootObj["glossary"] as? Map<String, Any?>
+        val obj = if (!requireCmd && nestedGlossary != null) nestedGlossary else rootObj
 
         val cmdValue = obj["cmd"]
         if (requireCmd) {
@@ -234,12 +263,18 @@ object GlossarySyncHelper {
         val glossaryEnabled = (obj["glossary_enabled"] as? Boolean) ?: true
         val domainContextEnabled = (obj["domain_context_enabled"] as? Boolean) ?: true
         val updatedAt = (obj["updated_at"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        val migrationVersion = (obj["migration_version"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
 
         @Suppress("UNCHECKED_CAST")
         val keywords = (obj["user_keywords"] as? List<String>) ?: emptyList()
 
         @Suppress("UNCHECKED_CAST")
-        val aliases = (obj["user_aliases"] as? Map<String, String>) ?: emptyMap()
+        val rawAliases = (obj["user_aliases"] as? Map<String, String>) ?: emptyMap()
+        val aliases = if (migrationVersion < CURRENT_GLOSSARY_MIGRATION_VERSION) {
+            stripDeprecatedDefaultAliases(rawAliases)
+        } else {
+            rawAliases
+        }
 
         return sanitizePayload(
             GlossarySyncPayload(
@@ -247,7 +282,8 @@ object GlossarySyncHelper {
                 domainContextEnabled = domainContextEnabled,
                 userKeywords = keywords,
                 userAliases = aliases,
-                updatedAt = updatedAt
+                updatedAt = updatedAt,
+                migrationVersion = migrationVersion.coerceAtLeast(CURRENT_GLOSSARY_MIGRATION_VERSION)
             )
         )
     }
@@ -428,6 +464,11 @@ object GlossarySyncHelper {
             val value: Any? = when {
                 key == "user_keywords" && json[i] == '[' -> parseStringArray() ?: return null
                 key == "user_aliases" && json[i] == '{' -> parseStringMap() ?: return null
+                key == "glossary" && json[i] == '{' -> {
+                    val nestedStart = i
+                    if (!skipNested('{', '}')) return null
+                    parseGlossaryJsonObject(json.substring(nestedStart, i)) ?: return null
+                }
                 json[i] == '"' -> parseString() ?: return null
                 json[i] == '{' -> {
                     if (!skipNested('{', '}')) return null

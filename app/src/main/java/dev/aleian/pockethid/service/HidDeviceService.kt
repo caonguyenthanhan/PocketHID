@@ -491,7 +491,7 @@ class HidDeviceService : Service() {
                             token = current.desktopBridgeToken,
                             payload = payload
                         )
-                        if (merged != null && merged.updatedAt > payload.updatedAt) {
+                        if (merged != null && (merged.updatedAt > payload.updatedAt || merged.migrationVersion > payload.migrationVersion)) {
                             lastAppliedIncomingGlossaryTs = merged.updatedAt
                             SettingsRepository.applyGlossarySync(merged)
                         }

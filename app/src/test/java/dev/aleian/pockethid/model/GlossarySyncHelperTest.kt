@@ -155,4 +155,59 @@ class GlossarySyncHelperTest {
         assertNull(GlossarySyncHelper.parseSyncFrame("{\"cmd\":\"other\",\"updated_at\":12}", requireCmd = false))
         assertNull(GlossarySyncHelper.parseSyncFrame("not-json", requireCmd = false))
     }
+
+    @Test
+    fun parseSyncFrame_unwrapsDesktopEnvelope_andPreservesMigrationVersion() {
+        val envelope = """
+            {
+              "ok": true,
+              "action": "migrated",
+              "glossary": {
+                "glossary_enabled": true,
+                "domain_context_enabled": true,
+                "user_keywords": ["PSCAD"],
+                "user_aliases": {"áp": "app", "azern": "Agent"},
+                "updated_at": 102,
+                "migration_version": 1
+              }
+            }
+        """.trimIndent()
+        val parsed = GlossarySyncHelper.parseSyncFrame(envelope, requireCmd = false)
+        assertNotNull(parsed)
+        assertEquals(102L, parsed!!.updatedAt)
+        assertEquals(1, parsed.migrationVersion)
+        // Migrated peer keeps deliberate user override ("áp" -> "app")
+        assertEquals("app", parsed.userAliases["áp"])
+        assertEquals("Agent", parsed.userAliases["azern"])
+
+        // Round-trip outgoing JSON includes migration_version
+        val outgoing = GlossarySyncHelper.buildJsonPayload(parsed)
+        assertTrue(outgoing.contains("\"migration_version\":1"))
+    }
+
+    @Test
+    fun parseSyncFrame_stripsDeprecatedDefaults_onlyFromUnmigratedPayload() {
+        val legacy = """
+            {
+              "user_aliases": {
+                "áp": "app",
+                "asen": "Agent",
+                "asian": "Agent",
+                "cái lốc": "cái log",
+                "like option": "Live Caption",
+                "azern": "Agent"
+              },
+              "updated_at": 101
+            }
+        """.trimIndent()
+        val parsedLegacy = GlossarySyncHelper.parseSyncFrame(legacy, requireCmd = false)
+        assertNotNull(parsedLegacy)
+        assertFalse(parsedLegacy!!.userAliases.containsKey("áp"))
+        assertFalse(parsedLegacy.userAliases.containsKey("asen"))
+        assertFalse(parsedLegacy.userAliases.containsKey("asian"))
+        assertFalse(parsedLegacy.userAliases.containsKey("cái lốc"))
+        assertFalse(parsedLegacy.userAliases.containsKey("like option"))
+        assertEquals("Agent", parsedLegacy.userAliases["azern"])
+        assertEquals(GlossarySyncHelper.CURRENT_GLOSSARY_MIGRATION_VERSION, parsedLegacy.migrationVersion)
+    }
 }

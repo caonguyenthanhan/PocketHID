@@ -184,7 +184,7 @@ class BluetoothVoiceBridgeTest {
             "{\"cmd\":\"sync_glossary\",\"glossary_enabled\":true,\"domain_context_enabled\":true," +
                 "\"user_keywords\":[\"Tiny LLM\",\"Context Window\"]," +
                 "\"user_aliases\":{\"tia libya\":\"Tiny LLM\",\"bị up a\":\"PWA\"}," +
-                "\"updated_at\":1766150000}\n",
+                "\"updated_at\":1766150000,\"migration_version\":1}\n",
             frame
         )
 
