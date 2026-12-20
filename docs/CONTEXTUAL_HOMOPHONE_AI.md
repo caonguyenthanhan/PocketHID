@@ -50,6 +50,27 @@ flowchart TD
 - **`v3.3.0`** — Bộ giải nghĩa đồng âm / gần âm theo ngữ cảnh (chọn ứng viên, ngưỡng tin cậy bảo thủ).
 - **`v3.4.0`** — Cá nhân hóa theo thói quen phát âm và lĩnh vực làm việc của từng người dùng.
 
-## 5. Tiêu chí nghiệm thu & quyền riêng tư
-- **Tiêu chí chính:** `false-correction rate` (tỷ lệ câu vốn đúng bị sửa thành sai), độ trễ mỗi cụm nghi ngờ, tỷ lệ bảo toàn nguyên ý (0% cắt câu, 0% rò ngữ cảnh).
-- **Quyền riêng tư:** xử lý cục bộ mặc định; chỉ lưu log đối chiếu local khi người dùng chủ động bật đánh giá, không gửi nội dung ra ngoài.
+## 5. Yêu cầu bảo vệ bắt buộc (bổ sung từ Manager Review)
+- **Phân biệt nhiều nghĩa trong cùng một câu:** ví dụ `"Mở app tính toán sụt áp"` → giữ nguyên `app` và `sụt áp` đúng theo vị trí từng từ.
+- **Bảo vệ số liệu, đơn vị và mã thiết bị:** tuyệt đối không tự sửa `110 kV`, `50 Hz`, `87T`, `IEC 60909`, số hiệu thiết bị/tiêu chuẩn.
+- **Tách biệt Dictation và Agent:** đọc hướng dẫn `"nhấn Shift Enter"` trong chế độ Dictation không được thực thi phím tắt.
+- **Cho phép sửa sai và hoàn tác:** luôn lưu câu STT ban đầu để người dùng khôi phục chỉ với 1 thao tác.
+
+## 6. KPI nghiệm thu đề xuất cho `v3.2.0` (Shadow Mode)
+
+> **Nguyên tắc sản phẩm:** *PocketHID được phép bỏ sót một từ nghe nhầm, nhưng không được tự ý thay đổi ý định của người dùng.*
+
+| Chỉ số | Mục tiêu ban đầu |
+|---|---|
+| Sửa sai trên câu vốn đúng (*false-correction rate*) | `≤ 0,5%` |
+| Sửa đúng trường hợp nghe nhầm | `≥ 85%` |
+| Thay đổi ngoài cụm từ được phép | `0` |
+| Thực thi nhầm lệnh trong bộ kiểm thử | `0` |
+| Độ trễ bổ sung P95 | `≤ 500 ms` |
+| Bộ kiểm thử độc lập | `≥ 1.000` câu |
+
+- **`v3.2.0` chạy Shadow Mode:** AI chỉ dự đoán & ghi log đối chiếu, **chưa** can thiệp vào văn bản thực tế.
+- **`v3.3.0`:** chỉ bật tự động sửa khi đạt đủ các ngưỡng KPI trên thực đo cục bộ.
+
+## 7. Quyền riêng tư
+- Xử lý cục bộ mặc định; chỉ lưu log đối chiếu local khi người dùng chủ động bật đánh giá, không gửi nội dung ra ngoài.

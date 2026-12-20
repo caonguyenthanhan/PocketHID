@@ -136,12 +136,20 @@ object GlossarySyncHelper {
     }
 
     fun fromSettings(settings: AppSettings): GlossarySyncPayload {
+        val migVer = settings.glossaryMigrationVersion.coerceAtLeast(0)
+        val parsedAliases = parseAliases(settings.glossaryAliases)
+        val effectiveAliases = if (migVer < CURRENT_GLOSSARY_MIGRATION_VERSION) {
+            stripDeprecatedDefaultAliases(parsedAliases)
+        } else {
+            parsedAliases
+        }
         return GlossarySyncPayload(
             glossaryEnabled = settings.glossaryEnabled,
             domainContextEnabled = settings.domainContextEnabled,
             userKeywords = parseKeywords(settings.glossaryKeywords),
-            userAliases = parseAliases(settings.glossaryAliases),
-            updatedAt = settings.glossaryUpdatedAtSec.coerceAtLeast(0L)
+            userAliases = effectiveAliases,
+            updatedAt = settings.glossaryUpdatedAtSec.coerceAtLeast(0L),
+            migrationVersion = migVer
         )
     }
 
@@ -152,7 +160,8 @@ object GlossarySyncHelper {
             domainContextEnabled = clean.domainContextEnabled,
             glossaryKeywords = formatKeywords(clean.userKeywords),
             glossaryAliases = formatAliases(clean.userAliases),
-            glossaryUpdatedAtSec = clean.updatedAt
+            glossaryUpdatedAtSec = clean.updatedAt,
+            glossaryMigrationVersion = clean.migrationVersion.coerceAtLeast(settings.glossaryMigrationVersion)
         )
     }
 

@@ -1,4 +1,4 @@
-﻿# One-click runner for Owner: records any missing prompts (auto-silence) then
+# One-click runner for Owner: records any missing prompts (auto-silence) then
 # benchmarks all 3 locally cached STT models offline with a free-RAM guard.
 param(
     [double]$MinFreeRamMB = 1800,
