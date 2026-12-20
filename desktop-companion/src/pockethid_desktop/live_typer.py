@@ -324,6 +324,13 @@ class InPlaceLiveTyper:
             self._clear_active_locked()
             return backspaces
 
+    def invalidate_session(self, reason: str = "external_edit") -> None:
+        """Latch session shut and forget uncommitted partial without emitting backspaces."""
+        with self._lock:
+            self._clear_active_locked()
+            self._session_blocked_reason = reason
+            self.last_commit_skipped_reason = reason
+
     def reset(self) -> None:
         """Clear internal tracking state and session latch without emitting backspaces."""
         with self._lock:

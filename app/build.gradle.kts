@@ -34,8 +34,8 @@ android {
         applicationId = "dev.aleian.pockethid"
         minSdk = 28
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.4.4-rc3"
+        versionCode = 24
+        versionName = "2.4.4-rc4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

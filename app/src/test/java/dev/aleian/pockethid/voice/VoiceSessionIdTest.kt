@@ -69,7 +69,10 @@ class VoiceSessionIdTest {
             )
         )
         assertTrue(stale is dev.aleian.pockethid.bridge.BridgeResult.Failure)
-        assertEquals("unregistered_session", (stale as dev.aleian.pockethid.bridge.BridgeResult.Failure).reason)
+        val staleF = stale as dev.aleian.pockethid.bridge.BridgeResult.Failure
+        assertEquals("unregistered_session", staleF.reason)
+        assertTrue(staleF.isRejected)
+        assertFalse(staleF.canFallbackToHid)
 
         val deferred = DesktopLanBridgeClient.interpretBridgeActionResult(
             dev.aleian.pockethid.bridge.BridgeResult.Success(
@@ -77,7 +80,9 @@ class VoiceSessionIdTest {
             )
         )
         assertTrue(deferred is dev.aleian.pockethid.bridge.BridgeResult.Failure)
-        assertEquals("keep draft", (deferred as dev.aleian.pockethid.bridge.BridgeResult.Failure).reason)
+        val defF = deferred as dev.aleian.pockethid.bridge.BridgeResult.Failure
+        assertEquals("keep draft", defF.reason)
+        assertFalse(defF.canFallbackToHid)
 
         val skipped = DesktopLanBridgeClient.interpretBridgeActionResult(
             dev.aleian.pockethid.bridge.BridgeResult.Success(
@@ -85,6 +90,19 @@ class VoiceSessionIdTest {
             )
         )
         assertTrue(skipped is dev.aleian.pockethid.bridge.BridgeResult.Failure)
+        assertFalse((skipped as dev.aleian.pockethid.bridge.BridgeResult.Failure).canFallbackToHid)
+
+        val postSendTimeout = dev.aleian.pockethid.bridge.BridgeResult.Failure(
+            reason = "Connection timed out",
+            transportSent = true
+        )
+        assertFalse(postSendTimeout.canFallbackToHid)
+
+        val unreachable = dev.aleian.pockethid.bridge.BridgeResult.Failure(
+            reason = "Connection refused",
+            transportSent = false
+        )
+        assertTrue(unreachable.canFallbackToHid)
 
         val ok = DesktopLanBridgeClient.interpretBridgeActionResult(
             dev.aleian.pockethid.bridge.BridgeResult.Success(

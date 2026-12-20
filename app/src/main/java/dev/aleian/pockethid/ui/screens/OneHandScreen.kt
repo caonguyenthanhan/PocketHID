@@ -697,7 +697,8 @@ fun OneHandScreen(
                                         }
                                     }
                                     is BridgeResult.Failure -> {
-                                        val hidSum = if (btReady && transport != null) {
+                                        // P0-06: NEVER bypass Desktop rejection or uncertain post-send timeout via HID.
+                                        val hidSum = if (res.canFallbackToHid && btReady && transport != null) {
                                             VoiceAgentHidFallback.execute(text, transport)
                                         } else {
                                             null
@@ -758,7 +759,8 @@ fun OneHandScreen(
                                     }
                                 }
                                 is BridgeResult.Failure -> {
-                                    if (btReady && transport != null) {
+                                    // P0-06: NEVER fall back to HID after Desktop rejected or transport state is ambiguous.
+                                    if (res.canFallbackToHid && btReady && transport != null) {
                                         val aliased = GlossarySyncHelper.applyAliases(
                                             text = text,
                                             aliases = GlossarySyncHelper.parseAliases(currentSettings.glossaryAliases),
@@ -776,7 +778,7 @@ fun OneHandScreen(
                                     } else {
                                         triggerFeedback(PocketStrings.oneHandVoiceLanFailed(currentLang, res.reason))
                                     }
-                                    if (wasDeskMicSession && isDeskMicArmed) {
+                                    if (wasDeskMicSession && isDeskMicArmed && res.action != "stale_ignored") {
                                         DesktopLanBridgeClient.reportPhoneStatus(
                                             host = currentSettings.desktopBridgeHost,
                                             port = currentSettings.desktopBridgePort,

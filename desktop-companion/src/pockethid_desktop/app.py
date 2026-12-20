@@ -777,6 +777,27 @@ class DesktopCompanionController:
         self._last_phone_abort_is_tagged = False
         return True
 
+    def _has_live_or_pending_partial(self) -> bool:
+        """Return True if an active OR pending-after-idle live-typed partial owns editor tail text."""
+        if self.live_typer.has_active_text:
+            return True
+        with self._lock:
+            return bool(
+                (self._pending_phone_stale_partial and self._pending_phone_stale_partial[0])
+                or (self._stale_partial_guard and self._stale_partial_guard[0])
+            )
+
+    def _invalidate_live_partial_for_external_edit(self, reason: str) -> None:
+        """Prevent any active/pending partial from backspacing after external edit or selection change."""
+        self.live_typer.invalidate_session(reason)
+        with self._lock:
+            if self._stale_partial_guard is not None:
+                self._stale_partial_guard = None
+                self._capture_target_blocked_reason = reason
+            if self._pending_phone_stale_partial is not None:
+                self._pending_phone_stale_partial = None
+                self._pending_phone_blocked_reason = reason
+
     @staticmethod
     def _is_target_sensitive_agent_plan(plan: Any) -> bool:
         """Return True when an Agent plan acts on the focused window/input field."""
@@ -1884,11 +1905,12 @@ class DesktopCompanionController:
                         "summary": plan.summary,
                         "raw_text": text,
                     }
-                # Never paste/mutate directly inside an uncommitted live-type partial.
-                mutating_live = self.live_typer.has_active_text and any(
+                # P0-05: Never mutate, paste, or change selection (e.g. Ctrl+A, Ctrl+F)
+                # while an active OR pending live-typed partial owns editor tail text.
+                mutating_live = self._has_live_or_pending_partial() and any(
                     bool(getattr(s, "text", ""))
                     or tuple(str(k).strip().lower() for k in (getattr(s, "keys", ()) or ()))
-                    not in {("ctrl", "c"), ("ctrl", "a"), ("ctrl", "f")}
+                    != ("ctrl", "c")
                     for s in plan.steps
                 )
                 if mutating_live:
@@ -2057,6 +2079,19 @@ class DesktopCompanionController:
                 "steps": [list(s.keys) for s in plan.steps],
                 "raw_text": text,
             }
+
+        # Defense-in-depth: any selection/editor Agent command invalidates uncommitted partials.
+        if (
+            self._is_target_sensitive_agent_plan(plan)
+            and any(
+                bool(getattr(s, "text", ""))
+                or tuple(str(k).strip().lower() for k in (getattr(s, "keys", ()) or ()))
+                != ("ctrl", "c")
+                for s in plan.steps
+            )
+            and self._has_live_or_pending_partial()
+        ):
+            self._invalidate_live_partial_for_external_edit("selection_changed")
 
         self._run_agent_plan_steps(plan, source=source, duration_s=duration_s)
         summary_str = f"⚡ {plan.summary}"
@@ -3382,27 +3417,43 @@ class DesktopCompanionController:
                     gen = self._phone_finish_generation
                 return self._finish_phone_voice(language=language, gen=gen)
 
+            # P0-07: Latch target window & mark awaiting BEFORE calling send_command(),
+            # so a fast synchronous Android listening(session_id=...) callback adopts
+            # its session_id cleanly without being overwritten or tombstoned afterwards.
+            with self._lock:
+                self._cancel_phone_finish_timer_locked()
+                self._state = AppState.RECORDING
+                self._active_capture_source = "phone"
+                self._capture_mode = target_mode
+                self._phone_recording_started_at = self._clock()
+                self._last_error = ""
+                self._idle_event.clear()
+            self._begin_capture_target_binding(source="phone")
+            with self._lock:
+                self._awaiting_phone_session = True
+
             start_cmd = "start_agent" if target_mode == "agent" else "start_voice"
             delivered = self._phone_session.send_command(
                 start_cmd, language=language
             )
             if delivered:
                 with self._lock:
-                    self._cancel_phone_finish_timer_locked()
-                    self._state = AppState.RECORDING
-                    self._active_capture_source = "phone"
-                    self._capture_mode = target_mode
-                    self._phone_recording_started_at = self._clock()
-                    self._last_error = ""
-                    self._idle_event.clear()
-                # P0-07 & P0-06: latch target window immediately on Desktop start and
-                # mark awaiting so Android's session_id is adopted without losing target lock.
-                self._begin_capture_target_binding(source="phone")
-                with self._lock:
-                    self._awaiting_phone_session = True
-                msg = "⏹ ⚡ Lệnh ĐT..." if target_mode == "agent" else "⏹ ĐT đang nghe..."
-                self._emit(AppState.RECORDING, message=msg)
-                return AppState.RECORDING.value
+                    cur_state = self._state
+                if cur_state == AppState.RECORDING:
+                    msg = "⏹ ⚡ Lệnh ĐT..." if target_mode == "agent" else "⏹ ĐT đang nghe..."
+                    self._emit(AppState.RECORDING, message=msg)
+                return cur_state.value
+
+            # Push failed: roll back the provisional awaiting session cleanly.
+            with self._lock:
+                self._awaiting_phone_session = False
+                self._invalidate_session_locked(source="phone")
+                self._active_capture_source = None
+                self._capture_mode = "dictation"
+                self._phone_recording_started_at = None
+                self._state = AppState.IDLE
+                self._idle_event.set()
+            self.live_typer.reset()
 
             # Push failed (e.g. Bluetooth socket closed remotely): session is already
             # unregistered cleanly. Fall back seamlessly to PC mic in "auto" mode!
@@ -3814,9 +3865,9 @@ class DesktopCompanionController:
                 "raw_text": text,
             }
 
-        # P0-05: Never interleave manual PWA text into an active live-typed partial,
+        # P0-05: Never interleave manual PWA text into an active OR pending live-typed partial,
         # because a later Android final revision could backspace over the PWA text.
-        if manual and self.live_typer.has_active_text:
+        if manual and self._has_live_or_pending_partial():
             return {
                 "ok": False,
                 "action": "deferred_recording_active",

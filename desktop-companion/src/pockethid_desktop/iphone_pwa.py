@@ -734,6 +734,7 @@ nav button.active {{
   let inFlightDraft = null; // {{ id: number, raw: string, text: string, mode: "dictation" | "agent", replaced: boolean }} | null
   let failedDraft = null; // {{ id: number, raw: string, text: string, mode: "dictation" | "agent" }} | null
   let pendingAutoSendAfterInFlight = false;
+  let pendingConfirm = null; // {{ plan_id: string, source: string }} | null
 
   const $ = (id) => document.getElementById(id);
   const deviceMeta = $("deviceMeta");
@@ -877,7 +878,13 @@ nav button.active {{
       throw new Error("unauthorized");
     }}
     if (!res.ok) {{
-      throw new Error(`http_${{res.status}}`);
+      let errData = null;
+      try {{ errData = await res.json(); }} catch (_e) {{}}
+      const err = new Error((errData && (errData.message || errData.error)) || `http_${{res.status}}`);
+      err.status = res.status;
+      err.code = (errData && errData.error) || "";
+      err.action = (errData && errData.action) || "";
+      throw err;
     }}
     return await res.json();
   }}
@@ -1053,15 +1060,20 @@ nav button.active {{
           throw err;
         }}
         if (res.action === "agent_confirm") {{
+          pendingConfirm = res.plan_id ? {{ plan_id: String(res.plan_id), source: "phone" }} : null;
           confirmLabel.textContent = `Xác nhận bấm ${{res.summary}}?`;
           confirmBar.classList.add("show");
           showToast(`Cần xác nhận: ${{res.summary}}`);
         }} else if (res.action === "agent_blocked") {{
+          pendingConfirm = null;
+          confirmBar.classList.remove("show");
           showToast(res.reason || "Đã chặn lệnh nguy hiểm");
         }} else if (res.action === "agent_executed") {{
+          pendingConfirm = null;
           confirmBar.classList.remove("show");
           showToast(`Đã chạy: ${{res.summary}}`);
         }} else {{
+          pendingConfirm = null;
           showToast("Chưa hiểu lệnh");
         }}
       }} else {{
@@ -1071,7 +1083,9 @@ nav button.active {{
           err.code = (res && res.error) || "";
           throw err;
         }}
-        if (res.action === "command") {{
+        if (res.saved_fallback) {{
+          showToast("Chưa chèn — đã lưu lịch sử");
+        }} else if (res.action === "command") {{
           showToast(`Lệnh: ${{res.command}}`);
         }} else if (res.action === "text") {{
           showToast("Đã gửi đến máy tính");
@@ -1117,13 +1131,14 @@ nav button.active {{
       }}
       const msg = err && err.message ? String(err.message) : "";
       const code = err && err.code ? String(err.code) : "";
+      const status = err && typeof err.status === "number" ? err.status : 0;
       if (!curOnErr) {{
         showToast("Gửi lỗi — ô nhập đang trống nên không giữ bản nháp");
       }} else if (activeDraft.replaced) {{
         showToast("Gửi lỗi — nội dung cũ đã thay thế nên không thử lại lệnh cũ");
       }} else if (code === "recording_active") {{
         showToast(msg || "Đang ghi âm trực tiếp — đã giữ bản nháp, hãy gửi sau khi ghi âm xong");
-      }} else if (msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
+      }} else if (status >= 400 || msg === "unauthorized" || msg === "missing_token" || msg === "send_failed" || msg.startsWith("http_")) {{
         showToast("Gửi lỗi — bản nháp được giữ lại");
       }} else {{
         setConnState("disconnected");
@@ -1240,12 +1255,28 @@ nav button.active {{
 
   $("confirmYesBtn").addEventListener("click", async () => {{
     confirmBar.classList.remove("show");
+    const target = pendingConfirm;
+    pendingConfirm = null;
+    if (!target || !target.plan_id) {{
+      showToast("Không còn lệnh chờ xác nhận");
+      return;
+    }}
     try {{
-      const res = await api("/agent/confirm", "POST", {{}});
-      showToast(`Đã chạy ${{res.summary || "lệnh"}}`);
-    }} catch (_e) {{}}
+      const res = await api("/agent/confirm", "POST", {{
+        plan_id: target.plan_id,
+        source: target.source || "phone",
+      }});
+      if (res && res.action === "agent_executed") {{
+        showToast(`Đã chạy ${{res.summary || "lệnh"}}`);
+      }} else {{
+        showToast((res && (res.message || res.reason)) || "Xác nhận không hợp lệ");
+      }}
+    }} catch (err) {{
+      showToast((err && err.message) || "Không xác nhận được lệnh");
+    }}
   }});
   $("confirmNoBtn").addEventListener("click", async () => {{
+    pendingConfirm = null;
     confirmBar.classList.remove("show");
     api("/agent/dismiss", "POST", {{}}).catch(() => {{}});
     showToast("Đã hủy lệnh");
@@ -1257,13 +1288,17 @@ nav button.active {{
       if (!phrase) return;
       try {{
         const res = await api("/agent/execute", "POST", {{ text: phrase, manual: true }});
-        if (res.action === "agent_executed") showToast(`Đã chạy: ${{res.summary}}`);
-        else if (res.action === "agent_confirm") {{
+        if (res.action === "agent_executed") {{
+          pendingConfirm = null;
+          confirmBar.classList.remove("show");
+          showToast(`Đã chạy: ${{res.summary}}`);
+        }} else if (res.action === "agent_confirm") {{
+          pendingConfirm = res.plan_id ? {{ plan_id: String(res.plan_id), source: "phone" }} : null;
           confirmLabel.textContent = `Xác nhận bấm ${{res.summary}}?`;
           confirmBar.classList.add("show");
         }}
-      }} catch (_e) {{
-        showToast("Không gửi được lệnh");
+      }} catch (err) {{
+        showToast((err && err.code === "recording_active" && err.message) || "Không gửi được lệnh");
       }}
     }});
   }});

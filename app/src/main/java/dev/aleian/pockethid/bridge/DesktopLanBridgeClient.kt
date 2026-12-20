@@ -27,7 +27,20 @@ import java.util.Locale
 
 sealed class BridgeResult {
     data class Success(val message: String = "OK") : BridgeResult()
-    data class Failure(val reason: String) : BridgeResult()
+    data class Failure(
+        val reason: String,
+        val isRejected: Boolean = false,
+        val transportSent: Boolean = false,
+        val action: String = ""
+    ) : BridgeResult() {
+        /**
+         * Only allow fallback to direct HID when Desktop was genuinely unreachable
+         * before sending the request. Never bypass Desktop rejections or retry
+         * ambiguous post-send timeouts/failures.
+         */
+        val canFallbackToHid: Boolean
+            get() = !isRejected && !transportSent
+    }
 }
 
 sealed class PhonePollCommand {
@@ -258,14 +271,22 @@ object DesktopLanBridgeClient {
             "stale_ignored",
             "command_skipped",
             "agent_skipped",
-            "deferred_recording_active"
+            "deferred_recording_active",
+            "agent_blocked",
+            "agent_confirm_rejected",
+            "agent_confirm_mismatch"
         )
         if (okFlag == false || rejectedAction) {
             val detail = (fields["message"] as? String)?.takeIf { it.isNotBlank() }
                 ?: (fields["reason"] as? String)?.takeIf { it.isNotBlank() }
                 ?: (fields["error"] as? String)?.takeIf { it.isNotBlank() }
                 ?: action.ifBlank { "rejected" }
-            return BridgeResult.Failure(detail)
+            return BridgeResult.Failure(
+                reason = detail,
+                isRejected = true,
+                transportSent = true,
+                action = action
+            )
         }
         return res
     }
@@ -598,6 +619,7 @@ object DesktopLanBridgeClient {
 
         var connection: HttpURLConnection? = null
         var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+        var requestSent = false
         try {
             val url = URL("http://$urlHost:$port$path")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -629,7 +651,10 @@ object DesktopLanBridgeClient {
                 conn.outputStream.use { out ->
                     out.write(payloadBytes)
                     out.flush()
+                    requestSent = true
                 }
+            } else {
+                requestSent = true
             }
 
             val statusCode = conn.responseCode
@@ -643,24 +668,34 @@ object DesktopLanBridgeClient {
             if (statusCode in 200..299) {
                 BridgeResult.Success(responseText.ifBlank { "OK" })
             } else {
+                val parsedErr = parseFlatJsonObject(responseText)
+                val errAction = (parsedErr?.get("action") as? String)?.trim()?.lowercase(Locale.ROOT) ?: ""
                 val reason = if (responseText.isNotBlank()) {
                     "HTTP $statusCode: $responseText"
                 } else {
                     "HTTP $statusCode"
                 }
-                BridgeResult.Failure(reason)
+                BridgeResult.Failure(
+                    reason = reason,
+                    isRejected = statusCode in 400..499,
+                    transportSent = true,
+                    action = errAction.ifBlank { "http_$statusCode" }
+                )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: SocketTimeoutException) {
             currentCoroutineContext().ensureActive()
-            BridgeResult.Failure("Connection timed out")
+            BridgeResult.Failure("Connection timed out", transportSent = requestSent)
         } catch (_: ConnectException) {
             currentCoroutineContext().ensureActive()
-            BridgeResult.Failure("Connection refused")
+            BridgeResult.Failure("Connection refused", transportSent = false)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            BridgeResult.Failure(e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName)
+            BridgeResult.Failure(
+                reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
+                transportSent = requestSent
+            )
         } finally {
             cancelHandle?.dispose()
             connection?.disconnect()
