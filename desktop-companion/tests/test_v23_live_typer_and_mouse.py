@@ -179,12 +179,18 @@ def test_live_typer_window_switch_safety_guard() -> None:
     state = {"hwnd": 1111}
     typer = InPlaceLiveTyper(get_hwnd=lambda: state["hwnd"])
 
-    # 1. Window switch during plan_partial -> 0 backspaces & NO text injected into new window!
+    # 1. Window switch during plan_partial -> 0 backspaces & LATCHES session shut until reset()!
     assert typer.plan_partial("xin chào thế giới") == (0, "xin chào thế giới")
     state["hwnd"] = 2222
     assert typer.plan_partial("lỗi mới") == (0, "")
     assert typer.last_commit_skipped_reason == "window_switched"
     assert typer.active_text == ""
+    assert typer.plan_partial("lỗi mới 2") == (0, "")
+    assert typer.plan_commit("lỗi cuối") == (0, "")
+    assert typer.last_commit_skipped_reason == "window_switched"
+
+    # New session after reset() works normally on window B
+    typer.reset()
     assert typer.plan_partial("lỗi mới") == (0, "lỗi mới")
     assert typer.active_text == "lỗi mới"
 
@@ -205,12 +211,16 @@ def test_live_typer_window_switch_safety_guard() -> None:
 def test_live_typer_max_backspaces_cap_truncation_and_reset() -> None:
     typer = InPlaceLiveTyper(get_hwnd=lambda: 7777, max_backspaces=5)
 
-    # Partial exceeding max_backspaces returns (0, "") and clears state safely
+    # Partial exceeding max_backspaces latches shut until reset()
     assert typer.plan_partial("abcdefghi") == (0, "abcdefghi")
     assert typer.plan_partial("xyz") == (0, "")
     assert typer.active_text == ""
+    assert typer.session_blocked_reason == "diff_too_large"
+    assert typer.plan_commit("XYZ. ") == (0, "")
+    assert typer.last_commit_skipped_reason == "diff_too_large"
 
-    # Commit exceeding max_backspaces returns (0, "") so duplicate text is NOT appended
+    # Commit exceeding max_backspaces in a new session returns (0, "") without appending duplicate
+    typer.reset()
     assert typer.plan_partial("abcdefghi") == (0, "abcdefghi")
     assert typer.plan_commit("XYZ. ") == (0, "")
     assert typer.last_commit_skipped_reason == "diff_too_large"

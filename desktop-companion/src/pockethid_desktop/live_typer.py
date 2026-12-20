@@ -101,7 +101,25 @@ class InPlaceLiveTyper:
         self._active_focus_hwnd: int = 0
         self._active_caret_hwnd: int = 0
         self._active_caret_top: int | None = None
+        self._session_blocked_reason: str = ""
         self.last_commit_skipped_reason: str = ""
+
+    @property
+    def session_blocked_reason(self) -> str:
+        """Non-empty if this live-type session latched shut due to target drift/loss."""
+        with self._lock:
+            return self._session_blocked_reason
+
+    @property
+    def active_focus_token(self) -> tuple[int, int, int, int]:
+        """Return the active ``(top_hwnd, focus_hwnd, caret_hwnd, caret_top)`` binding."""
+        with self._lock:
+            return (
+                self._active_hwnd,
+                self._active_focus_hwnd,
+                self._active_caret_hwnd,
+                self._active_caret_top or 0,
+            )
 
     @property
     def active_text(self) -> str:
@@ -135,14 +153,21 @@ class InPlaceLiveTyper:
                 pass
         return (self._resolve_hwnd(hwnd), 0, 0, 0)
 
+    def _clear_active_locked(self) -> None:
+        self._active_text = ""
+        self._active_hwnd = 0
+        self._active_focus_hwnd = 0
+        self._active_caret_hwnd = 0
+        self._active_caret_top = None
+
     def _focus_drifted_locked(self, cur_hwnd: int, cur_focus: int, cur_caret: int, cur_top: int) -> bool:
         if not self._active_text:
             return False
         if self._active_hwnd != 0 and cur_hwnd != self._active_hwnd:
             return True
-        if self._active_focus_hwnd != 0 and cur_focus != 0 and cur_focus != self._active_focus_hwnd:
+        if self._active_focus_hwnd != 0 and (cur_focus == 0 or cur_focus != self._active_focus_hwnd):
             return True
-        if self._active_caret_hwnd != 0 and cur_caret != 0 and cur_caret != self._active_caret_hwnd:
+        if self._active_caret_hwnd != 0 and (cur_caret == 0 or cur_caret != self._active_caret_hwnd):
             return True
         # Caret jumped vertically (different line in same control) while live partial has no newline
         if (
@@ -173,6 +198,12 @@ class InPlaceLiveTyper:
         cur_hwnd, cur_focus, cur_caret, cur_top = self._resolve_focus_token(hwnd)
 
         with self._lock:
+            # Session latch: once target drifted/lost in this session, block ALL
+            # further partials and final commit until reset() starts a new session.
+            if self._session_blocked_reason:
+                self.last_commit_skipped_reason = self._session_blocked_reason
+                return 0, ""
+
             # Window / Focus / Caret Safety Guard: fail closed on switch or lost focus;
             # never backspace or inject the rest of an utterance into a different target.
             if self._focus_drifted_locked(cur_hwnd, cur_focus, cur_caret, cur_top):
@@ -181,11 +212,8 @@ class InPlaceLiveTyper:
                     if (self._active_hwnd != 0 and cur_hwnd != self._active_hwnd)
                     else "focus_changed"
                 )
-                self._active_text = ""
-                self._active_hwnd = 0
-                self._active_focus_hwnd = 0
-                self._active_caret_hwnd = 0
-                self._active_caret_top = None
+                self._clear_active_locked()
+                self._session_blocked_reason = reason
                 self.last_commit_skipped_reason = reason
                 return 0, ""
 
@@ -195,19 +223,14 @@ class InPlaceLiveTyper:
 
             backspaces, insert_text = compute_lcp_diff(self._active_text, clean_new)
             if backspaces > self._max_backspaces:
-                self._active_text = ""
-                self._active_hwnd = 0
-                self._active_focus_hwnd = 0
-                self._active_caret_hwnd = 0
-                self._active_caret_top = None
+                self._clear_active_locked()
+                self._session_blocked_reason = "diff_too_large"
+                self.last_commit_skipped_reason = "diff_too_large"
                 return 0, ""
 
             self._active_text = clean_new
             if not clean_new:
-                self._active_hwnd = 0
-                self._active_focus_hwnd = 0
-                self._active_caret_hwnd = 0
-                self._active_caret_top = None
+                self._clear_active_locked()
             else:
                 if cur_hwnd != 0:
                     self._active_hwnd = cur_hwnd
@@ -236,17 +259,21 @@ class InPlaceLiveTyper:
         cur_hwnd, cur_focus, cur_caret, cur_top = self._resolve_focus_token(hwnd)
 
         with self._lock:
+            if self._session_blocked_reason:
+                reason = self._session_blocked_reason
+                self._clear_active_locked()
+                self._session_blocked_reason = ""
+                self.last_commit_skipped_reason = reason
+                return 0, ""
+
             if self._active_text and self._focus_drifted_locked(cur_hwnd, cur_focus, cur_caret, cur_top):
                 reason = (
                     "window_switched"
                     if (self._active_hwnd != 0 and cur_hwnd != self._active_hwnd)
                     else "focus_changed"
                 )
-                self._active_text = ""
-                self._active_hwnd = 0
-                self._active_focus_hwnd = 0
-                self._active_caret_hwnd = 0
-                self._active_caret_top = None
+                self._clear_active_locked()
+                self._session_blocked_reason = ""
                 self.last_commit_skipped_reason = reason
                 return 0, ""
 
@@ -254,20 +281,14 @@ class InPlaceLiveTyper:
             if backspaces > self._max_backspaces:
                 # Never append a duplicate copy when the live-typed prefix exceeds max_backspaces.
                 # Caller keeps final_nfc in transcript history so the user can Copy safely.
-                self._active_text = ""
-                self._active_hwnd = 0
-                self._active_focus_hwnd = 0
-                self._active_caret_hwnd = 0
-                self._active_caret_top = None
+                self._clear_active_locked()
+                self._session_blocked_reason = ""
                 self.last_commit_skipped_reason = "diff_too_large"
                 return 0, ""
 
             self.last_commit_skipped_reason = ""
-            self._active_text = ""
-            self._active_hwnd = 0
-            self._active_focus_hwnd = 0
-            self._active_caret_hwnd = 0
-            self._active_caret_top = None
+            self._clear_active_locked()
+            self._session_blocked_reason = ""
             return backspaces, insert_text
 
     def plan_erase(self, *, hwnd: int | None = None) -> int:
@@ -280,35 +301,32 @@ class InPlaceLiveTyper:
         cur_hwnd, cur_focus, cur_caret, cur_top = self._resolve_focus_token(hwnd)
 
         with self._lock:
+            if self._session_blocked_reason:
+                self._clear_active_locked()
+                return 0
+
             if not self._active_text:
-                self._active_hwnd = 0
-                self._active_focus_hwnd = 0
-                self._active_caret_hwnd = 0
-                self._active_caret_top = None
+                self._clear_active_locked()
                 return 0
 
             if self._focus_drifted_locked(cur_hwnd, cur_focus, cur_caret, cur_top):
-                self._active_text = ""
-                self._active_hwnd = 0
-                self._active_focus_hwnd = 0
-                self._active_caret_hwnd = 0
-                self._active_caret_top = None
+                reason = (
+                    "window_switched"
+                    if (self._active_hwnd != 0 and cur_hwnd != self._active_hwnd)
+                    else "focus_changed"
+                )
+                self._clear_active_locked()
+                self._session_blocked_reason = reason
+                self.last_commit_skipped_reason = reason
                 return 0
 
             backspaces = min(len(self._active_text), self._max_backspaces)
-            self._active_text = ""
-            self._active_hwnd = 0
-            self._active_focus_hwnd = 0
-            self._active_caret_hwnd = 0
-            self._active_caret_top = None
+            self._clear_active_locked()
             return backspaces
 
     def reset(self) -> None:
-        """Clear internal tracking state without emitting any backspaces."""
+        """Clear internal tracking state and session latch without emitting backspaces."""
         with self._lock:
-            self._active_text = ""
-            self._active_hwnd = 0
-            self._active_focus_hwnd = 0
-            self._active_caret_hwnd = 0
-            self._active_caret_top = None
+            self._clear_active_locked()
+            self._session_blocked_reason = ""
             self.last_commit_skipped_reason = ""

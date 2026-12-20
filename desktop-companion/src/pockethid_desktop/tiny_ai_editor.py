@@ -452,6 +452,7 @@ class TinyAiEditor:
         fails open by returning ``text``.
         """
         self.last_edit_changed = False
+        self.last_reject_reason = ""
         if not isinstance(text, str):
             raise TypeError(f"text must be str, got {type(text).__name__}.")
 

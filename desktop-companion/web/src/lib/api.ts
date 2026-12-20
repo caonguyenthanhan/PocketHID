@@ -109,10 +109,10 @@ export class PocketHidApiClient {
     return this.request('/api/action/switch-source', { method: 'POST' });
   }
 
-  confirmAgent(planId: string, source?: string): Promise<{ ok: boolean; action?: string; reason?: string }> {
+  confirmAgent(planId: string, source: string): Promise<{ ok: boolean; action?: string; reason?: string }> {
     return this.request('/api/action/confirm-agent', {
       method: 'POST',
-      body: JSON.stringify(source ? { plan_id: planId, source } : { plan_id: planId }),
+      body: JSON.stringify({ plan_id: planId, source }),
     });
   }
 

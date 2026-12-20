@@ -754,7 +754,7 @@ def create_service_app(
     @app.post("/api/action/confirm-agent")
     async def action_confirm_agent(request: Request) -> JSONResponse:
         plan_id = ""
-        source: str | None = None
+        source = ""
         try:
             raw_body = await request.body()
             if not raw_body:
@@ -767,8 +767,7 @@ def create_service_app(
                 raw_pid = parsed.get("plan_id")
                 plan_id = str(raw_pid).strip() if raw_pid is not None else ""
                 raw_src = parsed.get("source")
-                if raw_src is not None:
-                    source = str(raw_src).strip().lower()
+                source = str(raw_src).strip().lower() if raw_src is not None else ""
         except Exception:
             return JSONResponse(
                 {"ok": False, "action": "agent_confirm_rejected", "reason": "invalid_payload"},
@@ -779,10 +778,12 @@ def create_service_app(
                 {"ok": False, "action": "agent_confirm_rejected", "reason": "missing_plan_id"},
                 status_code=400,
             )
-        try:
-            res = controller.confirm_pending_agent_action(plan_id=plan_id, source=source)
-        except TypeError:
-            res = controller.confirm_pending_agent_action(plan_id=plan_id)
+        if not source:
+            return JSONResponse(
+                {"ok": False, "action": "agent_confirm_rejected", "reason": "missing_source"},
+                status_code=400,
+            )
+        res = controller.confirm_pending_agent_action(plan_id=plan_id, source=source)
         return JSONResponse({"ok": True, **res})
 
     @app.post("/api/action/dismiss-agent")

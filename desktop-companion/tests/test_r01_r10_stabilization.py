@@ -152,8 +152,8 @@ def test_r04_r07_safe_inject_skip_stale_guard_and_cancel_cleanup(
         max_backspaces=10,
     )
 
-    # Simulate early phone idle leaving stale partial guard snapshot
-    controller._stale_partial_guard = ("một hai ba bốn năm", 500, now[0])
+    # Simulate early phone idle leaving stale partial guard snapshot (4-tuple focus token)
+    controller._stale_partial_guard = ("một hai ba bốn năm", (500, 501, 501, 100), now[0])
     # Window switched before final commit arrives -> skip & fallback copy, zero duplicate inject
     token[0] = 600
     injected = controller._safe_inject_dictation(

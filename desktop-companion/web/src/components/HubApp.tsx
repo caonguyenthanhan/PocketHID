@@ -746,11 +746,11 @@ export function HubApp() {
   };
 
   const handleConfirmPending = async () => {
-    if (!api || !stateData?.status.pending_confirm_id) return;
+    if (!api || !stateData?.status.pending_confirm_id || !stateData?.status.pending_confirm_source) return;
     try {
       await api.confirmAgent(
         stateData.status.pending_confirm_id,
-        stateData.status.pending_confirm_source || undefined,
+        stateData.status.pending_confirm_source,
       );
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : 'Không xác nhận được thao tác.');

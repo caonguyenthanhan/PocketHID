@@ -157,21 +157,27 @@ def test_yellow_confirm_binds_plan_id_hwnd_and_origin(
     pid = res["plan_id"]
     assert pid
 
+    # Missing source must not execute (P0-02)
+    no_src = ctrl.confirm_pending_agent_action(plan_id=pid)
+    assert no_src["action"] == "agent_confirm_rejected"
+    assert no_src["reason"] == "missing_source"
+    assert injector.hotkeys == []
+
     # Mismatched plan_id must not execute
-    bad = ctrl.confirm_pending_agent_action(plan_id="wrongid")
+    bad = ctrl.confirm_pending_agent_action(plan_id="wrongid", source="phone")
     assert bad["action"] == "agent_confirm_mismatch"
     assert injector.hotkeys == []
 
     # Window switch must abort confirmation without firing Alt+F4
     cur_hwnd["v"] = 999
-    aborted = ctrl.confirm_pending_agent_action(plan_id=pid)
+    aborted = ctrl.confirm_pending_agent_action(plan_id=pid, source="phone")
     assert aborted["action"] == "agent_confirm_aborted"
     assert aborted["reason"] == "window_switched"
     assert injector.hotkeys == []
 
-    # Same hwnd + matching plan_id executes cleanly
+    # Same hwnd + matching plan_id + matching source executes cleanly
     res2 = ctrl.execute_agent_utterance("đóng ứng dụng", source="pc")
-    ok = ctrl.confirm_pending_agent_action(plan_id=res2["plan_id"])
+    ok = ctrl.confirm_pending_agent_action(plan_id=res2["plan_id"], source="pc")
     assert ok["action"] == "agent_executed"
     assert injector.hotkeys == [("alt", "f4")]
 

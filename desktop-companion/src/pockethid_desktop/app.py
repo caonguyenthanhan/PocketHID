@@ -530,7 +530,9 @@ class DesktopCompanionController:
         self.audio_duck: AudioDuckManager = AudioDuckManager()
         self.audio_duck.recover_stale_state()
         self._last_inject_skip_reason: str = ""
-        self._stale_partial_guard: tuple[str, int, float] | None = None
+        self._stale_partial_guard: tuple[str, tuple[int, int, int, int], float] | None = None
+        self._capture_target_token: tuple[int, int, int, int] | None = None
+        self._capture_target_blocked_reason: str = ""
         self._unfocused_fallback_cb: Callable[[str], None] | None = None
 
         self._lock = threading.Lock()
@@ -630,6 +632,49 @@ class DesktopCompanionController:
             self._last_transcript = ""
         self._emit(current_state, message="Đã xóa lịch sử", last_transcript="")
 
+    def _current_input_focus_token(self) -> tuple[int, int, int, int]:
+        """Read current foreground ``(top_hwnd, focus_hwnd, caret_hwnd, caret_top)`` for dictation."""
+        lt = self.live_typer
+        if (
+            lt._get_focus_token is not None
+            and lt._get_focus_token is not get_foreground_focus_token
+        ) or lt._get_hwnd is not get_foreground_window_hwnd:
+            return lt._resolve_focus_token(None)
+        return self._capture_agent_focus_token()
+
+    @staticmethod
+    def _target_drift_reason(
+        bound: tuple[int, int, int, int],
+        current: tuple[int, int, int, int],
+    ) -> str:
+        """Return non-empty drift reason if ``current`` no longer matches ``bound``."""
+        b_hwnd, b_focus, b_caret, b_top = bound
+        c_hwnd, c_focus, c_caret, c_top = current
+        if b_hwnd == 0:
+            return "target_unknown"
+        if c_hwnd != b_hwnd:
+            return "window_switched"
+        if b_focus != 0 and (c_focus == 0 or c_focus != b_focus):
+            return "focus_changed"
+        if b_caret != 0 and (c_caret == 0 or c_caret != b_caret or c_top != b_top):
+            return "focus_changed"
+        return ""
+
+    def _begin_capture_target_binding(self) -> None:
+        """Latch fresh input target token at the start of a new recording session."""
+        self.live_typer.reset()
+        self._stale_partial_guard = None
+        self._capture_target_blocked_reason = ""
+        tok = self._current_input_focus_token()
+        self._capture_target_token = tok
+        if tok[0] == 0:
+            self._capture_target_blocked_reason = "target_unknown"
+
+    def _clear_capture_target_binding(self) -> None:
+        self._stale_partial_guard = None
+        self._capture_target_token = None
+        self._capture_target_blocked_reason = ""
+
     def _safe_inject_dictation(
         self,
         final_text: str,
@@ -638,11 +683,10 @@ class DesktopCompanionController:
         window_title: str,
         use_live_typer: bool = False,
     ) -> bool:
-        """Record text to local anti-loss vault, then inject (or copy fallback safely).
+        """Record text to local anti-loss vault, then inject ONLY if target stayed valid.
 
-        Returns ``True`` if injected into a target app, ``False`` if skipped and
-        held safely in ``TranscriptHistory`` + clipboard fallback (e.g. unfocused
-        Desktop shell, window switch, focus/caret drift, or diff > max_backspaces).
+        Enforces session-scoped target binding & drift latching across BOTH
+        Live-Type ON and OFF, including late finals arriving after early ``idle``.
         """
         non_text_shell = is_non_text_shell_window()
         self.transcript_history.record(
@@ -651,21 +695,17 @@ class DesktopCompanionController:
             window_title=window_title,
             unfocused_fallback=non_text_shell,
         )
-        if non_text_shell:
-            if use_live_typer:
-                self.live_typer.reset()
-                self._stale_partial_guard = None
-            self._last_inject_skip_reason = "unfocused_shell"
-            with self._lock:
-                cb = self._unfocused_fallback_cb
-            if cb is not None:
-                try:
-                    cb(final_text)
-                except Exception:
-                    logger.debug("Unfocused dictation fallback callback failed", exc_info=True)
-            return False
+
+        bound_token = self._capture_target_token
+        latched_reason = self._capture_target_blocked_reason
+        stale_guard = self._stale_partial_guard
+        self._capture_target_token = None
+        self._capture_target_blocked_reason = ""
+        self._stale_partial_guard = None
 
         def _skip_with_fallback(reason: str) -> bool:
+            if use_live_typer:
+                self.live_typer.reset()
             self._last_inject_skip_reason = reason
             logger.info(
                 "Dictation injection skipped (%s); preserved text in TranscriptHistory",
@@ -680,8 +720,22 @@ class DesktopCompanionController:
                     logger.debug("Skipped dictation fallback callback failed", exc_info=True)
             return False
 
+        if non_text_shell:
+            return _skip_with_fallback("unfocused_shell")
+
+        if latched_reason:
+            return _skip_with_fallback(latched_reason)
+
+        if use_live_typer and self.live_typer.session_blocked_reason:
+            return _skip_with_fallback(self.live_typer.session_blocked_reason)
+
+        if bound_token is not None:
+            cur_tok = self._current_input_focus_token()
+            drift = self._target_drift_reason(bound_token, cur_tok)
+            if drift:
+                return _skip_with_fallback(drift)
+
         if use_live_typer and self.config.live_type_enabled and self.live_typer.has_active_text:
-            self._stale_partial_guard = None
             backspaces, insert_text = self.live_typer.plan_commit(final_text)
             skip_reason = self.live_typer.last_commit_skipped_reason
             if skip_reason:
@@ -691,13 +745,13 @@ class DesktopCompanionController:
                 self._apply_live_replace_locked(backspaces, insert_text)
             return True
 
-        if use_live_typer and self.config.live_type_enabled and self._stale_partial_guard is not None:
-            stale_text, stale_hwnd, stale_ts = self._stale_partial_guard
-            self._stale_partial_guard = None
-            if (self._clock() - stale_ts) <= 5.0 and stale_text:
-                cur_hwnd = self.live_typer._resolve_hwnd(None)
-                if stale_hwnd != 0 and cur_hwnd != 0 and cur_hwnd != stale_hwnd:
-                    return _skip_with_fallback("window_switched")
+        if use_live_typer and self.config.live_type_enabled and stale_guard is not None:
+            stale_text, stale_tok, _stale_ts = stale_guard
+            if stale_text:
+                cur_tok = self._current_input_focus_token()
+                drift = self._target_drift_reason(stale_tok, cur_tok)
+                if drift:
+                    return _skip_with_fallback(drift)
                 backspaces, insert_text = compute_lcp_diff(stale_text, final_text)
                 if backspaces > self.live_typer._max_backspaces:
                     return _skip_with_fallback("diff_too_large")
@@ -1622,6 +1676,9 @@ class DesktopCompanionController:
         clean_id = str(plan_id).strip() if plan_id is not None else ""
         if not clean_id:
             return {"action": "agent_confirm_rejected", "reason": "missing_plan_id"}
+        clean_src = str(source).strip().lower() if source is not None else ""
+        if not clean_src:
+            return {"action": "agent_confirm_rejected", "reason": "missing_source"}
 
         with self._lock:
             plan = self._pending_yellow_plan
@@ -1634,13 +1691,11 @@ class DesktopCompanionController:
                 return {"action": "noop"}
             if clean_id != pending_id:
                 return {"action": "agent_confirm_mismatch", "reason": "plan_id_mismatch"}
-            if source is not None:
-                clean_src = str(source).strip().lower()
-                if not clean_src or clean_src != origin_source:
-                    return {
-                        "action": "agent_confirm_mismatch",
-                        "reason": "source_mismatch",
-                    }
+            if clean_src != origin_source:
+                return {
+                    "action": "agent_confirm_mismatch",
+                    "reason": "source_mismatch",
+                }
             self._clear_pending_yellow_locked()
 
         cur_token = self._capture_agent_focus_token()
@@ -1844,6 +1899,10 @@ class DesktopCompanionController:
             domain_enabled = self.config.domain_context_enabled
             keywords = list(self.config.user_keywords)
         if mode == "off" or not text.strip():
+            if hasattr(self.tiny_ai_editor, "last_reject_reason"):
+                self.tiny_ai_editor.last_reject_reason = ""
+            if hasattr(self.tiny_ai_editor, "last_edit_changed"):
+                self.tiny_ai_editor.last_edit_changed = False
             return text, False
 
         context_hint = ""
@@ -1913,7 +1972,7 @@ class DesktopCompanionController:
             self._capture_mode = resolved_mode
             self._last_error = ""
             self._idle_event.clear()
-        self.live_typer.reset()
+        self._begin_capture_target_binding()
         self.audio_duck.acquire(
             "phone_audio",
             mode=self.config.audio_duck_mode,
@@ -2284,9 +2343,12 @@ class DesktopCompanionController:
             }
 
         if phone_state == "listening":
+            is_fresh_session = False
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source != "pc":
+                    if self._state != AppState.RECORDING or self._active_capture_source != "phone":
+                        is_fresh_session = True
                     self._state = AppState.RECORDING
                     self._active_capture_source = "phone"
                     if self._phone_recording_started_at is None:
@@ -2299,20 +2361,32 @@ class DesktopCompanionController:
                     and self._active_capture_source != "pc"
                     and not self._phone_audio_active
                 )
+            if is_fresh_session:
+                self._begin_capture_target_binding()
             clean_partial = partial_text.strip()
             if (
                 clean_partial
                 and live_allowed
                 and not is_status_placeholder(clean_partial)
             ):
-                glossed_partial = self._apply_personal_glossary(clean_partial)
-                backspaces, insert_text = self.live_typer.plan_partial(glossed_partial)
-                if backspaces > 0 or insert_text:
-                    try:
-                        with self._inject_lock:
-                            self._apply_live_replace_locked(backspaces, insert_text)
-                    except Exception:
-                        logger.debug("Live-type partial injection ignored error", exc_info=True)
+                if not self._capture_target_blocked_reason and self._capture_target_token is not None:
+                    drift = self._target_drift_reason(
+                        self._capture_target_token,
+                        self._current_input_focus_token(),
+                    )
+                    if drift:
+                        self._capture_target_blocked_reason = drift
+                if not self._capture_target_blocked_reason:
+                    glossed_partial = self._apply_personal_glossary(clean_partial)
+                    backspaces, insert_text = self.live_typer.plan_partial(glossed_partial)
+                    if self.live_typer.session_blocked_reason:
+                        self._capture_target_blocked_reason = self.live_typer.session_blocked_reason
+                    elif backspaces > 0 or insert_text:
+                        try:
+                            with self._inject_lock:
+                                self._apply_live_replace_locked(backspaces, insert_text)
+                        except Exception:
+                            logger.debug("Live-type partial injection ignored error", exc_info=True)
             msg = f"ĐT: {clean_partial}" if clean_partial else "⏹ ĐT đang nghe..."
             if self._is_verified_phone_stt_source(source):
                 self.audio_duck.acquire(
@@ -2335,6 +2409,7 @@ class DesktopCompanionController:
         elif phone_state == "error":
             err_msg = error.strip() or "Lỗi Mic ĐT"
             self.live_typer.reset()
+            self._clear_capture_target_binding()
             self._release_phone_audio_duck()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
@@ -2347,12 +2422,14 @@ class DesktopCompanionController:
                     self._idle_event.set()
             self._emit(AppState.ERROR, message="Lỗi Mic ĐT", error=err_msg)
         else:
-            # "idle": keep brief stale-partial snapshot so a late final commit replaces
-            # instead of appending a duplicate copy after early idle.
+            # "idle": keep session-scoped latch and stale-partial focus token until
+            # the late final result arrives (no 5s timeout) or a new session starts.
+            if self.live_typer.session_blocked_reason and not self._capture_target_blocked_reason:
+                self._capture_target_blocked_reason = self.live_typer.session_blocked_reason
             if self.live_typer.has_active_text:
                 self._stale_partial_guard = (
                     self.live_typer.active_text,
-                    self.live_typer._resolve_hwnd(None),
+                    self.live_typer.active_focus_token,
                     self._clock(),
                 )
             self.live_typer.reset()
@@ -2401,7 +2478,7 @@ class DesktopCompanionController:
             duck_mode = self.config.audio_duck_mode
             exclude_hp = self.config.audio_duck_exclude_headphones
         # Mute/duck BEFORE opening hardware mic so playback never leaks into the start of recording.
-        self._stale_partial_guard = None
+        self._begin_capture_target_binding()
         self.audio_duck.acquire("pc", mode=duck_mode, exclude_headphones=exclude_hp)
         try:
             self.recorder.start()
@@ -2665,7 +2742,7 @@ class DesktopCompanionController:
                 if had_pending_handoff:
                     self._last_phone_abort_at = None
                     self._cancel_phone_finish_timer_locked()
-                    self._stale_partial_guard = None
+                    self._clear_capture_target_binding()
                     self._phone_audio_active = False
                     self._phone_audio_chunks = []
                     self._phone_audio_samples = 0
@@ -2681,7 +2758,7 @@ class DesktopCompanionController:
                 language = self.config.language
                 self._cancel_phone_finish_timer_locked()
                 self._last_phone_abort_at = None
-                self._stale_partial_guard = None
+                self._clear_capture_target_binding()
                 self._phone_audio_active = False
                 self._phone_audio_chunks = []
                 self._phone_audio_samples = 0
@@ -2864,7 +2941,11 @@ class DesktopCompanionController:
                     tiny_ai_mode=self.config.tiny_ai_mode,
                     tiny_ai_model=self.config.tiny_ai_model if self.config.tiny_ai_mode != "off" else "",
                     tiny_ai_elapsed_ms=ai_ms if self.config.tiny_ai_mode != "off" else 0.0,
-                    tiny_ai_reject_reason=getattr(self.tiny_ai_editor, "last_reject_reason", ""),
+                    tiny_ai_reject_reason=(
+                        getattr(self.tiny_ai_editor, "last_reject_reason", "")
+                        if self.config.tiny_ai_mode != "off"
+                        else ""
+                    ),
                     total_ms=(time.perf_counter() - t_pipe0) * 1000.0,
                 )
                 logger.info(
@@ -2939,6 +3020,7 @@ class DesktopCompanionController:
         parsed = parser.parse(glossed_remote)
         if parsed is None:
             self.live_typer.reset()
+            self._clear_capture_target_binding()
             with self._lock:
                 self._cancel_phone_finish_timer_locked()
                 if self._active_capture_source == "phone":
@@ -2949,6 +3031,7 @@ class DesktopCompanionController:
 
         if isinstance(parsed, CommandAction):
             erase_n = self.live_typer.plan_erase()
+            self._clear_capture_target_binding()
             with self._inject_lock:
                 if erase_n > 0:
                     self._apply_live_replace_locked(erase_n, "")
@@ -3020,7 +3103,11 @@ class DesktopCompanionController:
             tiny_ai_mode=self.config.tiny_ai_mode,
             tiny_ai_model=self.config.tiny_ai_model if self.config.tiny_ai_mode != "off" else "",
             tiny_ai_elapsed_ms=ai_ms if self.config.tiny_ai_mode != "off" else 0.0,
-            tiny_ai_reject_reason=getattr(self.tiny_ai_editor, "last_reject_reason", ""),
+            tiny_ai_reject_reason=(
+                getattr(self.tiny_ai_editor, "last_reject_reason", "")
+                if self.config.tiny_ai_mode != "off"
+                else ""
+            ),
             total_ms=(time.perf_counter() - t_remote0) * 1000.0,
         )
         logger.info(

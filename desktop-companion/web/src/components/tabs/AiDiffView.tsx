@@ -132,11 +132,8 @@ function analyzeTrace(trace: EvalTraceEntry): StageBreakdown {
   const punctOut = hasPunctSnapshot ? (trace.after_punctuation ?? '') : glossaryOut;
   const punctChanged = hasPunctSnapshot && hasMeaningfulChange(glossaryOut, punctOut);
 
-  const beforeAiText = hasPunctSnapshot
-    ? punctOut
-    : hasGlossarySnapshot
-      ? glossaryOut
-      : '';
+  // P1: Never infer `beforeAiText` from `after_glossary` when `after_punctuation` is missing.
+  const beforeAiText = hasPunctSnapshot ? punctOut : '';
   const beforeAiMissingPunct = !hasPunctSnapshot;
 
   const afterAiText = trace.after_tiny_ai ?? '';
@@ -209,16 +206,20 @@ function getStatusBadge(trace: EvalTraceEntry): { label: string; tone: BadgeTone
 }
 
 function getDecisionBadge(decision: string): { label: string; tone: BadgeTone } {
-  if (!decision || decision === 'text') {
+  const clean = (decision ?? '').trim();
+  if (!clean) {
+    return { label: 'Chưa xác định', tone: 'idle' };
+  }
+  if (clean === 'text') {
     return { label: 'Đã chèn', tone: 'success' };
   }
-  if (decision.startsWith('skipped:')) {
-    return { label: `Chưa chèn (${decision.slice(8)})`, tone: 'warning' };
+  if (clean.startsWith('skipped:')) {
+    return { label: `Chưa chèn (${clean.slice(8)})`, tone: 'warning' };
   }
-  if (decision.startsWith('command:')) {
-    return { label: `Lệnh (${decision.slice(8)})`, tone: 'info' };
+  if (clean.startsWith('command:')) {
+    return { label: `Lệnh (${clean.slice(8)})`, tone: 'info' };
   }
-  return { label: decision, tone: 'idle' };
+  return { label: clean, tone: 'idle' };
 }
 
 export function AiDiffView({
@@ -639,7 +640,7 @@ export function AiDiffView({
                             </div>
                           ) : (
                             <span className="text-xs italic text-muted">
-                              (Thiếu dữ liệu trước AI)
+                              (Thiếu snapshot sau dấu câu — không suy diễn bản trước AI)
                             </span>
                           )}
                           <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-xs text-muted">

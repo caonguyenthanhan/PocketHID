@@ -45,8 +45,9 @@ def test_p0_confirm_agent_fails_closed_on_id_source_hwnd_and_focus(
     assert r1["action"] == "agent_confirm"
     pid = r1["plan_id"]
     assert ctrl.confirm_pending_agent_action()["reason"] == "missing_plan_id"
-    assert ctrl.confirm_pending_agent_action(plan_id="   ")["reason"] == "missing_plan_id"
-    assert ctrl.confirm_pending_agent_action(plan_id="stale123")["reason"] == "plan_id_mismatch"
+    assert ctrl.confirm_pending_agent_action(plan_id="   ", source="pc")["reason"] == "missing_plan_id"
+    assert ctrl.confirm_pending_agent_action(plan_id=pid)["reason"] == "missing_source"
+    assert ctrl.confirm_pending_agent_action(plan_id="stale123", source="pc")["reason"] == "plan_id_mismatch"
     assert ctrl.confirm_pending_agent_action(plan_id=pid, source="phone")["reason"] == "source_mismatch"
     assert inj.hotkeys == []
 

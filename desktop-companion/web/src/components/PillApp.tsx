@@ -316,12 +316,12 @@ export function PillApp() {
             </div>
             <button
               type="button"
-              disabled={!api || !status.pending_confirm_id}
+              disabled={!api || !status.pending_confirm_id || !status.pending_confirm_source}
               onClick={() => {
-                if (!status.pending_confirm_id) return;
+                if (!status.pending_confirm_id || !status.pending_confirm_source) return;
                 void api?.confirmAgent(
                   status.pending_confirm_id,
-                  status.pending_confirm_source || undefined,
+                  status.pending_confirm_source,
                 );
               }}
               className="h-8 px-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition focus:outline-none focus:ring-2 focus:ring-blue-500"
