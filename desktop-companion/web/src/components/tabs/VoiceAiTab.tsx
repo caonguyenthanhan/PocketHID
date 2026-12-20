@@ -422,7 +422,7 @@ export function VoiceAiTab({
                   {liveTypeAllowUnverified ? (
                     <div
                       role="alert"
-                      className="rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 leading-relaxed"
+                      className="rounded-lg border border-amber-500/60 bg-amber-500/10 px-3 py-2 text-xs text-ink leading-relaxed"
                     >
                       <strong>Cảnh báo rủi ro:</strong> Chrome, VS Code, Zalo, IDE không cho
                       Windows đọc vị trí con trỏ/vùng chọn. Nếu bạn <strong>di chuyển con trỏ</strong>,{' '}
