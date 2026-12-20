@@ -98,8 +98,9 @@ def test_personal_glossary_repairs_real_world_vietnamese_tech_mishearings() -> N
     assert glossary.apply("chưa thực sự like cắp sừng") == "chưa thực sự Live Caption"
     assert glossary.apply("tối ưu google earth to test") == "tối ưu Google Speech-to-Text"
     assert glossary.apply("chỉnh sửa rét mây của ri bô này") == "chỉnh sửa README của repo này"
-    assert glossary.apply("chế độ asen hoạt động ổn định") == "chế độ Agent hoạt động ổn định"
-    assert glossary.apply("lệnh cho asian xử lý") == "lệnh cho Agent xử lý"
+    # Ambiguous single word "asen" is intentionally NOT rewritten globally
+    assert glossary.apply("chế độ asen hoạt động ổn định") == "chế độ asen hoạt động ổn định"
+    assert glossary.apply("lệnh cho asian xử lý") == "lệnh cho asian xử lý"
 
 
 def test_personal_glossary_protects_vietnamese_compound_words_for_ap() -> None:
@@ -120,9 +121,9 @@ def test_personal_glossary_protects_vietnamese_compound_words_for_ap() -> None:
         assert "app" not in result.lower(), f"Corrupted compound in {sentence!r} -> {result!r}"
         assert result == sentence
 
-    # Standalone "áp" referring to app IS repaired cleanly
-    assert glossary.apply("mở áp này lên giúp tôi") == "mở app này lên giúp tôi"
-    assert glossary.apply("tính năng sẵn có của áp") == "tính năng sẵn có của app"
+    # Ambiguous single word "áp" is intentionally NOT rewritten globally (preserves electrical terms)
+    assert glossary.apply("mở áp này lên giúp tôi") == "mở áp này lên giúp tôi"
+    assert glossary.apply("tính năng sẵn có của áp") == "tính năng sẵn có của áp"
 
 
 def test_personal_glossary_disabled_and_custom_aliases() -> None:

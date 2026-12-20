@@ -64,11 +64,8 @@ DEFAULT_USER_ALIASES: dict[str, str] = {
     "rít mi": "README",
     "ri bô": "repo",
     "rì pô": "repo",
-    "asen": "Agent",
-    "asian": "Agent",
     "azern": "Agent",
     "ây dần": "Agent",
-    "áp": "app",
     "bị up a": "PWA",
     "pê đúp a": "PWA",
     "pô két": "PocketHID",
@@ -76,7 +73,6 @@ DEFAULT_USER_ALIASES: dict[str, str] = {
     "thanh tát ba": "thanh taskbar",
     "quý ghệ": "widget",
     "nút lu": "nút Lưu",
-    "cái lốc": "cái log",
     "độ chính xét": "độ chính xác",
 }
 

@@ -30,7 +30,7 @@
 ### Dùng thử nhanh
 1. Mở PocketHID Desktop, đặt con trỏ vào Notepad hoặc khung chat.
 2. Bấm Ghi âm (Ctrl+Alt+Space), nói một câu rồi dừng — chữ hiện tại con trỏ.
-3. Bấm ⚡ (Ctrl+Alt+A), nói "chọn tất cả" hoặc "thu hồi" (xem Live Caption ngay trên thanh nổi).
+3. Bấm ⚡ (Ctrl+Alt+A), nói "chọn tất cả" hoặc "thu hồi" (xem Live Caption ngay trên thanh nổi khi dùng Android mở khóa; Mic PC và Android khóa màn hình giải mã sau khi dừng nói).
 
 Lần đầu dùng micro PC hoặc Tiny AI có thể cần tải mô hình nhận diện giọng nói.
 
@@ -102,7 +102,7 @@ Lần đầu dùng micro PC hoặc Tiny AI có thể cần tải mô hình nhậ
   <img src="image/screenshot_onehand_landscape.jpg" alt="Một tay ngang" width="48%" />
 </p>
 
-> Chưa có ảnh mới cho màn hình Cài đặt Android 3 tab (chạy `--target android` khi cắm điện thoại qua USB).
+> Một số ảnh Desktop chụp ở chu kỳ giao diện `v3.0.0` trước khi nâng nhãn phiên bản lên `v3.1.0`. Chưa có ảnh mới cho màn hình Cài đặt Android 3 tab (chạy `--target android` khi cắm điện thoại qua USB).
 
 </details>
 
