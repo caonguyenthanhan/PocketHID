@@ -32,6 +32,7 @@ RECOMMENDED_TINY_AI_MODELS: tuple[str, ...] = (
 AUDIO_DUCK_MODES: frozenset[str] = frozenset({"keep", "duck", "mute"})
 DEFAULT_AUDIO_DUCK_MODE: str = "keep"
 DEFAULT_AUDIO_DUCK_EXCLUDE_HEADPHONES: bool = True
+CURRENT_GLOSSARY_MIGRATION_VERSION: int = 1
 
 DEFAULT_TINY_AI_MODE: str = "off"
 DEFAULT_TINY_AI_MODEL: str = TINY_AI_SMALL_MODEL
@@ -187,6 +188,7 @@ class DesktopConfig:
     agent_macros: dict[str, str] = field(default_factory=dict)
     glossary_enabled: bool = True
     domain_context_enabled: bool = True
+    glossary_migration_version: int = 0
     user_keywords: list[str] = field(default_factory=lambda: list(DEFAULT_USER_KEYWORDS))
     user_aliases: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_USER_ALIASES))
     glossary_updated_at: int = 0
@@ -466,16 +468,23 @@ def load_config(
     known_fields = set(DesktopConfig.__dataclass_fields__.keys())
     filtered: dict[str, Any] = {k: v for k, v in raw_data.items() if k in known_fields}
 
-    # Migrate exact deprecated built-in aliases persisted by older versions (e.g. v3.1.0)
-    # while preserving any user-customized value for those keys.
-    if isinstance(filtered.get("user_aliases"), dict):
-        from pockethid_desktop.context_glossary import strip_deprecated_default_aliases
+    # One-time migration: strip exact deprecated built-in aliases persisted by <= v3.1.0
+    # while preserving user-customized values AND any entry intentionally re-added later.
+    raw_mig = filtered.get("glossary_migration_version", 0)
+    try:
+        mig_ver = int(raw_mig) if not isinstance(raw_mig, bool) else 0
+    except (TypeError, ValueError):
+        mig_ver = 0
+    if mig_ver < CURRENT_GLOSSARY_MIGRATION_VERSION:
+        if isinstance(filtered.get("user_aliases"), dict):
+            from pockethid_desktop.context_glossary import strip_deprecated_default_aliases
 
-        cleaned_aliases, removed_aliases = strip_deprecated_default_aliases(
-            filtered["user_aliases"]
-        )
-        if removed_aliases:
-            filtered["user_aliases"] = cleaned_aliases
+            cleaned_aliases, removed_aliases = strip_deprecated_default_aliases(
+                filtered["user_aliases"]
+            )
+            if removed_aliases:
+                filtered["user_aliases"] = cleaned_aliases
+        filtered["glossary_migration_version"] = CURRENT_GLOSSARY_MIGRATION_VERSION
 
     # Apply environment variable overrides
     str_env_map = {

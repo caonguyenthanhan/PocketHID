@@ -35,6 +35,7 @@ from pockethid_desktop.audio_recorder import (
 )
 from pockethid_desktop.config import (
     AUDIO_DUCK_MODES,
+    CURRENT_GLOSSARY_MIGRATION_VERSION,
     DesktopConfig,
     TINY_AI_MODES,
     VALID_LANGUAGES,
@@ -44,6 +45,7 @@ from pockethid_desktop.config import (
 from pockethid_desktop.context_glossary import (
     DomainContextWindow,
     PersonalGlossary,
+    strip_deprecated_default_aliases,
 )
 from pockethid_desktop.live_typer import InPlaceLiveTyper, is_status_placeholder
 from pockethid_desktop.stt_engine import (
@@ -1160,6 +1162,7 @@ class DesktopCompanionController:
                 "user_keywords": list(self.config.user_keywords),
                 "user_aliases": dict(self.config.user_aliases),
                 "updated_at": int(self.config.glossary_updated_at),
+                "migration_version": int(self.config.glossary_migration_version),
             }
 
     def merge_glossary_sync(
@@ -1198,6 +1201,14 @@ class DesktopCompanionController:
             raise ValueError("field user_keywords must be a list of strings.")
         if raw_al is not None and not isinstance(raw_al, Mapping):
             raise ValueError("field user_aliases must be a JSON object.")
+
+        raw_mig = payload.get("migration_version", 0)
+        try:
+            incoming_mig = int(raw_mig) if not isinstance(raw_mig, bool) else 0
+        except (TypeError, ValueError):
+            incoming_mig = 0
+        if raw_al is not None and incoming_mig < CURRENT_GLOSSARY_MIGRATION_VERSION:
+            raw_al, _removed = strip_deprecated_default_aliases(raw_al)
 
         self.set_glossary_settings(
             glossary_enabled=raw_g_en,

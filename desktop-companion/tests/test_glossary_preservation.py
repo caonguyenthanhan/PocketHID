@@ -77,3 +77,69 @@ def test_load_config_migrates_deprecated_default_aliases_preserving_custom(tmp_p
     )
     loaded_custom = load_config(config_path=cfg_path, env={})
     assert loaded_custom.user_aliases["áp"] == "áp suất"
+
+
+def test_user_readded_deprecated_alias_after_migration_is_preserved(tmp_path) -> None:
+    from pockethid_desktop.config import CURRENT_GLOSSARY_MIGRATION_VERSION, load_config, save_config
+
+    cfg_path = tmp_path / "desktop_config.json"
+    cfg = load_config(config_path=cfg_path, env={})
+    assert cfg.glossary_migration_version == CURRENT_GLOSSARY_MIGRATION_VERSION
+
+    # User explicitly re-adds "áp" -> "app" after migration already ran
+    cfg.user_aliases["áp"] = "app"
+    save_config(cfg, config_path=cfg_path)
+
+    reloaded = load_config(config_path=cfg_path, env={})
+    assert reloaded.user_aliases["áp"] == "app"
+
+
+def test_merge_glossary_sync_blocks_old_phone_defaults_but_allows_migrated_peer(tmp_path) -> None:
+    from unittest.mock import MagicMock
+    from pockethid_desktop.app import DesktopCompanionController
+    from pockethid_desktop.config import CURRENT_GLOSSARY_MIGRATION_VERSION, DesktopConfig
+
+    cfg = DesktopConfig(
+        glossary_migration_version=CURRENT_GLOSSARY_MIGRATION_VERSION,
+        glossary_updated_at=100,
+    )
+    stt = MagicMock()
+    stt.name = "mock"
+    stt.is_loaded = True
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        stt_engine=stt,
+        recorder=MagicMock(),
+        injector=MagicMock(),
+        config_path=tmp_path / "desktop_config.json",
+    )
+
+    # 1. Old phone pushes stale defaults with newer timestamp (no migration_version)
+    ctrl.merge_glossary_sync(
+        {
+            "updated_at": 200,
+            "user_aliases": {
+                "áp": "app",
+                "asen": "Agent",
+                "asian": "Agent",
+                "cái lốc": "cái log",
+                "like option": "Live Caption",
+                "azern": "Agent",
+            },
+        },
+        persist=False,
+    )
+    for bad in ("áp", "asen", "asian", "cái lốc", "like option"):
+        assert bad not in ctrl.config.user_aliases
+    assert ctrl.config.user_aliases["azern"] == "Agent"
+
+    # 2. Migrated peer explicitly sending migration_version >= 1 keeps deliberate choice
+    ctrl.merge_glossary_sync(
+        {
+            "updated_at": 300,
+            "migration_version": CURRENT_GLOSSARY_MIGRATION_VERSION,
+            "user_aliases": {"áp": "app"},
+        },
+        persist=False,
+    )
+    assert ctrl.config.user_aliases["áp"] == "app"

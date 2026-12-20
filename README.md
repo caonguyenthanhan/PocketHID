@@ -1,7 +1,7 @@
 # PocketHID
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Desktop-v3.1.0-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="PocketHID Desktop v3.1.0" />
+  <img src="https://img.shields.io/badge/Desktop-v3.1.2-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="PocketHID Desktop v3.1.2" />
   <img src="https://img.shields.io/badge/Android-v2.4.3-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="PocketHID Android v2.4.3" />
   <img src="https://img.shields.io/badge/iPhone-Safari_PWA-A855F7?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone Safari PWA" />
 </p>
@@ -23,7 +23,7 @@
 
 | Nền tảng | Phiên bản mới nhất | Ghi chú |
 | :--- | :--- | :--- |
-| Windows 10/11 | [PocketHID-Desktop-Setup-v3.1.0.exe](https://github.com/caonguyenthanhan/PocketHID/releases/download/v3.1.0/PocketHID-Desktop-Setup-v3.1.0.exe) | Audio Duck, ghim góc trái Taskbar, hướng dẫn chọn model, nút Lưu đỏ khi chưa lưu |
+| Windows 10/11 | [PocketHID-Desktop-Setup-v3.1.2.exe](https://github.com/caonguyenthanhan/PocketHID/releases/download/v3.1.2/PocketHID-Desktop-Setup-v3.1.2.exe) | Audio Duck, ghim góc trái Taskbar, migration từ điển an toàn, sửa LAN `/phone/status` |
 | Android 9+ | [PocketHID-v2.4.3-android-release.apk](https://github.com/caonguyenthanhan/PocketHID/releases/download/v2.4.3/PocketHID-v2.4.3-android-release.apk) | Giao diện đồng nhất, tránh đè thanh trạng thái, tự chuyển Mic PC khi bận cuộc gọi |
 | iPhone / iPad | Quét QR mục iPhone trên PC | Mở Safari → Chia sẻ → Thêm vào Màn hình chính |
 
@@ -102,7 +102,7 @@ Lần đầu dùng micro PC hoặc Tiny AI có thể cần tải mô hình nhậ
   <img src="image/screenshot_onehand_landscape.jpg" alt="Một tay ngang" width="48%" />
 </p>
 
-> Một số ảnh Desktop chụp ở chu kỳ giao diện `v3.0.0` trước khi nâng nhãn phiên bản lên `v3.1.0`. Chưa có ảnh mới cho màn hình Cài đặt Android 3 tab (chạy `--target android` khi cắm điện thoại qua USB).
+> Một số ảnh Desktop chụp ở chu kỳ giao diện `v3.0.0` trước khi nâng nhãn phiên bản lên `v3.1.2`. Chưa có ảnh mới cho màn hình Cài đặt Android 3 tab (chạy `--target android` khi cắm điện thoại qua USB).
 
 </details>
 
@@ -141,7 +141,7 @@ Chi tiết so sánh (Win+H, Wispr Flow, chat AI): [docs/BENCHMARK_AND_LIMITATION
 # Android (JDK 17 + SDK 35)
 .\gradlew.bat testDebugUnitTest assembleDebug
 
-# Windows Desktop v3.1.0 (3 lớp: Python FastAPI --onedir + React/Tailwind + Tauri v2)
+# Windows Desktop v3.1.2 (3 lớp: Python FastAPI --onedir + React/Tailwind + Tauri v2)
 cd desktop-companion
 python -m pip install -e ".[dev]"
 python -m pytest
@@ -155,7 +155,7 @@ python desktop-companion\scripts\capture_snapshots.py --list
 python desktop-companion\scripts\capture_snapshots.py
 ```
 
-Android dùng Bluetooth HID + RFCOMM; Desktop `v3.1.0` theo kiến trúc 3 lớp (Tauri v2 + WebView2, FastAPI `--onedir` bind `127.0.0.1:0` có token, React 18 + Tailwind 3). Quyền riêng tư: `allowBackup="false"`, token LAN qua `#token=`. Xử lý cục bộ theo mặc định; chỉ gửi âm thanh ra ngoài nếu bạn tự cấu hình `openai_compatible` API (hoặc dùng nhận diện hệ thống Google khi mở khóa trên Android).
+Android dùng Bluetooth HID + RFCOMM; Desktop `v3.1.2` theo kiến trúc 3 lớp (Tauri v2 + WebView2, FastAPI `--onedir` bind `127.0.0.1:0` có token, React 18 + Tailwind 3). Quyền riêng tư: `allowBackup="false"`, token LAN qua `#token=`. Xử lý cục bộ theo mặc định; chỉ gửi âm thanh ra ngoài nếu bạn tự cấu hình `openai_compatible` API (hoặc dùng nhận diện hệ thống Google khi mở khóa trên Android).
 
 </details>
 
