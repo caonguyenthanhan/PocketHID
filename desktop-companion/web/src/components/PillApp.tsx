@@ -70,6 +70,7 @@ const INITIAL_STATUS: DesktopStatus = {
   domain_context_enabled: true,
   glossary_updated_at: 0,
   live_type_enabled: false,
+  live_type_allow_unverified_apps: false,
 };
 
 const METER_FACTORS = [0.45, 0.85, 1.0, 0.72, 0.5];

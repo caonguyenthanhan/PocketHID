@@ -226,6 +226,9 @@ export function VoiceAiTab({
   const [micSource, setMicSource] = useState<MicSource>(config.mic_source);
   const [language, setLanguage] = useState<LanguageCode>(config.language);
   const [liveType, setLiveType] = useState(config.live_type_enabled);
+  const [liveTypeAllowUnverified, setLiveTypeAllowUnverified] = useState(
+    config.live_type_allow_unverified_apps ?? false,
+  );
   const [voicePunctuation, setVoicePunctuation] = useState(config.inline_voice_punctuation);
   const [trailingSpace, setTrailingSpace] = useState(config.append_trailing_space);
   const [whisperModel, setWhisperModel] = useState(config.whisper_model);
@@ -246,6 +249,7 @@ export function VoiceAiTab({
     setMicSource(config.mic_source);
     setLanguage(config.language);
     setLiveType(config.live_type_enabled);
+    setLiveTypeAllowUnverified(config.live_type_allow_unverified_apps ?? false);
     setVoicePunctuation(config.inline_voice_punctuation);
     setTrailingSpace(config.append_trailing_space);
     setWhisperModel(config.whisper_model);
@@ -272,6 +276,7 @@ export function VoiceAiTab({
     micSource !== config.mic_source ||
     language !== config.language ||
     liveType !== config.live_type_enabled ||
+    liveTypeAllowUnverified !== (config.live_type_allow_unverified_apps ?? false) ||
     voicePunctuation !== config.inline_voice_punctuation ||
     trailingSpace !== config.append_trailing_space ||
     whisperModel !== config.whisper_model ||
@@ -287,6 +292,7 @@ export function VoiceAiTab({
     setMicSource(config.mic_source);
     setLanguage(config.language);
     setLiveType(config.live_type_enabled);
+    setLiveTypeAllowUnverified(config.live_type_allow_unverified_apps ?? false);
     setVoicePunctuation(config.inline_voice_punctuation);
     setTrailingSpace(config.append_trailing_space);
     setWhisperModel(config.whisper_model);
@@ -304,6 +310,7 @@ export function VoiceAiTab({
       mic_source: micSource,
       language,
       live_type_enabled: liveType,
+      live_type_allow_unverified_apps: liveTypeAllowUnverified,
       inline_voice_punctuation: voicePunctuation,
       append_trailing_space: trailingSpace,
       whisper_model: whisperModel,
@@ -402,8 +409,37 @@ export function VoiceAiTab({
                 checked={liveType}
                 onChange={setLiveType}
                 label="Gõ trực tiếp theo lời nói (Live-Type · Thử nghiệm)"
-                description="Tạm tắt mặc định để tránh sửa nhầm khi di chuyển con trỏ. Chữ tạm vẫn hiển thị trên thanh nổi (Live Caption); bản chuẩn được chèn một lần khi kết thúc."
+                description="Hiển thị chữ tạm ngay tại con trỏ nhấp nháy khi mở khóa màn hình dùng STT điện thoại. Trên Notepad/Win32 Edit luôn xác minh vị trí con trỏ & chữ ký SHA-256."
               />
+              {liveType && (
+                <div className="py-2.5 pl-3 border-l-2 border-amber-500/60 space-y-2">
+                  <Toggle
+                    checked={liveTypeAllowUnverified}
+                    onChange={setLiveTypeAllowUnverified}
+                    label="Cho phép Live-Type trong Chrome, VS Code, Zalo, IDE"
+                    description="Tùy chọn mở rộng cho các ứng dụng không cung cấp vị trí con trỏ/vùng chọn cho Windows."
+                  />
+                  {liveTypeAllowUnverified ? (
+                    <div
+                      role="alert"
+                      className="rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 leading-relaxed"
+                    >
+                      <strong>Cảnh báo rủi ro:</strong> Chrome, VS Code, Zalo, IDE không cho
+                      Windows đọc vị trí con trỏ/vùng chọn. Nếu bạn <strong>di chuyển con trỏ</strong>,{' '}
+                      <strong>bôi đen</strong> hoặc <strong>gõ phím xen vào giữa câu</strong> khi
+                      đang nói, PocketHID có thể gửi Backspace xóa nhầm số liệu/chữ đang có hoặc
+                      chèn lệch vị trí. Chỉ nên bật khi đọc một mạch không đụng chuột/bàn phím. Văn
+                      bản gốc vẫn luôn được lưu trong Lịch sử để Copy lại.
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted leading-relaxed">
+                      Đang ở chế độ an toàn: trên Chrome/VS Code/Zalo/IDE sẽ chỉ hiển thị{' '}
+                      <strong>Live Caption trên thanh nổi</strong> và chèn bản cuối một lần khi kết
+                      thúc.
+                    </p>
+                  )}
+                </div>
+              )}
               <Toggle
                 checked={voicePunctuation}
                 onChange={setVoicePunctuation}

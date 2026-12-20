@@ -543,6 +543,7 @@ class DesktopCompanionController:
         self._stale_partial_guard: tuple[str, tuple[int, int, int, int], float] | None = None
         self._stale_region_snapshot: dict[str, int | bool | str | None] | None = None
         self._session_live_type_enabled: bool | None = None
+        self._session_live_type_allow_unverified: bool | None = None
         self._capture_target_token: tuple[int, int, int, int] | None = None
         self._capture_region_token: tuple[int, int, int, int, int, int, int, int] | None = None
         self._capture_target_blocked_reason: str = ""
@@ -562,6 +563,7 @@ class DesktopCompanionController:
         self._pending_phone_stale_partial: tuple[str, tuple[int, int, int, int], float] | None = None
         self._pending_phone_region_snapshot: dict[str, int | bool | str | None] | None = None
         self._pending_phone_live_type_enabled: bool | None = None
+        self._pending_phone_live_type_allow_unverified: bool | None = None
         self._canceled_session_ids: deque[str] = deque(maxlen=128)
         self._completed_session_ids: deque[str] = deque(maxlen=128)
         self._legacy_phone_result_blocked: bool = False
@@ -773,6 +775,7 @@ class DesktopCompanionController:
         self._pending_phone_stale_partial = None
         self._pending_phone_region_snapshot = None
         self._pending_phone_live_type_enabled = None
+        self._pending_phone_live_type_allow_unverified = None
 
     def _open_session_locked(self, source: str, external_id: str = "") -> str:
         """Allocate or adopt a recording session ID and supersede any stale pending phone session."""
@@ -841,6 +844,7 @@ class DesktopCompanionController:
             self._stale_partial_guard = None
             self._stale_region_snapshot = None
             self._session_live_type_enabled = None
+            self._session_live_type_allow_unverified = None
             self._capture_target_token = None
             self._capture_region_token = None
             self._capture_target_blocked_reason = ""
@@ -989,6 +993,9 @@ class DesktopCompanionController:
             self._stale_partial_guard = None
             self._stale_region_snapshot = None
             self._session_live_type_enabled = bool(self.config.live_type_enabled)
+            self._session_live_type_allow_unverified = bool(
+                self.config.live_type_allow_unverified_apps
+            )
             self._capture_target_token = tok
             self._capture_region_token = reg
             self._capture_target_blocked_reason = "target_unknown" if tok[0] == 0 else ""
@@ -998,6 +1005,7 @@ class DesktopCompanionController:
         self._stale_partial_guard = None
         self._stale_region_snapshot = None
         self._session_live_type_enabled = None
+        self._session_live_type_allow_unverified = None
         self._capture_target_token = None
         self._capture_region_token = None
         self._capture_target_blocked_reason = ""
@@ -1090,6 +1098,7 @@ class DesktopCompanionController:
                 self._stale_partial_guard = None
                 self._stale_region_snapshot = None
                 self._session_live_type_enabled = None
+                self._session_live_type_allow_unverified = None
                 if not sid or sid == self._active_session_id:
                     self._active_session_id = ""
                     self._active_session_is_tagged = False
@@ -1423,6 +1432,7 @@ class DesktopCompanionController:
                 "domain_context_enabled": self.config.domain_context_enabled,
                 "glossary_updated_at": self.config.glossary_updated_at,
                 "live_type_enabled": self.config.live_type_enabled,
+                "live_type_allow_unverified_apps": self.config.live_type_allow_unverified_apps,
             }
 
     def set_language(self, language: str, *, persist: bool = False) -> None:
@@ -1574,6 +1584,37 @@ class DesktopCompanionController:
             current_state,
             message="Dấu câu giọng nói: BẬT" if value else "Dấu câu giọng nói: TẮT",
         )
+
+    def set_live_type_allow_unverified_apps(
+        self, enabled: bool, *, persist: bool = True
+    ) -> None:
+        """Opt in/out of Live-Type on apps without Win32 Edit proof (Chrome/VS Code/Zalo/IDE)."""
+        value = bool(enabled)
+        with self._lock:
+            self.config.live_type_allow_unverified_apps = value
+            current_state = self._state
+            session_active = (
+                self._state in (AppState.RECORDING, AppState.TRANSCRIBING)
+                or bool(self._active_session_id)
+                or bool(self._pending_phone_session_id)
+                or self.live_typer.has_active_text
+            )
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        msg = (
+            "Live-Type trên Chrome/IDE: BẬT (áp dụng phiên tiếp theo)"
+            if value and session_active
+            else (
+                "Live-Type trên Chrome/IDE: BẬT — cẩn trọng khi dời con trỏ"
+                if value
+                else (
+                    "Live-Type trên Chrome/IDE: TẮT (áp dụng phiên tiếp theo)"
+                    if session_active
+                    else "Live-Type trên Chrome/IDE: TẮT"
+                )
+            )
+        )
+        self._emit(current_state, message=msg)
 
     def set_live_type_enabled(
         self, enabled: bool, *, persist: bool = True
@@ -3223,6 +3264,11 @@ class DesktopCompanionController:
                     if self._session_live_type_enabled is not None
                     else bool(self.config.live_type_enabled)
                 )
+                session_allow_unverified = (
+                    self._session_live_type_allow_unverified
+                    if self._session_live_type_allow_unverified is not None
+                    else bool(self.config.live_type_allow_unverified_apps)
+                )
                 live_allowed = (
                     session_live
                     and self._capture_mode == "dictation"
@@ -3251,6 +3297,8 @@ class DesktopCompanionController:
                     if drift:
                         self._capture_target_blocked_reason = drift
                 if not self._capture_target_blocked_reason:
+                    if self.live_typer._get_region_token is self._read_default_region_token:
+                        self.live_typer.set_require_region_proof(not session_allow_unverified)
                     glossed_partial = self._apply_personal_glossary(clean_partial)
                     backspaces, insert_text = self.live_typer.plan_partial(glossed_partial)
                     if self.live_typer.session_blocked_reason:
@@ -3324,6 +3372,7 @@ class DesktopCompanionController:
                     self._stale_partial_guard = None
                     self._stale_region_snapshot = None
                     self._session_live_type_enabled = None
+                    self._session_live_type_allow_unverified = None
                     self._state = AppState.ERROR
                     self._active_capture_source = None
                     self._capture_mode = "dictation"
@@ -3369,6 +3418,7 @@ class DesktopCompanionController:
                     self._stale_partial_guard = None
                     self._stale_region_snapshot = None
                     self._session_live_type_enabled = None
+                    self._session_live_type_allow_unverified = None
                     self._cancel_phone_finish_timer_locked()
                     self._phone_audio_active = False
                     self._phone_audio_chunks = []
@@ -3429,6 +3479,9 @@ class DesktopCompanionController:
                         self._pending_phone_stale_partial = stale_partial
                         self._pending_phone_region_snapshot = stale_region
                         self._pending_phone_live_type_enabled = self._session_live_type_enabled
+                        self._pending_phone_live_type_allow_unverified = (
+                            self._session_live_type_allow_unverified
+                        )
                         self._active_session_id = ""
                         self._active_session_is_tagged = False
                         self._active_session_ambiguous = False
@@ -3437,12 +3490,16 @@ class DesktopCompanionController:
                         self._pending_phone_stale_partial = stale_partial
                         self._pending_phone_region_snapshot = stale_region
                         self._pending_phone_live_type_enabled = self._session_live_type_enabled
+                        self._pending_phone_live_type_allow_unverified = (
+                            self._session_live_type_allow_unverified
+                        )
                     self._capture_target_token = None
                     self._capture_region_token = None
                     self._capture_target_blocked_reason = ""
                     self._stale_partial_guard = None
                     self._stale_region_snapshot = None
                     self._session_live_type_enabled = None
+                    self._session_live_type_allow_unverified = None
                     self._cancel_phone_finish_timer_locked()
                     self._state = AppState.IDLE
                     self._active_capture_source = None

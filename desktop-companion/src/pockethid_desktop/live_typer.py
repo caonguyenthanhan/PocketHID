@@ -574,6 +574,17 @@ class InPlaceLiveTyper:
             self._clear_active_locked()
             return backspaces
 
+    def set_require_region_proof(self, enabled: bool) -> None:
+        """Enable or relax strict Win32 Edit proof for the active session.
+
+        When ``False`` (user explicitly opted in to Live-Type on Chrome/VS Code/Zalo/IDE),
+        unverifiable apps fall back to HWND/focus/line + ``max_backspaces`` guards while
+        classic Win32 ``Edit``/``RichEdit`` controls still enforce full ``EM_GETSEL`` and
+        SHA-256 tail-digest verification whenever available.
+        """
+        with self._lock:
+            self._require_region_proof = bool(enabled)
+
     def invalidate_session(self, reason: str = "external_edit") -> None:
         """Latch session shut and forget uncommitted partial without emitting backspaces."""
         with self._lock:

@@ -209,6 +209,7 @@ class DesktopConfig:
     inline_voice_punctuation: bool = True
     append_trailing_space: bool = True
     live_type_enabled: bool = False
+    live_type_allow_unverified_apps: bool = False
     tiny_ai_mode: str = DEFAULT_TINY_AI_MODE
     tiny_ai_model: str = TINY_AI_SMALL_MODEL
     eval_logging_enabled: bool = False
@@ -374,6 +375,7 @@ class DesktopConfig:
             "inline_voice_punctuation",
             "append_trailing_space",
             "live_type_enabled",
+            "live_type_allow_unverified_apps",
             "agent_ai_fallback",
             "eval_logging_enabled",
             "audio_duck_exclude_headphones",
@@ -596,6 +598,15 @@ def load_config(
         filtered["live_type_enabled"] = _parse_bool(
             environ["POCKETHID_LIVE_TYPE_ENABLED"],
             "POCKETHID_LIVE_TYPE_ENABLED",
+        )
+
+    if (
+        "POCKETHID_LIVE_TYPE_ALLOW_UNVERIFIED_APPS" in environ
+        and environ["POCKETHID_LIVE_TYPE_ALLOW_UNVERIFIED_APPS"].strip() != ""
+    ):
+        filtered["live_type_allow_unverified_apps"] = _parse_bool(
+            environ["POCKETHID_LIVE_TYPE_ALLOW_UNVERIFIED_APPS"],
+            "POCKETHID_LIVE_TYPE_ALLOW_UNVERIFIED_APPS",
         )
 
     explicit_bind_host = (

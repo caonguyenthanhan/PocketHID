@@ -362,6 +362,7 @@ class SettingsUpdateRequest(BaseModel):
     mic_source: str | None = None
     language: str | None = None
     live_type_enabled: StrictBool | None = None
+    live_type_allow_unverified_apps: StrictBool | None = None
     inline_voice_punctuation: StrictBool | None = None
     append_trailing_space: StrictBool | None = None
     whisper_model: str | None = None
@@ -432,6 +433,10 @@ def _validate_settings_payload(payload: SettingsUpdateRequest) -> dict[str, Any]
         validated["tiny_ai_model"] = clean
     if payload.live_type_enabled is not None:
         validated["live_type_enabled"] = bool(payload.live_type_enabled)
+    if payload.live_type_allow_unverified_apps is not None:
+        validated["live_type_allow_unverified_apps"] = bool(
+            payload.live_type_allow_unverified_apps
+        )
     if payload.inline_voice_punctuation is not None:
         validated["inline_voice_punctuation"] = bool(payload.inline_voice_punctuation)
     if payload.append_trailing_space is not None:
@@ -813,6 +818,11 @@ def create_service_app(
             persist_needed = True
         if "live_type_enabled" in validated:
             controller.set_live_type_enabled(validated["live_type_enabled"], persist=False)
+            persist_needed = True
+        if "live_type_allow_unverified_apps" in validated:
+            controller.set_live_type_allow_unverified_apps(
+                validated["live_type_allow_unverified_apps"], persist=False
+            )
             persist_needed = True
         if "inline_voice_punctuation" in validated:
             controller.set_inline_voice_punctuation(

@@ -50,6 +50,7 @@ export interface DesktopStatus {
   domain_context_enabled: boolean;
   glossary_updated_at: number;
   live_type_enabled: boolean;
+  live_type_allow_unverified_apps?: boolean;
   startup_enabled?: boolean;
   message?: string;
   error?: string;
@@ -62,6 +63,7 @@ export interface DesktopConfigPayload {
   mic_source: MicSource;
   language: LanguageCode;
   live_type_enabled: boolean;
+  live_type_allow_unverified_apps?: boolean;
   inline_voice_punctuation: boolean;
   append_trailing_space: boolean;
   whisper_model: string;
