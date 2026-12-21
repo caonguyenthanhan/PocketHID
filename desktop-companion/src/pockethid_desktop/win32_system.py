@@ -99,6 +99,13 @@ def get_startup_command(exe_path: str | None = None) -> str:
         return f'"{clean_exe}"'
 
     if getattr(sys, "frozen", False):
+        exe = Path(sys.executable)
+        if exe.name.lower() == "pockethid-service.exe":
+            # When running as the bundled Tauri sidecar inside `service/`, register
+            # the parent Tauri GUI executable instead of the headless service binary.
+            shell_exe = exe.parent.parent / "PocketHID-Desktop.exe"
+            if shell_exe.is_file():
+                return f'"{shell_exe}"'
         return f'"{sys.executable}"'
     return f'"{sys.executable}" -m pockethid_desktop'
 

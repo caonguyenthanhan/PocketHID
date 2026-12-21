@@ -207,6 +207,7 @@ def test_format_bt_mac_bytes_reverses_little_endian_order() -> None:
 
 def test_windows_startup_registry_enable_disable_and_non_windows_fallback(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     fake_reg = _FakeRegistry()
     assert is_startup_enabled(registry=fake_reg) is False
@@ -227,6 +228,17 @@ def test_windows_startup_registry_enable_disable_and_non_windows_fallback(
     assert get_startup_command() == f'"{sys.executable}" -m pockethid_desktop'
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert get_startup_command() == f'"{sys.executable}"'
+
+    # Frozen Tauri sidecar inside `service/` must register parent `PocketHID-Desktop.exe`.
+    install_dir = tmp_path / "PocketHID Desktop"
+    svc_dir = install_dir / "service"
+    svc_dir.mkdir(parents=True)
+    shell_exe = install_dir / "PocketHID-Desktop.exe"
+    svc_exe = svc_dir / "PocketHID-Service.exe"
+    shell_exe.write_bytes(b"")
+    svc_exe.write_bytes(b"")
+    monkeypatch.setattr(sys, "executable", str(svc_exe))
+    assert get_startup_command() == f'"{shell_exe}"'
 
     # Non-Windows safe False fallback when using default registry adapter
     monkeypatch.setattr("pockethid_desktop.win32_system.sys.platform", "linux")
