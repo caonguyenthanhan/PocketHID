@@ -149,7 +149,8 @@ def test_phone_lock_screen_and_pc_mic_emit_live_caption_before_stop(
         time.sleep(0.02)
     captions = [e["live_caption"] for e in events if e["live_caption"]]
     assert captions, "Expected real-time live_caption before finish_phone_audio_stream()"
-    assert "Live Caption" in captions[-1]
+    assert captions[-1] == "Tôi đang kiểm tra Live Caption"
+    assert "SttResult(" not in captions[-1]
     ctrl.finish_phone_audio_stream(commit=False, session_id="s-lock")
 
     # 2) PC Mic live chunks also emit live_caption during RECORDING
@@ -162,7 +163,8 @@ def test_phone_lock_screen_and_pc_mic_emit_live_caption_before_stop(
         time.sleep(0.02)
     pc_captions = [e["live_caption"] for e in events if e["live_caption"]]
     assert pc_captions, "Expected real-time live_caption for PC Mic during recording"
-    assert "Live Caption" in pc_captions[-1]
+    assert pc_captions[-1] == "Tôi đang kiểm tra Live Caption"
+    assert "SttResult(" not in pc_captions[-1]
     ctrl.stop_recording()
 
 
@@ -207,3 +209,100 @@ def test_glossary_packs_and_patch_mode_api(tmp_path) -> None:
     r_set = client.post("/api/settings", headers=headers, json={"tiny_ai_mode": "patch"})
     assert r_set.status_code == 200
     assert ctrl.config.tiny_ai_mode == "patch"
+
+
+def test_stream_preview_live_type_commit_does_not_duplicate(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    editor_buf: list[str] = []
+
+    from pockethid_desktop.live_typer import _tail_digest
+
+    def _fake_tail_digest(_hwnd: int, _focus: int, sel: int, length: int) -> str:
+        raw = "".join(editor_buf)
+        start = max(0, sel - length)
+        return _tail_digest(raw[start:sel])
+
+    monkeypatch.setattr("pockethid_desktop.app.is_non_text_shell_window", lambda: False)
+    monkeypatch.setattr("pockethid_desktop.app.get_foreground_window_hwnd", lambda: 100)
+    monkeypatch.setattr("pockethid_desktop.app.get_foreground_focus_token", lambda: (100, 101, 101, 200))
+    monkeypatch.setattr(
+        "pockethid_desktop.app.get_foreground_region_token",
+        lambda: (100, 101, 101, 200, 10 + len(editor_buf), 12, len(editor_buf), len(editor_buf)),
+    )
+    monkeypatch.setattr("pockethid_desktop.app.get_foreground_edit_tail_digest", _fake_tail_digest)
+
+    class _BufInjector(FakeTextInjector):
+        def inject_text(self, text: str) -> None:
+            super().inject_text(text)
+            editor_buf.extend(list(text))
+
+        def send_backspaces(self, count: int) -> None:
+            for _ in range(max(0, count)):
+                if editor_buf:
+                    editor_buf.pop()
+
+        def replace_live_text(self, backspaces: int, text: str) -> None:
+            self.send_backspaces(backspaces)
+            self.inject_text(text)
+
+    cfg = DesktopConfig(
+        lan_token="p" * 32,
+        stt_backend="sherpa_zipformer",
+        streaming_vad_enabled=True,
+        streaming_preview_interval_ms=400,
+        live_type_enabled=True,
+        live_type_allow_unverified_apps=True,
+        append_trailing_space=False,
+        inline_voice_punctuation=False,
+        enabled_glossary_packs=["programming_ai"],
+    )
+    stt = _StreamingFakeSTT("Tôi đang thử lai cop sen")
+    inj = _BufInjector()
+    ctrl = DesktopCompanionController(
+        config=cfg,
+        recorder=FakeAudioRecorder(),
+        stt_engine=stt,
+        injector=inj,
+        config_path=tmp_path / "desktop_config.json",
+    )
+
+    res = ctrl.begin_phone_audio_stream(sample_rate=16000, mode="dictation", session_id="s-dedup")
+    assert res["ok"] is True
+    voiced_bytes = base64.b64encode(bytes([0x55] * 4000)).decode("ascii")
+    assert ctrl.append_phone_audio_chunk(
+        seq=0, data_b64=voiced_bytes, predictor=1000, step_index=20, samples=8000
+    ) is True
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and not editor_buf:
+        time.sleep(0.02)
+    assert "".join(editor_buf) == "Tôi đang thử Live Caption"
+    assert "SttResult(" not in "".join(editor_buf)
+
+    # Final commit must replace cleanly with ZERO duplication!
+    stt.transcript = "Tôi đang thử lai cop sen xong"
+    ctrl.finish_phone_audio_stream(commit=True, session_id="s-dedup")
+    assert ctrl.wait_until_idle(timeout=3.0)
+    assert "".join(editor_buf) == "Tôi đang thử Live Caption xong"
+
+
+def test_real_zipformer_engine_never_leaks_repr_or_all_caps() -> None:
+    from pockethid_desktop.sherpa_stt_engine import (
+        SherpaZipformerEngine,
+        is_sherpa_model_ready,
+        is_sherpa_package_installed,
+    )
+
+    if not (is_sherpa_package_installed() and is_sherpa_model_ready()):
+        pytest.skip("Real sherpa-onnx Zipformer model not installed in this environment.")
+
+    engine = SherpaZipformerEngine()
+    silence = np.zeros(16000, dtype=np.float32)
+    res = engine.transcribe_pcm_float32(silence, sample_rate=16000, language="vi")
+    assert isinstance(res, SttResult)
+    assert res.text == ""
+    assert "SttResult(" not in res.text
+    assert "<" not in res.text
+    engine.unload()
+

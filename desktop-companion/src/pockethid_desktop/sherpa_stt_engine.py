@@ -224,6 +224,11 @@ class SherpaZipformerEngine:
         arr = np.asarray(samples, dtype=np.float32)
         if arr.ndim > 1:
             arr = arr.mean(axis=1)
+        if arr.size == 0:
+            return SttResult(text="", detected_language=language or "vi", elapsed_ms=0.0)
+        rms = float(np.sqrt(np.mean(np.square(arr))))
+        if rms < 0.002:
+            return SttResult(text="", detected_language=language or "vi", elapsed_ms=0.0)
         t0 = time.perf_counter()
         rec = self._ensure_loaded()
         with self._lock:

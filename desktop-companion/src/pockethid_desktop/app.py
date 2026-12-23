@@ -3020,7 +3020,7 @@ class DesktopCompanionController:
             if not callable(stt_fn):
                 return
             res = stt_fn(combined, sample_rate=16000, language=self.config.language)
-            raw_text = str(res or "").strip()
+            raw_text = str(res.text if hasattr(res, "text") else (res or "")).strip()
             if not raw_text or is_status_placeholder(raw_text):
                 return
 
@@ -4457,7 +4457,7 @@ class DesktopCompanionController:
                     final_text,
                     source=source,
                     window_title=window_title,
-                    use_live_typer=False,
+                    use_live_typer=self.live_typer.has_active_text,
                     session_id=session_id,
                 )
                 if self.config.domain_context_enabled:

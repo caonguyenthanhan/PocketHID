@@ -154,8 +154,10 @@ def test_sherpa_zipformer_engine_mock_transcribe_and_unload(tmp_path: Path) -> N
         model_dir=model_dir,
         recognizer_factory=lambda _d, _t: _FakeRecognizer(),
     )
-    wav = _make_wav(np.zeros(1600, dtype=np.float32), sr=16000)
+    wav = _make_wav(np.full(1600, 0.1, dtype=np.float32), sr=16000)
+    silent_wav = _make_wav(np.zeros(1600, dtype=np.float32), sr=16000)
     assert engine.is_loaded is False
+    assert engine.transcribe(silent_wav, language="vi") == ""
     assert engine.transcribe(wav, language="vi") == "Xin chào PocketHID"
     assert engine.is_loaded is True
     engine.unload()
