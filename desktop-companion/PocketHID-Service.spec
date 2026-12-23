@@ -182,7 +182,7 @@ hiddenimports = [
     "anyio._backends._asyncio",
 ]
 
-for pkg in ("faster_whisper", "ctranslate2", "tokenizers", "sounddevice", "qrcode", "fastapi", "uvicorn"):
+for pkg in ("faster_whisper", "ctranslate2", "tokenizers", "sherpa_onnx", "sounddevice", "qrcode", "fastapi", "uvicorn"):
     tmp_datas, tmp_binaries, tmp_hidden = collect_all(pkg)
     datas += tmp_datas
     binaries += tmp_binaries
