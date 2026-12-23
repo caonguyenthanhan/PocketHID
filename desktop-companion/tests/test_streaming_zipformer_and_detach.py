@@ -161,6 +161,32 @@ def test_sherpa_zipformer_engine_mock_transcribe_and_unload(tmp_path: Path) -> N
     engine.unload()
     assert engine.is_loaded is False
 
+    # Stray '<' emitted on pure silence must be filtered to empty string.
+    class _SilentStream:
+        result = type("R", (), {"text": "<"})()
+
+        def accept_waveform(self, _sr: int, _arr: np.ndarray) -> None:
+            pass
+
+    class _SilentRec:
+        def create_stream(self) -> _SilentStream:
+            return _SilentStream()
+
+        def decode_stream(self, _s: _SilentStream) -> None:
+            pass
+
+    silent_engine = SherpaZipformerEngine(
+        model_dir=model_dir,
+        recognizer_factory=lambda _d, _t: _SilentRec(),
+    )
+    assert silent_engine.transcribe(wav, language="vi") == ""
+
+    # Factory creates SherpaZipformerEngine cleanly from DesktopConfig.
+    from pockethid_desktop.stt_engine import create_stt_engine
+
+    built = create_stt_engine(DesktopConfig(stt_backend="sherpa_zipformer"))
+    assert isinstance(built, SherpaZipformerEngine)
+
 
 def test_pill_detach_mode_buffers_all_segments_without_typing_and_api(
     monkeypatch: pytest.MonkeyPatch,

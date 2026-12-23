@@ -1515,9 +1515,23 @@ class DesktopCompanionController:
             raise ValueError(
                 f"stt_backend must be one of {sorted(VALID_STT_BACKENDS)}, got {backend!r}."
             )
+        old_engine = self.stt_engine
         with self._lock:
             self.config.stt_backend = norm
             current_state = self._state
+        try:
+            from pockethid_desktop.stt_engine import create_stt_engine
+
+            new_engine = create_stt_engine(self.config)
+            self.stt_engine = new_engine
+            unload_fn = getattr(old_engine, "unload", None)
+            if callable(unload_fn) and old_engine is not new_engine:
+                try:
+                    unload_fn()
+                except Exception:
+                    pass
+        except Exception:
+            logger.exception("Failed to instantiate STT backend %r", norm)
         if persist:
             save_config(self.config, config_path=self.config_path)
         self._emit(current_state, message=f"Bộ nhận diện: {norm}")

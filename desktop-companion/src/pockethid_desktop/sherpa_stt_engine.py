@@ -230,7 +230,11 @@ class SherpaZipformerEngine:
             stream = rec.create_stream()
             stream.accept_waveform(int(sample_rate), arr)
             rec.decode_stream(stream)
-            text = str(getattr(stream.result, "text", "") or "").strip()
+            raw_text = str(getattr(stream.result, "text", "") or "").strip()
+        # Filter stray delimiter artifacts (e.g. '<' emitted on pure digital silence).
+        text = raw_text.strip("<>| \t\r\n")
+        if text and all(ch in "<>|.,!?;:-_~" for ch in text):
+            text = ""
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         logger.debug(
             "Sherpa Zipformer transcribed %.2fs audio in %.0fms (%d chars)",

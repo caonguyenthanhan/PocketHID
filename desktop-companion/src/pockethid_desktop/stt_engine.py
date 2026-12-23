@@ -576,6 +576,10 @@ def create_stt_engine(config: DesktopConfig) -> SpeechToTextEngine:
             compute_type=config.whisper_compute_type,
             initial_prompt=config.whisper_initial_prompt,
         )
+    if config.stt_backend == "sherpa_zipformer":
+        from pockethid_desktop.sherpa_stt_engine import SherpaZipformerEngine
+
+        return SherpaZipformerEngine()
     if config.stt_backend == "openai_compatible":
         return OpenAICompatibleSTTEngine(
             api_key=config.api_key,
