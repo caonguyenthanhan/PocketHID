@@ -166,13 +166,14 @@ def test_phone_lock_screen_and_pc_mic_emit_live_caption_before_stop(
     ctrl.stop_recording()
 
 
-def test_glossary_packs_and_patch_mode_api() -> None:
+def test_glossary_packs_and_patch_mode_api(tmp_path) -> None:
     cfg = DesktopConfig(lan_token="p" * 32)
     ctrl = DesktopCompanionController(
         config=cfg,
         recorder=FakeAudioRecorder(),
         stt_engine=FakeSTTEngine(),
         injector=FakeTextInjector(),
+        config_path=tmp_path / "desktop_config.json",
     )
     token = "t" * 32
     headers = {"X-PocketHID-Service-Token": token}
