@@ -181,6 +181,26 @@ def test_sherpa_zipformer_engine_mock_transcribe_and_unload(tmp_path: Path) -> N
     )
     assert silent_engine.transcribe(wav, language="vi") == ""
 
+    # ALL-CAPS vocabulary output is normalized to sentence case.
+    class _CapsStream:
+        result = type("R", (), {"text": "XIN CHÀO MỌI NGƯỜI"})()
+
+        def accept_waveform(self, _sr: int, _arr: np.ndarray) -> None:
+            pass
+
+    class _CapsRec:
+        def create_stream(self) -> _CapsStream:
+            return _CapsStream()
+
+        def decode_stream(self, _s: _CapsStream) -> None:
+            pass
+
+    caps_engine = SherpaZipformerEngine(
+        model_dir=model_dir,
+        recognizer_factory=lambda _d, _t: _CapsRec(),
+    )
+    assert caps_engine.transcribe(wav, language="vi") == "Xin chào mọi người"
+
     # Factory creates SherpaZipformerEngine cleanly from DesktopConfig.
     from pockethid_desktop.stt_engine import create_stt_engine
 

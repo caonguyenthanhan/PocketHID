@@ -235,6 +235,10 @@ class SherpaZipformerEngine:
         text = raw_text.strip("<>| \t\r\n")
         if text and all(ch in "<>|.,!?;:-_~" for ch in text):
             text = ""
+        # Zipformer Vi 30M int8 vocabulary emits ALL-CAPS tokens; normalize to sentence case.
+        if text and text == text.upper() and any(ch.isalpha() for ch in text):
+            lowered = text.lower()
+            text = lowered[0].upper() + lowered[1:]
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         logger.debug(
             "Sherpa Zipformer transcribed %.2fs audio in %.0fms (%d chars)",
