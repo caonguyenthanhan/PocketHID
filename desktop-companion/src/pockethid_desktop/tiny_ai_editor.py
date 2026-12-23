@@ -30,6 +30,11 @@ from pockethid_desktop.config import (
     TINY_AI_MODES,
     TINY_AI_SMALL_MODEL,
 )
+from pockethid_desktop.contextual_patcher import (
+    apply_safe_patches,
+    build_contextual_patch_prompt,
+    parse_patch_response,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -465,6 +470,12 @@ class TinyAiEditor:
             return text
 
         t0 = time.perf_counter()
+        if normalized_mode == "patch":
+            return self._edit_patch_only(
+                stripped,
+                context_hint=context_hint,
+                t0=t0,
+            )
         try:
             loaded = self._ensure_loaded(local_only=False)
             if loaded is None:
@@ -554,6 +565,93 @@ class TinyAiEditor:
                 exc,
             )
             return text
+
+    def _edit_patch_only(
+        self,
+        stripped: str,
+        *,
+        context_hint: str = "",
+        t0: float | None = None,
+    ) -> str:
+        """Apply conservative JSON phrase-level patches without rewriting the sentence."""
+        started = t0 if t0 is not None else time.perf_counter()
+        try:
+            loaded = self._ensure_loaded(local_only=False)
+            if loaded is None:
+                return stripped
+            generator, tokenizer = loaded
+
+            prompt = build_contextual_patch_prompt(
+                stripped,
+                context_hint=context_hint,
+            )
+            encoded = tokenizer.encode(prompt, add_special_tokens=False)
+            prompt_tokens = list(getattr(encoded, "tokens", ()))
+            if not prompt_tokens:
+                return stripped
+
+            results = generator.generate_batch(
+                [prompt_tokens],
+                beam_size=1,
+                sampling_topk=1,
+                sampling_temperature=0.0,
+                repetition_penalty=1.02,
+                max_length=160,
+                end_token=["<|im_end|>", "<|endoftext|>"],
+                include_prompt_in_result=False,
+            )
+            if not results:
+                return stripped
+
+            first = results[0]
+            raw_candidate = ""
+            seq_ids = getattr(first, "sequences_ids", None)
+            if seq_ids and seq_ids[0]:
+                raw_candidate = tokenizer.decode(seq_ids[0], skip_special_tokens=True)
+            else:
+                seqs = getattr(first, "sequences", None)
+                if seqs and seqs[0]:
+                    ids = [
+                        tid
+                        for tok in seqs[0]
+                        if (tid := tokenizer.token_to_id(tok)) is not None
+                    ]
+                    raw_candidate = (
+                        tokenizer.decode(ids, skip_special_tokens=True)
+                        if ids
+                        else "".join(seqs[0])
+                    )
+
+            patches = parse_patch_response(raw_candidate)
+            if not patches:
+                logger.info(
+                    "Tiny AI [patch] elapsed=%.0fms edited=False patches=0",
+                    (time.perf_counter() - started) * 1000.0,
+                )
+                return stripped
+
+            patched, decisions = apply_safe_patches(stripped, patches)
+            applied = [d for d in decisions if d.applied]
+            rejected = [d for d in decisions if not d.applied]
+            changed = patched != stripped
+            self.last_edit_changed = changed
+            if not changed and rejected:
+                self.last_reject_reason = rejected[0].reason
+            logger.info(
+                "Tiny AI [patch] elapsed=%.0fms edited=%s applied=%d rejected=%d",
+                (time.perf_counter() - started) * 1000.0,
+                changed,
+                len(applied),
+                len(rejected),
+            )
+            return patched
+        except Exception as exc:
+            logger.warning(
+                "Tiny AI [patch] failed after %.0fms (%s); keeping original.",
+                (time.perf_counter() - started) * 1000.0,
+                exc,
+            )
+            return stripped
 
     def plan_agent_steps(
         self,

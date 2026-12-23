@@ -489,6 +489,7 @@ class SoundDeviceRecorder:
         channels: int = 1,
         max_record_seconds: int = DEFAULT_MAX_RECORD_SECONDS,
         on_level: Callable[[float], None] | None = None,
+        on_chunk: Callable[[Any, int], None] | None = None,
         on_max_duration: Callable[[], None] | None = None,
         device: int | str | None = None,
     ) -> None:
@@ -519,6 +520,7 @@ class SoundDeviceRecorder:
         self.channels = channels
         self.max_record_seconds = max_record_seconds
         self.on_level = on_level
+        self.on_chunk = on_chunk
         self.on_max_duration = on_max_duration
         self.device = device
 
@@ -585,6 +587,12 @@ class SoundDeviceRecorder:
                         self.on_level(min(1.0, max(0.0, rms)))
                     except Exception:
                         logger.exception("Error inside on_level callback")
+
+                if self.on_chunk is not None:
+                    try:
+                        self.on_chunk(chunk, self._capture_sample_rate)
+                    except Exception:
+                        logger.debug("Error inside on_chunk callback", exc_info=True)
 
                 if should_notify_max:
                     # Dispatch outside the PortAudio callback thread to avoid deadlock.

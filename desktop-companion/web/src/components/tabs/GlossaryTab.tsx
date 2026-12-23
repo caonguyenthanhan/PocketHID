@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Clock, RotateCcw, Save } from 'lucide-react';
+import { BookOpen, Clock, Layers, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
 import {
   formatAliasesToText,
   formatRelativeTime,
   parseAliasesText,
   parseKeywordsText,
 } from '../../lib/format';
-import type { GlossaryState } from '../../types/api';
+import type { GlossaryPack, GlossaryState } from '../../types/api';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -19,6 +19,14 @@ export interface GlossaryTabProps {
   onSave: (payload: {
     glossary_enabled: boolean;
     domain_context_enabled: boolean;
+    enabled_glossary_packs?: string[];
+    custom_glossary_packs?: Array<{
+      id: string;
+      name: string;
+      enabled: boolean;
+      keywords: string[];
+      aliases: Record<string, string>;
+    }>;
     user_keywords: string[];
     user_aliases: Record<string, string>;
   }) => Promise<void>;
@@ -39,6 +47,15 @@ export function GlossaryTab({
   const [domainContextEnabled, setDomainContextEnabled] = useState(
     glossary.domain_context_enabled,
   );
+  const [enabledPacks, setEnabledPacks] = useState<string[]>(
+    glossary.enabled_glossary_packs ?? ['programming_ai'],
+  );
+  const [customPacks, setCustomPacks] = useState<GlossaryPack[]>(
+    glossary.custom_glossary_packs ?? [],
+  );
+  const [newPackName, setNewPackName] = useState('');
+  const [newPackKeywords, setNewPackKeywords] = useState('');
+  const [newPackAliases, setNewPackAliases] = useState('');
   const [keywordsText, setKeywordsText] = useState(glossary.user_keywords.join('\n'));
   const [aliasesText, setAliasesText] = useState(formatAliasesToText(glossary.user_aliases));
   const [defaultsLoadedNotice, setDefaultsLoadedNotice] = useState(false);
@@ -46,10 +63,61 @@ export function GlossaryTab({
   useEffect(() => {
     setGlossaryEnabled(glossary.glossary_enabled);
     setDomainContextEnabled(glossary.domain_context_enabled);
+    setEnabledPacks(glossary.enabled_glossary_packs ?? ['programming_ai']);
+    setCustomPacks(glossary.custom_glossary_packs ?? []);
     setKeywordsText(glossary.user_keywords.join('\n'));
     setAliasesText(formatAliasesToText(glossary.user_aliases));
     setDefaultsLoadedNotice(false);
   }, [glossary]);
+
+  const builtinPacks = glossary.builtin_glossary_packs ?? [];
+
+  const handleToggleBuiltinPack = (packId: string) => {
+    setEnabledPacks((prev) =>
+      prev.includes(packId) ? prev.filter((id) => id !== packId) : [...prev, packId],
+    );
+  };
+
+  const handleToggleCustomPack = (packId: string) => {
+    setCustomPacks((prev) =>
+      prev.map((p) => (p.id === packId ? { ...p, enabled: p.enabled === false } : p)),
+    );
+  };
+
+  const handleDeleteCustomPack = (packId: string) => {
+    setCustomPacks((prev) => prev.filter((p) => p.id !== packId));
+  };
+
+  const handleAddCustomPack = () => {
+    const cleanName = newPackName.trim();
+    if (!cleanName) return;
+    const slug =
+      cleanName
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'custom';
+    const uniqueId = `${slug}-${Date.now().toString(36).slice(-4)}`;
+    const kws = newPackKeywords
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const parsedPackAliases = parseAliasesText(newPackAliases);
+    setCustomPacks((prev) => [
+      ...prev,
+      {
+        id: uniqueId,
+        name: cleanName,
+        enabled: true,
+        keywords: kws,
+        aliases: parsedPackAliases.aliases,
+      },
+    ]);
+    setNewPackName('');
+    setNewPackKeywords('');
+    setNewPackAliases('');
+  };
 
   const parsedKeywords = useMemo(() => parseKeywordsText(keywordsText), [keywordsText]);
   const parsedAliases = useMemo(() => parseAliasesText(aliasesText), [aliasesText]);
@@ -67,6 +135,14 @@ export function GlossaryTab({
     await onSave({
       glossary_enabled: glossaryEnabled,
       domain_context_enabled: domainContextEnabled,
+      enabled_glossary_packs: enabledPacks,
+      custom_glossary_packs: customPacks.map((p) => ({
+        id: p.id,
+        name: p.name,
+        enabled: p.enabled !== false,
+        keywords: p.keywords,
+        aliases: p.aliases,
+      })),
       user_keywords: parsedKeywords,
       user_aliases: parsedAliases.aliases,
     });
@@ -89,6 +165,157 @@ export function GlossaryTab({
           </span>
         </Badge>
       </div>
+
+      <Card
+        title="Bộ thuật ngữ theo lĩnh vực"
+        subtitle="Bật sẵn bộ ngôn ngữ Việt–Anh bạn hay nói xen hoặc tạo thêm bộ tùy chỉnh (Custom)."
+      >
+        <div className="space-y-4">
+          {builtinPacks.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {builtinPacks.map((pack) => {
+                const active = enabledPacks.includes(pack.id);
+                return (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleToggleBuiltinPack(pack.id)}
+                    className={`text-left p-3 rounded-lg border transition focus:outline-none focus:ring-2 focus:ring-focus ${
+                      active
+                        ? 'border-accent bg-accent-soft text-ink'
+                        : 'border-line bg-surface2 text-muted hover:border-control-border'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold inline-flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>{pack.name}</span>
+                      </span>
+                      <Badge tone={active ? 'success' : 'idle'}>
+                        {active ? 'Đang bật' : 'Tắt'}
+                      </Badge>
+                    </div>
+                    {pack.description && (
+                      <p className="text-xs text-muted mt-1 leading-relaxed">
+                        {pack.description}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-muted mt-1.5 tabular-nums">
+                      {pack.keywords.length} từ khóa · {Object.keys(pack.aliases).length} mẫu nghe nhầm
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {customPacks.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-line-subtle">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+                Bộ tùy chỉnh của bạn
+              </span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {customPacks.map((pack) => {
+                  const active = pack.enabled !== false;
+                  return (
+                    <div
+                      key={pack.id}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-line bg-surface2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCustomPack(pack.id)}
+                        className="text-left min-w-0 flex-1"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-ink truncate">
+                            {pack.name}
+                          </span>
+                          <Badge tone={active ? 'success' : 'idle'}>
+                            {active ? 'Bật' : 'Tắt'}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted tabular-nums">
+                          {pack.keywords.length} từ khóa · {Object.keys(pack.aliases).length} alias
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Xóa bộ ${pack.name}`}
+                        title="Xóa bộ tùy chỉnh"
+                        onClick={() => handleDeleteCustomPack(pack.id)}
+                        className="p-1.5 rounded-md text-muted hover:text-danger hover:bg-surface transition"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-line-subtle grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+            <div className="md:col-span-3">
+              <label
+                htmlFor="new-pack-name"
+                className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
+              >
+                Tên bộ Custom
+              </label>
+              <input
+                id="new-pack-name"
+                value={newPackName}
+                onChange={(e) => setNewPackName(e.target.value)}
+                placeholder="VD: Thiết kế UI / Finance"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus"
+              />
+            </div>
+            <div className="md:col-span-4">
+              <label
+                htmlFor="new-pack-keywords"
+                className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
+              >
+                Từ khóa (phẩy hoặc dòng mới)
+              </label>
+              <input
+                id="new-pack-keywords"
+                value={newPackKeywords}
+                onChange={(e) => setNewPackKeywords(e.target.value)}
+                placeholder="Figma, Design System, ROI"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label
+                htmlFor="new-pack-aliases"
+                className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
+              >
+                Alias (nghe nhầm = đúng)
+              </label>
+              <input
+                id="new-pack-aliases"
+                value={newPackAliases}
+                onChange={(e) => setNewPackAliases(e.target.value)}
+                placeholder="phích ma = Figma"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink placeholder:text-muted font-mono focus:outline-none focus:ring-2 focus:ring-focus"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <Button
+                variant="secondary"
+                disabled={!newPackName.trim()}
+                onClick={handleAddCustomPack}
+                className="w-full"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Thêm bộ</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <Card

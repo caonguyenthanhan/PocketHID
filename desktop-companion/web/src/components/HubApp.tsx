@@ -470,6 +470,14 @@ export function HubApp() {
   const handleSaveGlossary = async (payload: {
     glossary_enabled: boolean;
     domain_context_enabled: boolean;
+    enabled_glossary_packs?: string[];
+    custom_glossary_packs?: Array<{
+      id: string;
+      name: string;
+      enabled: boolean;
+      keywords: string[];
+      aliases: Record<string, string>;
+    }>;
     user_keywords: string[];
     user_aliases: Record<string, string>;
   }) => {

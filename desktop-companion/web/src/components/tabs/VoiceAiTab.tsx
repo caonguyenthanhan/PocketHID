@@ -57,6 +57,7 @@ const LANGUAGE_OPTIONS: Array<{ value: LanguageCode; label: string }> = [
 
 const TINY_AI_MODES: Array<{ value: TinyAiMode; label: string }> = [
   { value: 'off', label: 'Tắt (Nhanh nhất, 0 MB RAM)' },
+  { value: 'patch', label: 'Chỉ sửa thuật ngữ (Patch-only · An toàn)' },
   { value: 'format', label: 'Định dạng dấu câu cơ bản' },
   { value: 'polish', label: 'Biên tập câu mượt mà' },
 ];

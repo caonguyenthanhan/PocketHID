@@ -391,6 +391,8 @@ class EvalFeedbackRequest(BaseModel):
 class GlossaryUpdateRequest(BaseModel):
     glossary_enabled: StrictBool | None = None
     domain_context_enabled: StrictBool | None = None
+    enabled_glossary_packs: list[str] | None = None
+    custom_glossary_packs: list[dict[str, Any]] | None = None
     user_keywords: list[str] | None = None
     user_aliases: dict[str, str] | None = None
 
@@ -961,6 +963,8 @@ def create_service_app(
         controller.set_glossary_settings(
             glossary_enabled=body.glossary_enabled,
             domain_context_enabled=body.domain_context_enabled,
+            enabled_glossary_packs=body.enabled_glossary_packs,
+            custom_glossary_packs=body.custom_glossary_packs,
             user_keywords=body.user_keywords,
             user_aliases=body.user_aliases,
             persist=True,

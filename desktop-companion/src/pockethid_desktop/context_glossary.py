@@ -58,6 +58,12 @@ DEFAULT_USER_ALIASES: dict[str, str] = {
     "con tếch win đô": "Context Window",
     "like cắp sừng": "Live Caption",
     "lai cáp sần": "Live Caption",
+    "lai cop sen": "Live Caption",
+    "like copsen": "Live Caption",
+    "like caption": "Live Caption",
+    "lai tai": "Live-Type",
+    "lai tuai": "Live-Type",
+    "mờ lai": "Live-Type",
     "google earth to test": "Google Speech-to-Text",
     "google speak to text": "Google Speech-to-Text",
     "rét mây": "README",
@@ -69,12 +75,216 @@ DEFAULT_USER_ALIASES: dict[str, str] = {
     "bị up a": "PWA",
     "pê đúp a": "PWA",
     "pô két": "PocketHID",
+    "pô két ai đi": "PocketHID",
     "tini ai": "Tiny AI",
     "thanh tát ba": "thanh taskbar",
     "quý ghệ": "widget",
     "nút lu": "nút Lưu",
     "độ chính xét": "độ chính xác",
 }
+
+DEFAULT_ENABLED_GLOSSARY_PACKS: tuple[str, ...] = ("programming_ai",)
+
+BUILTIN_GLOSSARY_PACKS: dict[str, dict[str, object]] = {
+    "programming_ai": {
+        "id": "programming_ai",
+        "name": "Lập trình & AI",
+        "description": "Thuật ngữ dev, GitHub, API, Live Caption, Live-Type, Tiny AI.",
+        "keywords": [
+            "Live Caption",
+            "Live-Type",
+            "Tiny AI",
+            "Tiny LLM",
+            "Context Window",
+            "Google Speech-to-Text",
+            "PocketHID",
+            "API",
+            "repo",
+            "GitHub",
+            "commit",
+            "branch",
+            "build",
+            "PR",
+            "merge",
+            "bug",
+            "log",
+            "UI/UX",
+            "prompt",
+            "model",
+            "README",
+            "PWA",
+            "Safari",
+            "iPhone",
+            "Python",
+            "Kotlin",
+            "Windows",
+            "Android",
+            "Bluetooth",
+            "Wi-Fi",
+            "RAM",
+            "CPU",
+            "GPU",
+        ],
+        "aliases": {
+            "lai cop sen": "Live Caption",
+            "like copsen": "Live Caption",
+            "lai cáp sần": "Live Caption",
+            "like cắp sừng": "Live Caption",
+            "like caption": "Live Caption",
+            "lai tai": "Live-Type",
+            "lai tuai": "Live-Type",
+            "mờ lai": "Live-Type",
+            "concert windows": "Context Window",
+            "con tếch win đô": "Context Window",
+            "tia libya": "Tiny LLM",
+            "timmy yêu em": "Tiny LLM",
+            "tiny yêu em": "Tiny LLM",
+            "tini ai": "Tiny AI",
+            "google earth to test": "Google Speech-to-Text",
+            "google speak to text": "Google Speech-to-Text",
+            "rét mây": "README",
+            "rít mi": "README",
+            "ri bô": "repo",
+            "rì pô": "repo",
+            "bị up a": "PWA",
+            "pê đúp a": "PWA",
+            "pô két": "PocketHID",
+            "pô két ai đi": "PocketHID",
+            "gít hấp": "GitHub",
+            "côm mít": "commit",
+            "mợt code": "merge code",
+            "bờ ranh": "branch",
+            "độ chính xét": "độ chính xác",
+        },
+    },
+    "electrical_eng": {
+        "id": "electrical_eng",
+        "name": "Kỹ thuật điện",
+        "description": "ETAP, PSCAD, TRV, MBA, rơ le, IEC 60909 (giữ nguyên điện áp/sụt áp).",
+        "keywords": [
+            "ETAP",
+            "PSCAD",
+            "TRV",
+            "MBA",
+            "rơ le",
+            "sụt áp",
+            "mất áp",
+            "quá áp",
+            "110 kV",
+            "220 kV",
+            "50 Hz",
+            "87T",
+            "IEC 60909",
+        ],
+        "aliases": {
+            "ét táp": "ETAP",
+            "e táp": "ETAP",
+            "pi ét cát": "PSCAD",
+            "bê ét cát": "PSCAD",
+            "tê rờ vê": "TRV",
+            "ai e xê 60909": "IEC 60909",
+        },
+    },
+    "project_mgmt": {
+        "id": "project_mgmt",
+        "name": "Quản lý dự án & UI",
+        "description": "Checklist, Manager, Agent, Release, Hotfix, Taskbar, Widget.",
+        "keywords": [
+            "Checklist",
+            "Manager",
+            "Agent",
+            "Release",
+            "Hotfix",
+            "Taskbar",
+            "Widget",
+            "Review",
+            "RC",
+            "Stable",
+        ],
+        "aliases": {
+            "chắc list": "Checklist",
+            "chét lít": "Checklist",
+            "mang đi chờ": "Manager",
+            "azern": "Agent",
+            "ây dần": "Agent",
+            "thanh tát ba": "thanh taskbar",
+            "quý ghệ": "widget",
+            "nút lu": "nút Lưu",
+        },
+    },
+}
+
+
+def get_builtin_glossary_packs_meta() -> list[dict[str, object]]:
+    """Return UI-friendly metadata for all built-in domain glossary packs."""
+    return [
+        {
+            "id": str(pack["id"]),
+            "name": str(pack["name"]),
+            "description": str(pack["description"]),
+            "keywords": list(pack["keywords"]),  # type: ignore[arg-type]
+            "aliases": dict(pack["aliases"]),  # type: ignore[arg-type]
+        }
+        for pack in BUILTIN_GLOSSARY_PACKS.values()
+    ]
+
+
+def build_effective_glossary(
+    *,
+    enabled_packs: Sequence[str] = DEFAULT_ENABLED_GLOSSARY_PACKS,
+    custom_packs: Sequence[Mapping[str, object]] = (),
+    user_keywords: Sequence[str] = (),
+    user_aliases: Mapping[str, str] = (),
+) -> tuple[list[str], dict[str, str]]:
+    """Merge built-in packs, custom packs, and user overrides.
+
+    Precedence (lowest -> highest): built-in packs < custom packs < user overrides.
+    """
+    seen_kw: set[str] = set()
+    keywords: list[str] = []
+
+    def _add_kw(raw: object) -> None:
+        item = " ".join(str(raw or "").strip().split())
+        if item and item.lower() not in seen_kw:
+            seen_kw.add(item.lower())
+            keywords.append(item)
+
+    aliases: dict[str, str] = {}
+
+    def _add_aliases(mapping: Mapping[object, object]) -> None:
+        for raw_k, raw_v in mapping.items():
+            k = unicodedata.normalize("NFC", str(raw_k or "").strip().lower())
+            v = unicodedata.normalize("NFC", str(raw_v or "").strip())
+            if k and v:
+                aliases[k] = v
+
+    for pack_id in enabled_packs:
+        pack = BUILTIN_GLOSSARY_PACKS.get(str(pack_id).strip().lower())
+        if not pack:
+            continue
+        for kw in pack.get("keywords", ()):  # type: ignore[union-attr]
+            _add_kw(kw)
+        pack_aliases = pack.get("aliases")
+        if isinstance(pack_aliases, Mapping):
+            _add_aliases(pack_aliases)
+
+    for cpack in custom_packs:
+        if not isinstance(cpack, Mapping) or not cpack.get("enabled", True):
+            continue
+        raw_kws = cpack.get("keywords")
+        if isinstance(raw_kws, (list, tuple)):
+            for kw in raw_kws:
+                _add_kw(kw)
+        raw_aliases = cpack.get("aliases")
+        if isinstance(raw_aliases, Mapping):
+            _add_aliases(raw_aliases)
+
+    for kw in user_keywords:
+        _add_kw(kw)
+    if isinstance(user_aliases, Mapping):
+        _add_aliases(user_aliases)
+
+    return keywords[:120], dict(list(aliases.items())[:250])
 
 # Exact deprecated built-in alias pairs removed during config migration.
 # Only matches when BOTH key and value equal the old default so user-customized

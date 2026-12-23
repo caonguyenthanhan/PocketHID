@@ -261,6 +261,7 @@ export function PillApp() {
     if (status.state !== 'recording') {
       setElapsedSeconds(0);
       setAudioLevel(0);
+      setLiveCaption('');
       return;
     }
     setElapsedSeconds(0);
@@ -405,6 +406,7 @@ export function PillApp() {
               disabled={!api || isTranscribing || isAgentRecording}
               onClick={() => void api?.toggleRecord()}
               aria-label={isRecording ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
+              title={isRecording && !isAgentRecording && liveCaption ? liveCaption : undefined}
               className={`flex-1 min-w-0 h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60 ${
                 isRecording && !isAgentRecording
                   ? 'bg-red-600 hover:bg-red-700 text-white'
@@ -428,22 +430,31 @@ export function PillApp() {
               ) : isRecording && !isAgentRecording ? (
                 <>
                   <Square className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">{formatTimer(elapsedSeconds)}</span>
-                  <span
-                    aria-hidden="true"
-                    className="flex items-end gap-0.5 h-3.5 ml-0.5 shrink-0"
-                  >
-                    {METER_FACTORS.map((factor, i) => {
-                      const scale = Math.max(0.2, Math.min(1, audioLevel * factor * 1.4));
-                      return (
-                        <span
-                          key={i}
-                          className="w-0.5 h-full rounded-full bg-white pill-bar-meter"
-                          style={{ transform: `scaleY(${scale})` }}
-                        />
-                      );
-                    })}
-                  </span>
+                  <span className="tabular-nums shrink-0">{formatTimer(elapsedSeconds)}</span>
+                  {liveCaption ? (
+                    <span
+                      className="min-w-0 flex-1 text-left font-medium text-white/95 truncate"
+                      dir="auto"
+                    >
+                      {liveCaption.length > 42 ? `…${liveCaption.slice(-41)}` : liveCaption}
+                    </span>
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="flex items-end gap-0.5 h-3.5 ml-0.5 shrink-0"
+                    >
+                      {METER_FACTORS.map((factor, i) => {
+                        const scale = Math.max(0.2, Math.min(1, audioLevel * factor * 1.4));
+                        return (
+                          <span
+                            key={i}
+                            className="w-0.5 h-full rounded-full bg-white pill-bar-meter"
+                            style={{ transform: `scaleY(${scale})` }}
+                          />
+                        );
+                      })}
+                    </span>
+                  )}
                 </>
               ) : (
                 <>

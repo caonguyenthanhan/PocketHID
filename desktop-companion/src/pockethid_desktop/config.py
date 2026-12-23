@@ -15,6 +15,8 @@ import socket
 from typing import Any, Mapping
 
 from pockethid_desktop.context_glossary import (
+    BUILTIN_GLOSSARY_PACKS,
+    DEFAULT_ENABLED_GLOSSARY_PACKS,
     DEFAULT_USER_ALIASES,
     DEFAULT_USER_KEYWORDS,
 )
@@ -24,7 +26,7 @@ VALID_STT_BACKENDS: frozenset[str] = frozenset(
 )
 VALID_LANGUAGES: frozenset[str] = frozenset({"vi", "en", "auto"})
 VALID_MIC_SOURCES: frozenset[str] = frozenset({"auto", "phone", "pc"})
-TINY_AI_MODES: frozenset[str] = frozenset({"off", "format", "polish"})
+TINY_AI_MODES: frozenset[str] = frozenset({"off", "patch", "format", "polish"})
 TINY_AI_SMALL_MODEL: str = "jncraton/Qwen2.5-0.5B-Instruct-ct2-int8"
 TINY_AI_MEDIUM_MODEL: str = "jncraton/Qwen2.5-1.5B-Instruct-ct2-int8"
 RECOMMENDED_TINY_AI_MODELS: tuple[str, ...] = (
@@ -194,6 +196,10 @@ class DesktopConfig:
     glossary_enabled: bool = True
     domain_context_enabled: bool = True
     glossary_migration_version: int = 0
+    enabled_glossary_packs: list[str] = field(
+        default_factory=lambda: list(DEFAULT_ENABLED_GLOSSARY_PACKS)
+    )
+    custom_glossary_packs: list[dict[str, Any]] = field(default_factory=list)
     user_keywords: list[str] = field(default_factory=lambda: list(DEFAULT_USER_KEYWORDS))
     user_aliases: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_USER_ALIASES))
     glossary_updated_at: int = 0
@@ -247,6 +253,61 @@ class DesktopConfig:
             for k, v in self.agent_macros.items()
             if str(k).strip() and str(v).strip()
         }
+        if not isinstance(self.enabled_glossary_packs, list):
+            raise ValueError(
+                "enabled_glossary_packs must be a list, "
+                f"got {type(self.enabled_glossary_packs).__name__}."
+            )
+        seen_packs: set[str] = set()
+        clean_packs: list[str] = []
+        for pid in self.enabled_glossary_packs:
+            norm_pid = str(pid or "").strip().lower()
+            if norm_pid in BUILTIN_GLOSSARY_PACKS and norm_pid not in seen_packs:
+                seen_packs.add(norm_pid)
+                clean_packs.append(norm_pid)
+        self.enabled_glossary_packs = clean_packs
+        if not isinstance(self.custom_glossary_packs, list):
+            raise ValueError(
+                "custom_glossary_packs must be a list, "
+                f"got {type(self.custom_glossary_packs).__name__}."
+            )
+        clean_custom: list[dict[str, Any]] = []
+        seen_cids: set[str] = set()
+        for raw_pack in self.custom_glossary_packs[:20]:
+            if not isinstance(raw_pack, Mapping):
+                continue
+            cid = str(raw_pack.get("id") or "").strip().lower()[:48]
+            cname = " ".join(str(raw_pack.get("name") or "").strip().split())[:60]
+            if not cid or not cname or cid in seen_cids:
+                continue
+            seen_cids.add(cid)
+            raw_kws = raw_pack.get("keywords")
+            kws: list[str] = []
+            if isinstance(raw_kws, list):
+                seen_pk: set[str] = set()
+                for kw in raw_kws[:60]:
+                    item = " ".join(str(kw or "").strip().split())[:60]
+                    if item and item.lower() not in seen_pk:
+                        seen_pk.add(item.lower())
+                        kws.append(item)
+            raw_als = raw_pack.get("aliases")
+            als: dict[str, str] = {}
+            if isinstance(raw_als, Mapping):
+                for rk, rv in list(raw_als.items())[:80]:
+                    sk = str(rk or "").strip().lower()[:80]
+                    sv = str(rv or "").strip()[:80]
+                    if sk and sv:
+                        als[sk] = sv
+            clean_custom.append(
+                {
+                    "id": cid,
+                    "name": cname,
+                    "enabled": bool(raw_pack.get("enabled", True)),
+                    "keywords": kws,
+                    "aliases": als,
+                }
+            )
+        self.custom_glossary_packs = clean_custom
         if not isinstance(self.user_keywords, list):
             raise ValueError(
                 f"user_keywords must be a list, got {type(self.user_keywords).__name__}."

@@ -47,6 +47,8 @@ from pockethid_desktop.config import (
 from pockethid_desktop.context_glossary import (
     DomainContextWindow,
     PersonalGlossary,
+    build_effective_glossary,
+    get_builtin_glossary_packs_meta,
     strip_deprecated_default_aliases,
 )
 from pockethid_desktop.eval_log import EvalTraceLogger
@@ -515,8 +517,14 @@ class DesktopCompanionController:
             ai_fallback_enabled=config.agent_ai_fallback,
             macros=config.agent_macros,
         )
+        _eff_kws, eff_aliases = build_effective_glossary(
+            enabled_packs=config.enabled_glossary_packs,
+            custom_packs=config.custom_glossary_packs,
+            user_keywords=config.user_keywords,
+            user_aliases=config.user_aliases,
+        )
         self.glossary: PersonalGlossary = PersonalGlossary(
-            aliases=config.user_aliases,
+            aliases=eff_aliases,
             enabled=config.glossary_enabled,
         )
         self.context_window: DomainContextWindow = DomainContextWindow(
@@ -545,6 +553,13 @@ class DesktopCompanionController:
         self._pill_detached: bool = False
         self._detached_buffer: list[str] = []
         self._partial_stabilizer: LocalAgreementStabilizer = LocalAgreementStabilizer()
+        self._stream_preview_lock: threading.Lock = threading.Lock()
+        self._stream_preview_busy: bool = False
+        self._stream_preview_gen: int = 0
+        self._stream_preview_last_at: float = 0.0
+        self._pc_stream_chunks: list[Any] = []
+        self._pc_stream_samples: int = 0
+        self._pc_stream_sr: int = config.sample_rate
         self._stale_partial_guard: tuple[str, tuple[int, int, int, int], float] | None = None
         self._stale_region_snapshot: dict[str, int | bool | str | None] | None = None
         self._session_live_type_enabled: bool | None = None
@@ -1961,11 +1976,22 @@ class DesktopCompanionController:
                 break
         return cleaned_al
 
+    def _rebuild_effective_glossary_locked(self) -> None:
+        _eff_kws, eff_aliases = build_effective_glossary(
+            enabled_packs=self.config.enabled_glossary_packs,
+            custom_packs=self.config.custom_glossary_packs,
+            user_keywords=self.config.user_keywords,
+            user_aliases=self.config.user_aliases,
+        )
+        self.glossary.set_aliases(eff_aliases, include_defaults=False)
+
     def set_glossary_settings(
         self,
         *,
         glossary_enabled: bool | None = None,
         domain_context_enabled: bool | None = None,
+        enabled_glossary_packs: Sequence[str] | None = None,
+        custom_glossary_packs: Sequence[Mapping[str, Any]] | None = None,
         user_keywords: Sequence[str] | None = None,
         user_aliases: Mapping[str, str] | None = None,
         updated_at: int | None = None,
@@ -1979,6 +2005,7 @@ class DesktopCompanionController:
             else int(time.time())
         )
         with self._lock:
+            needs_rebuild = False
             if glossary_enabled is not None:
                 self.config.glossary_enabled = bool(glossary_enabled)
                 self.glossary.enabled = bool(glossary_enabled)
@@ -1988,12 +2015,23 @@ class DesktopCompanionController:
                 self.context_window.enabled = enabled_dom
                 if not enabled_dom:
                     self.context_window.clear()
+            if enabled_glossary_packs is not None:
+                self.config.enabled_glossary_packs = list(enabled_glossary_packs)
+                needs_rebuild = True
+            if custom_glossary_packs is not None:
+                self.config.custom_glossary_packs = [
+                    dict(p) for p in custom_glossary_packs if isinstance(p, Mapping)
+                ]
+                needs_rebuild = True
             if user_keywords is not None:
                 self.config.user_keywords = self._sanitize_glossary_keywords(user_keywords)
             if user_aliases is not None:
                 cleaned_al = self._sanitize_glossary_aliases(user_aliases)
                 self.config.user_aliases = cleaned_al
-                self.glossary.set_aliases(cleaned_al)
+                needs_rebuild = True
+            if needs_rebuild:
+                self.config.validate()
+                self._rebuild_effective_glossary_locked()
             self.config.glossary_updated_at = resolved_ts
             current_state = self._state
             push_fn = self._glossary_push_fn
@@ -2115,6 +2153,9 @@ class DesktopCompanionController:
             return {
                 "glossary_enabled": self.config.glossary_enabled,
                 "domain_context_enabled": self.config.domain_context_enabled,
+                "enabled_glossary_packs": list(self.config.enabled_glossary_packs),
+                "custom_glossary_packs": [dict(p) for p in self.config.custom_glossary_packs],
+                "builtin_glossary_packs": get_builtin_glossary_packs_meta(),
                 "user_keywords": list(self.config.user_keywords),
                 "user_aliases": dict(self.config.user_aliases),
                 "updated_at": int(self.config.glossary_updated_at),
@@ -2803,6 +2844,8 @@ class DesktopCompanionController:
             self._capture_mode = resolved_mode
             self._last_error = ""
             self._idle_event.clear()
+            self._reset_stream_preview_locked()
+            self._partial_stabilizer.reset()
         if not adopted_awaiting:
             opened_sid = self._begin_capture_target_binding(source="phone", session_id=sid)
         self.audio_duck.acquire(
@@ -2862,7 +2905,201 @@ class DesktopCompanionController:
                 return False
             self._phone_audio_chunks.append(pcm)
             self._phone_audio_samples += int(pcm.size)
+            sr = self._phone_audio_sample_rate
+            sid = self._active_session_id
+            preview_gen = self._stream_preview_gen
+            can_preview = (
+                self._should_stream_preview()
+                and self._phone_audio_samples >= int(sr * 0.4)
+            )
+            snapshot_chunks = list(self._phone_audio_chunks) if can_preview else None
+        if can_preview and snapshot_chunks:
+            self._maybe_trigger_stream_preview(
+                snapshot_chunks,
+                sample_rate=sr,
+                source="phone",
+                session_id=sid,
+                gen=preview_gen,
+            )
         return True
+
+    def handle_pc_audio_chunk(self, chunk: Any, sample_rate: int) -> None:
+        """Accept a live float32 PCM chunk from ``SoundDeviceRecorder`` for Live Caption."""
+        try:
+            sr = int(sample_rate) if 8000 <= int(sample_rate) <= 96000 else self.config.sample_rate
+            with self._lock:
+                if self._state != AppState.RECORDING or self._active_capture_source != "pc":
+                    return
+                if not self._should_stream_preview():
+                    return
+                self._pc_stream_sr = sr
+                self._pc_stream_chunks.append(chunk)
+                self._pc_stream_samples += int(getattr(chunk, "size", 0))
+                max_buf = sr * 16
+                while self._pc_stream_samples > max_buf and len(self._pc_stream_chunks) > 1:
+                    dropped = self._pc_stream_chunks.pop(0)
+                    self._pc_stream_samples -= int(getattr(dropped, "size", 0))
+                can_preview = self._pc_stream_samples >= int(sr * 0.4)
+                snapshot_chunks = list(self._pc_stream_chunks) if can_preview else None
+                sid = self._active_session_id
+                preview_gen = self._stream_preview_gen
+            if can_preview and snapshot_chunks:
+                self._maybe_trigger_stream_preview(
+                    snapshot_chunks,
+                    sample_rate=sr,
+                    source="pc",
+                    session_id=sid,
+                    gen=preview_gen,
+                )
+        except Exception:
+            logger.debug("Ignoring PC live preview chunk error", exc_info=True)
+
+    def _should_stream_preview(self) -> bool:
+        return bool(
+            self.config.streaming_vad_enabled
+            and callable(getattr(self.stt_engine, "transcribe_pcm_float32", None))
+        )
+
+    def _reset_stream_preview_locked(self) -> None:
+        self._stream_preview_gen += 1
+        self._stream_preview_last_at = 0.0
+        self._pc_stream_chunks = []
+        self._pc_stream_samples = 0
+
+    def _maybe_trigger_stream_preview(
+        self,
+        chunks: list[Any],
+        *,
+        sample_rate: int,
+        source: str,
+        session_id: str,
+        gen: int,
+    ) -> None:
+        interval_s = max(0.4, min(5.0, float(self.config.streaming_preview_interval_ms) / 1000.0))
+        now = self._clock()
+        with self._stream_preview_lock:
+            if self._stream_preview_busy:
+                return
+            if self._stream_preview_last_at > 0.0 and (now - self._stream_preview_last_at) < interval_s:
+                return
+            self._stream_preview_busy = True
+            self._stream_preview_last_at = now
+
+        worker = threading.Thread(
+            target=self._run_stream_preview,
+            args=(chunks, sample_rate, source, session_id, gen),
+            name="pockethid-live-preview",
+            daemon=True,
+        )
+        worker.start()
+
+    def _run_stream_preview(
+        self,
+        chunks: list[Any],
+        sample_rate: int,
+        source: str,
+        session_id: str,
+        gen: int,
+    ) -> None:
+        try:
+            import numpy as np
+
+            combined = np.concatenate([np.asarray(c, dtype=np.float32) for c in chunks])
+            if combined.size == 0:
+                return
+            max_samples = int(sample_rate) * 15
+            if combined.size > max_samples:
+                combined = combined[-max_samples:]
+            rms = float(np.sqrt(np.mean(np.square(combined))))
+            if rms < 0.006:
+                return
+            if sample_rate != 16000:
+                combined = resample_audio_to_16k(combined, src_rate=sample_rate, dst_rate=16000)
+
+            stt_fn = getattr(self.stt_engine, "transcribe_pcm_float32", None)
+            if not callable(stt_fn):
+                return
+            res = stt_fn(combined, sample_rate=16000, language=self.config.language)
+            raw_text = str(res or "").strip()
+            if not raw_text or is_status_placeholder(raw_text):
+                return
+
+            with self._lock:
+                if gen != self._stream_preview_gen:
+                    return
+                if self._state != AppState.RECORDING:
+                    return
+                if self._active_capture_source != source:
+                    return
+                if session_id and self._active_session_id and session_id != self._active_session_id:
+                    return
+                capture_mode = self._capture_mode
+                session_live = (
+                    self._session_live_type_enabled
+                    if self._session_live_type_enabled is not None
+                    else bool(self.config.live_type_enabled)
+                )
+                session_allow_unverified = (
+                    self._session_live_type_allow_unverified
+                    if self._session_live_type_allow_unverified is not None
+                    else bool(self.config.live_type_allow_unverified_apps)
+                )
+                pill_detached = self._pill_detached
+
+            glossed = self._apply_personal_glossary(raw_text)
+            committed, stabilized = self._partial_stabilizer.update(glossed)
+            display_text = (stabilized or glossed).strip()
+            if not display_text:
+                return
+
+            # Optional Live-Type during streaming preview (strictly gated by target safety).
+            if (
+                session_live
+                and not pill_detached
+                and capture_mode == "dictation"
+                and not self._capture_target_blocked_reason
+            ):
+                if not self.live_typer.has_active_text and self._capture_region_token is not None:
+                    drift = self._region_target_drift_reason(
+                        self._capture_region_token,
+                        self._current_input_region_token(),
+                    )
+                elif self._capture_target_token is not None:
+                    drift = self._target_drift_reason(
+                        self._capture_target_token,
+                        self._current_input_focus_token(),
+                    )
+                else:
+                    drift = ""
+                if drift:
+                    self._capture_target_blocked_reason = drift
+                else:
+                    if self.live_typer._get_region_token is self._read_default_region_token:
+                        self.live_typer.set_require_region_proof(not session_allow_unverified)
+                    if committed:
+                        self.live_typer.lock_committed_prefix(committed)
+                    backspaces, insert_text = self.live_typer.plan_partial(display_text)
+                    if self.live_typer.session_blocked_reason:
+                        self._capture_target_blocked_reason = self.live_typer.session_blocked_reason
+                    elif backspaces > 0 or insert_text:
+                        try:
+                            with self._inject_lock:
+                                self._apply_live_replace_locked(backspaces, insert_text)
+                                self.live_typer.record_post_inject()
+                        except Exception:
+                            logger.debug("Streaming preview Live-Type error", exc_info=True)
+
+            prefix = "ĐT" if source == "phone" else "PC"
+            self._emit(
+                AppState.RECORDING,
+                message=f"{prefix}: {display_text}",
+                live_caption=display_text,
+            )
+        except Exception:
+            logger.debug("Streaming preview decode failed", exc_info=True)
+        finally:
+            with self._stream_preview_lock:
+                self._stream_preview_busy = False
 
     def _release_phone_audio_duck(self) -> bool:
         """Shared phone session cleanup: release all phone-side Audio Duck leases."""
@@ -2935,6 +3172,7 @@ class DesktopCompanionController:
             self._phone_audio_active = False
             self._phone_audio_chunks = []
             self._phone_audio_samples = 0
+            self._reset_stream_preview_locked()
 
             if not commit or not was_active or not chunks:
                 if not commit and was_active:
@@ -3089,6 +3327,7 @@ class DesktopCompanionController:
             self._phone_audio_active = False
             self._phone_audio_chunks = []
             self._phone_audio_samples = 0
+            self._reset_stream_preview_locked()
             pc_active = self._active_capture_source == "pc"
             if self._active_capture_source == "phone":
                 self._state = AppState.IDLE
@@ -3678,6 +3917,8 @@ class DesktopCompanionController:
             capture_mode = self._capture_mode
             duck_mode = self.config.audio_duck_mode
             exclude_hp = self.config.audio_duck_exclude_headphones
+            self._reset_stream_preview_locked()
+            self._partial_stabilizer.reset()
         # Mute/duck BEFORE opening hardware mic so playback never leaks into the start of recording.
         self._begin_capture_target_binding(source="pc")
         self.audio_duck.acquire("pc", mode=duck_mode, exclude_headphones=exclude_hp)
@@ -3735,6 +3976,7 @@ class DesktopCompanionController:
             self._pc_recording_started_at = None
             capture_mode = self._capture_mode
             pc_session_id = self._active_session_id
+            self._reset_stream_preview_locked()
 
         model_not_loaded = getattr(self.stt_engine, "is_loaded", True) is False
         if model_not_loaded:

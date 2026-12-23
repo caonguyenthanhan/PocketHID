@@ -2,7 +2,7 @@ export type AppStateValue = 'idle' | 'recording' | 'transcribing' | 'error';
 export type CaptureMode = 'dictation' | 'agent';
 export type MicSource = 'auto' | 'phone' | 'pc';
 export type LanguageCode = 'vi' | 'en' | 'auto';
-export type TinyAiMode = 'off' | 'format' | 'polish';
+export type TinyAiMode = 'off' | 'patch' | 'format' | 'polish';
 export type AudioDuckMode = 'keep' | 'duck' | 'mute';
 export type PairingMode = 'android' | 'iphone';
 export type PhoneTransport = 'bluetooth' | 'lan' | '';
@@ -121,9 +121,21 @@ export interface PairingPayload {
   hint: string;
 }
 
+export interface GlossaryPack {
+  id: string;
+  name: string;
+  description?: string;
+  enabled?: boolean;
+  keywords: string[];
+  aliases: Record<string, string>;
+}
+
 export interface GlossaryState {
   glossary_enabled: boolean;
   domain_context_enabled: boolean;
+  enabled_glossary_packs?: string[];
+  custom_glossary_packs?: GlossaryPack[];
+  builtin_glossary_packs?: GlossaryPack[];
   user_keywords: string[];
   user_aliases: Record<string, string>;
   window_title: string;

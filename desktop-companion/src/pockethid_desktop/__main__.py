@@ -1026,6 +1026,7 @@ def _run_companion(
         config_path=cfg_path,
     )
     recorder.on_max_duration = lambda: controller.stop_recording()
+    recorder.on_chunk = controller.handle_pc_audio_chunk
 
     lan_lock = threading.Lock()
     lan_server_holder: list[DesktopLanServer | None] = [None]
