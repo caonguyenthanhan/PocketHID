@@ -51,6 +51,13 @@ export interface DesktopStatus {
   glossary_updated_at: number;
   live_type_enabled: boolean;
   live_type_allow_unverified_apps?: boolean;
+  stt_backend?: string;
+  streaming_vad_enabled?: boolean;
+  streaming_pause_ms?: number;
+  streaming_preview_interval_ms?: number;
+  pill_detached?: boolean;
+  detached_count?: number;
+  detached_buffer?: string;
   startup_enabled?: boolean;
   message?: string;
   error?: string;
@@ -64,6 +71,10 @@ export interface DesktopConfigPayload {
   language: LanguageCode;
   live_type_enabled: boolean;
   live_type_allow_unverified_apps?: boolean;
+  stt_backend?: string;
+  streaming_vad_enabled?: boolean;
+  streaming_pause_ms?: number;
+  streaming_preview_interval_ms?: number;
   inline_voice_punctuation: boolean;
   append_trailing_space: boolean;
   whisper_model: string;

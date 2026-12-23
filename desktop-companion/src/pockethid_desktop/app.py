@@ -41,6 +41,7 @@ from pockethid_desktop.config import (
     TINY_AI_MODES,
     VALID_LANGUAGES,
     VALID_MIC_SOURCES,
+    VALID_STT_BACKENDS,
     save_config,
 )
 from pockethid_desktop.context_glossary import (
@@ -54,6 +55,7 @@ from pockethid_desktop.live_typer import (
     compute_lcp_diff,
     is_status_placeholder,
 )
+from pockethid_desktop.streaming_pipeline import LocalAgreementStabilizer
 from pockethid_desktop.stt_engine import (
     AGENT_INITIAL_PROMPT,
     FasterWhisperEngine,
@@ -540,6 +542,9 @@ class DesktopCompanionController:
         self.audio_duck: AudioDuckManager = AudioDuckManager()
         self.audio_duck.recover_stale_state()
         self._last_inject_skip_reason: str = ""
+        self._pill_detached: bool = False
+        self._detached_buffer: list[str] = []
+        self._partial_stabilizer: LocalAgreementStabilizer = LocalAgreementStabilizer()
         self._stale_partial_guard: tuple[str, tuple[int, int, int, int], float] | None = None
         self._stale_region_snapshot: dict[str, int | bool | str | None] | None = None
         self._session_live_type_enabled: bool | None = None
@@ -1174,8 +1179,25 @@ class DesktopCompanionController:
             final_text,
             source=source,
             window_title=window_title,
-            unfocused_fallback=non_text_shell,
+            unfocused_fallback=non_text_shell or self.is_pill_detached,
         )
+
+        if not manual and self.is_pill_detached:
+            clean = final_text.strip()
+            with self._lock:
+                if clean:
+                    self._detached_buffer.append(clean)
+                buf_count = len(self._detached_buffer)
+                current_state = self._state
+            if use_live_typer:
+                self.live_typer.reset()
+                self._partial_stabilizer.reset()
+            self._last_inject_skip_reason = "pill_detached"
+            self._emit(
+                current_state,
+                message=f"Đã giữ {buf_count} đoạn trên Pill — bấm Copy tất cả",
+            )
+            return False
 
         (
             allowed,
@@ -1433,7 +1455,99 @@ class DesktopCompanionController:
                 "glossary_updated_at": self.config.glossary_updated_at,
                 "live_type_enabled": self.config.live_type_enabled,
                 "live_type_allow_unverified_apps": self.config.live_type_allow_unverified_apps,
+                "stt_backend": self.config.stt_backend,
+                "streaming_vad_enabled": self.config.streaming_vad_enabled,
+                "streaming_pause_ms": self.config.streaming_pause_ms,
+                "streaming_preview_interval_ms": self.config.streaming_preview_interval_ms,
+                "pill_detached": self._pill_detached,
+                "detached_count": len(self._detached_buffer),
+                "detached_buffer": " ".join(self._detached_buffer),
             }
+
+    @property
+    def is_pill_detached(self) -> bool:
+        """Return True when the user toggled Pill 'Chuyển tab' (no Live-Type/inject into inputs)."""
+        with self._lock:
+            return self._pill_detached
+
+    def get_detached_buffer_text(self) -> str:
+        """Return all collected segments accumulated while Pill detach mode is active."""
+        with self._lock:
+            return " ".join(self._detached_buffer)
+
+    def clear_detached_buffer(self) -> None:
+        """Clear accumulated detached-mode text buffer."""
+        with self._lock:
+            self._detached_buffer.clear()
+            current_state = self._state
+        self._emit(current_state, message="Đã xóa bộ đệm tạm trên Pill")
+
+    def set_pill_detached(self, detached: bool) -> dict[str, Any]:
+        """Toggle Pill 'Chuyển tab' mode so in-flight and future segments buffer safely on Pill."""
+        val = bool(detached)
+        with self._lock:
+            self._pill_detached = val
+            if not val:
+                buf_text = " ".join(self._detached_buffer)
+                count = len(self._detached_buffer)
+            else:
+                buf_text = " ".join(self._detached_buffer)
+                count = len(self._detached_buffer)
+            current_state = self._state
+        if val:
+            # Never emit backspaces when detaching: leave existing text untouched.
+            self.live_typer.reset()
+            self._partial_stabilizer.reset()
+            msg = "Chế độ Chuyển tab: BẬT — chỉ ghi lên Pill, không gõ vào ô mới"
+        else:
+            msg = "Chế độ Chuyển tab: TẮT — gõ trực tiếp vào ô đang chọn"
+        self._emit(current_state, message=msg)
+        return {
+            "pill_detached": val,
+            "detached_count": count,
+            "detached_buffer": buf_text,
+        }
+
+    def set_stt_backend(self, backend: str, *, persist: bool = True) -> None:
+        """Switch STT backend (``faster_whisper``, ``sherpa_zipformer``, ``openai_compatible``)."""
+        norm = backend.strip().lower()
+        if norm not in VALID_STT_BACKENDS:
+            raise ValueError(
+                f"stt_backend must be one of {sorted(VALID_STT_BACKENDS)}, got {backend!r}."
+            )
+        with self._lock:
+            self.config.stt_backend = norm
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(current_state, message=f"Bộ nhận diện: {norm}")
+
+    def set_streaming_vad_options(
+        self,
+        *,
+        enabled: bool | None = None,
+        pause_ms: int | None = None,
+        preview_interval_ms: int | None = None,
+        persist: bool = True,
+    ) -> None:
+        """Update VAD chunking and preview window parameters."""
+        with self._lock:
+            if enabled is not None:
+                self.config.streaming_vad_enabled = bool(enabled)
+            if pause_ms is not None:
+                if not (300 <= int(pause_ms) <= 2500):
+                    raise ValueError("streaming_pause_ms must be between 300 and 2500.")
+                self.config.streaming_pause_ms = int(pause_ms)
+            if preview_interval_ms is not None:
+                if not (400 <= int(preview_interval_ms) <= 5000):
+                    raise ValueError(
+                        "streaming_preview_interval_ms must be between 400 and 5000."
+                    )
+                self.config.streaming_preview_interval_ms = int(preview_interval_ms)
+            current_state = self._state
+        if persist:
+            save_config(self.config, config_path=self.config_path)
+        self._emit(current_state, message="Đã cập nhật cấu hình Streaming VAD")
 
     def set_language(self, language: str, *, persist: bool = False) -> None:
         """Update active transcription language (``vi``, ``en``, or ``auto``)."""
@@ -3257,6 +3371,7 @@ class DesktopCompanionController:
                     self._last_error = ""
                     self._idle_event.clear()
             if is_fresh_session:
+                self._partial_stabilizer.reset()
                 self._begin_capture_target_binding(source="phone", session_id=sid)
             with self._lock:
                 session_live = (
@@ -3269,8 +3384,10 @@ class DesktopCompanionController:
                     if self._session_live_type_allow_unverified is not None
                     else bool(self.config.live_type_allow_unverified_apps)
                 )
+                pill_detached = self._pill_detached
                 live_allowed = (
                     session_live
+                    and not pill_detached
                     and self._capture_mode == "dictation"
                     and self._active_capture_source != "pc"
                     and not self._phone_audio_active
@@ -3300,7 +3417,10 @@ class DesktopCompanionController:
                     if self.live_typer._get_region_token is self._read_default_region_token:
                         self.live_typer.set_require_region_proof(not session_allow_unverified)
                     glossed_partial = self._apply_personal_glossary(clean_partial)
-                    backspaces, insert_text = self.live_typer.plan_partial(glossed_partial)
+                    committed, stabilized = self._partial_stabilizer.update(glossed_partial)
+                    if committed:
+                        self.live_typer.lock_committed_prefix(committed)
+                    backspaces, insert_text = self.live_typer.plan_partial(stabilized or glossed_partial)
                     if self.live_typer.session_blocked_reason:
                         self._capture_target_blocked_reason = self.live_typer.session_blocked_reason
                     elif backspaces > 0 or insert_text:

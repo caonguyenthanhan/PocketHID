@@ -46,6 +46,7 @@ from pockethid_desktop.config import (
     TINY_AI_MODES,
     VALID_LANGUAGES,
     VALID_MIC_SOURCES,
+    VALID_STT_BACKENDS,
     default_config_path,
     default_log_path,
     generate_lan_token,
@@ -363,6 +364,10 @@ class SettingsUpdateRequest(BaseModel):
     language: str | None = None
     live_type_enabled: StrictBool | None = None
     live_type_allow_unverified_apps: StrictBool | None = None
+    stt_backend: str | None = None
+    streaming_vad_enabled: StrictBool | None = None
+    streaming_pause_ms: int | None = None
+    streaming_preview_interval_ms: int | None = None
     inline_voice_punctuation: StrictBool | None = None
     append_trailing_space: StrictBool | None = None
     whisper_model: str | None = None
@@ -436,6 +441,27 @@ def _validate_settings_payload(payload: SettingsUpdateRequest) -> dict[str, Any]
     if payload.live_type_allow_unverified_apps is not None:
         validated["live_type_allow_unverified_apps"] = bool(
             payload.live_type_allow_unverified_apps
+        )
+    if payload.stt_backend is not None:
+        norm_backend = payload.stt_backend.strip().lower()
+        if norm_backend not in VALID_STT_BACKENDS:
+            raise ValueError(
+                f"stt_backend must be one of {sorted(VALID_STT_BACKENDS)}, got {payload.stt_backend!r}."
+            )
+        validated["stt_backend"] = norm_backend
+    if payload.streaming_vad_enabled is not None:
+        validated["streaming_vad_enabled"] = bool(payload.streaming_vad_enabled)
+    if payload.streaming_pause_ms is not None:
+        if not (300 <= int(payload.streaming_pause_ms) <= 2500):
+            raise ValueError("streaming_pause_ms must be between 300 and 2500.")
+        validated["streaming_pause_ms"] = int(payload.streaming_pause_ms)
+    if payload.streaming_preview_interval_ms is not None:
+        if not (400 <= int(payload.streaming_preview_interval_ms) <= 5000):
+            raise ValueError(
+                "streaming_preview_interval_ms must be between 400 and 5000."
+            )
+        validated["streaming_preview_interval_ms"] = int(
+            payload.streaming_preview_interval_ms
         )
     if payload.inline_voice_punctuation is not None:
         validated["inline_voice_punctuation"] = bool(payload.inline_voice_punctuation)
@@ -805,6 +831,26 @@ def create_service_app(
             "stats": controller.get_usage_summary(),
         }
 
+    @app.post("/api/action/detach-pill")
+    async def action_detach_pill(request: Request) -> dict[str, Any]:
+        detached: bool | None = None
+        try:
+            raw_body = await request.body()
+            if raw_body:
+                parsed = json.loads(raw_body.decode("utf-8"))
+                if isinstance(parsed, dict) and isinstance(parsed.get("detached"), bool):
+                    detached = parsed["detached"]
+        except Exception:
+            pass
+        target = (not controller.is_pill_detached) if detached is None else detached
+        res = controller.set_pill_detached(target)
+        return {"ok": True, **res}
+
+    @app.post("/api/action/clear-detached-buffer")
+    async def action_clear_detached_buffer() -> dict[str, Any]:
+        controller.clear_detached_buffer()
+        return {"ok": True, "detached_count": 0, "detached_buffer": ""}
+
     @app.post("/api/settings")
     async def update_settings(body: SettingsUpdateRequest) -> dict[str, Any]:
         validated = _validate_settings_payload(body)
@@ -822,6 +868,24 @@ def create_service_app(
         if "live_type_allow_unverified_apps" in validated:
             controller.set_live_type_allow_unverified_apps(
                 validated["live_type_allow_unverified_apps"], persist=False
+            )
+            persist_needed = True
+        if "stt_backend" in validated:
+            controller.set_stt_backend(validated["stt_backend"], persist=False)
+            persist_needed = True
+        if any(
+            k in validated
+            for k in (
+                "streaming_vad_enabled",
+                "streaming_pause_ms",
+                "streaming_preview_interval_ms",
+            )
+        ):
+            controller.set_streaming_vad_options(
+                enabled=validated.get("streaming_vad_enabled"),
+                pause_ms=validated.get("streaming_pause_ms"),
+                preview_interval_ms=validated.get("streaming_preview_interval_ms"),
+                persist=False,
             )
             persist_needed = True
         if "inline_voice_punctuation" in validated:

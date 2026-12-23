@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Bluetooth,
   Check,
   Copy,
@@ -88,10 +89,15 @@ export function PillApp() {
   const micBusyTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
+  const copyableText = (
+    status.pill_detached && status.detached_buffer?.trim()
+      ? status.detached_buffer
+      : status.latest_transcript ?? ''
+  ).trim();
+
   const handleCopyLastTranscript = () => {
-    const text = (status.latest_transcript ?? '').trim();
-    if (!text) return;
-    void copyToClipboard(text).then((ok) => {
+    if (!copyableText) return;
+    void copyToClipboard(copyableText).then((ok) => {
       if (!ok) return;
       setCopiedLast(true);
       if (copyTimerRef.current !== null) {
@@ -102,6 +108,23 @@ export function PillApp() {
         copyTimerRef.current = null;
       }, 1500);
     });
+  };
+
+  const handleToggleDetach = () => {
+    if (!api) return;
+    const next = !status.pill_detached;
+    setStatus((prev) => ({ ...prev, pill_detached: next }));
+    void api
+      .toggleDetachPill(next)
+      .then((res) => {
+        setStatus((prev) => ({
+          ...prev,
+          pill_detached: res.pill_detached,
+          detached_count: res.detached_count,
+          detached_buffer: res.detached_buffer,
+        }));
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -477,14 +500,40 @@ export function PillApp() {
 
         <button
           type="button"
-          disabled={!status.latest_transcript?.trim()}
+          disabled={!api}
+          onClick={handleToggleDetach}
+          aria-pressed={Boolean(status.pill_detached)}
+          aria-label={
+            status.pill_detached
+              ? 'Đang bật chế độ Chuyển tab (không gõ vào ô nhập) — nhấn để gắn lại'
+              : 'Bật chế độ Chuyển tab để giữ chữ trên Pill thay vì gõ vào ô nhập'
+          }
+          title={
+            status.pill_detached
+              ? `Đang Chuyển tab (${status.detached_count ?? 0} đoạn) — không gõ vào ô mới`
+              : 'Chuyển tab (giữ chữ trên Pill, không Live-Type vào ô nhập)'
+          }
+          className={`w-8 h-8 rounded-md border inline-flex items-center justify-center shrink-0 transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40 ${
+            status.pill_detached
+              ? 'border-amber-500/70 bg-amber-950/70 text-amber-300 hover:bg-amber-900/70'
+              : 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300'
+          }`}
+        >
+          <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          disabled={!copyableText}
           onClick={handleCopyLastTranscript}
           aria-label="Sao chép đoạn hội thoại gần nhất"
           title={
             copiedLast
               ? 'Đã sao chép!'
-              : status.latest_transcript?.trim()
-                ? `Sao chép gần nhất: ${status.latest_transcript.trim().slice(0, 60)}`
+              : copyableText
+                ? status.pill_detached && status.detached_buffer?.trim()
+                  ? `Copy tất cả (${status.detached_count ?? 0} đoạn): ${copyableText.slice(0, 60)}`
+                  : `Sao chép gần nhất: ${copyableText.slice(0, 60)}`
                 : 'Chưa có nội dung để sao chép'
           }
           className={`w-8 h-8 rounded-md border inline-flex items-center justify-center shrink-0 transition focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40 ${

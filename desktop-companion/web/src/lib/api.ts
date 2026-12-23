@@ -124,6 +124,19 @@ export class PocketHidApiClient {
     return this.request('/api/action/unload-ai', { method: 'POST' });
   }
 
+  toggleDetachPill(
+    detached?: boolean,
+  ): Promise<{ ok: boolean; pill_detached: boolean; detached_count: number; detached_buffer: string }> {
+    return this.request('/api/action/detach-pill', {
+      method: 'POST',
+      body: JSON.stringify(detached === undefined ? {} : { detached }),
+    });
+  }
+
+  clearDetachedBuffer(): Promise<{ ok: boolean; detached_count: number; detached_buffer: string }> {
+    return this.request('/api/action/clear-detached-buffer', { method: 'POST' });
+  }
+
   updateSettings(
     partial: Partial<DesktopConfigPayload>,
   ): Promise<{ ok: boolean; config: DesktopConfigPayload; startup_enabled: boolean }> {

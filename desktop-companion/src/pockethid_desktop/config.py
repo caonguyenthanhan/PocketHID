@@ -19,7 +19,9 @@ from pockethid_desktop.context_glossary import (
     DEFAULT_USER_KEYWORDS,
 )
 
-VALID_STT_BACKENDS: frozenset[str] = frozenset({"faster_whisper", "openai_compatible"})
+VALID_STT_BACKENDS: frozenset[str] = frozenset(
+    {"faster_whisper", "sherpa_zipformer", "openai_compatible"}
+)
 VALID_LANGUAGES: frozenset[str] = frozenset({"vi", "en", "auto"})
 VALID_MIC_SOURCES: frozenset[str] = frozenset({"auto", "phone", "pc"})
 TINY_AI_MODES: frozenset[str] = frozenset({"off", "format", "polish"})
@@ -210,6 +212,9 @@ class DesktopConfig:
     append_trailing_space: bool = True
     live_type_enabled: bool = False
     live_type_allow_unverified_apps: bool = False
+    streaming_vad_enabled: bool = True
+    streaming_pause_ms: int = 950
+    streaming_preview_interval_ms: int = 1500
     tiny_ai_mode: str = DEFAULT_TINY_AI_MODE
     tiny_ai_model: str = TINY_AI_SMALL_MODEL
     eval_logging_enabled: bool = False
@@ -368,6 +373,15 @@ class DesktopConfig:
         )
         _validate_strict_int(self.lan_port, "lan_port", MIN_PORT, MAX_PORT)
         _validate_strict_int(
+            self.streaming_pause_ms, "streaming_pause_ms", 300, 2500
+        )
+        _validate_strict_int(
+            self.streaming_preview_interval_ms,
+            "streaming_preview_interval_ms",
+            400,
+            5000,
+        )
+        _validate_strict_int(
             self.discovery_port, "discovery_port", MIN_PORT, MAX_PORT
         )
         for bool_name in (
@@ -376,6 +390,7 @@ class DesktopConfig:
             "append_trailing_space",
             "live_type_enabled",
             "live_type_allow_unverified_apps",
+            "streaming_vad_enabled",
             "agent_ai_fallback",
             "eval_logging_enabled",
             "audio_duck_exclude_headphones",

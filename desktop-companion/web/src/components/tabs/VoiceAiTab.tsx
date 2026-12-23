@@ -229,6 +229,13 @@ export function VoiceAiTab({
   const [liveTypeAllowUnverified, setLiveTypeAllowUnverified] = useState(
     config.live_type_allow_unverified_apps ?? false,
   );
+  const [sttBackend, setSttBackend] = useState<string>(config.stt_backend ?? 'faster_whisper');
+  const [streamingVadEnabled, setStreamingVadEnabled] = useState<boolean>(
+    config.streaming_vad_enabled ?? true,
+  );
+  const [streamingPauseMs, setStreamingPauseMs] = useState<number>(
+    config.streaming_pause_ms ?? 950,
+  );
   const [voicePunctuation, setVoicePunctuation] = useState(config.inline_voice_punctuation);
   const [trailingSpace, setTrailingSpace] = useState(config.append_trailing_space);
   const [whisperModel, setWhisperModel] = useState(config.whisper_model);
@@ -250,6 +257,9 @@ export function VoiceAiTab({
     setLanguage(config.language);
     setLiveType(config.live_type_enabled);
     setLiveTypeAllowUnverified(config.live_type_allow_unverified_apps ?? false);
+    setSttBackend(config.stt_backend ?? 'faster_whisper');
+    setStreamingVadEnabled(config.streaming_vad_enabled ?? true);
+    setStreamingPauseMs(config.streaming_pause_ms ?? 950);
     setVoicePunctuation(config.inline_voice_punctuation);
     setTrailingSpace(config.append_trailing_space);
     setWhisperModel(config.whisper_model);
@@ -277,6 +287,9 @@ export function VoiceAiTab({
     language !== config.language ||
     liveType !== config.live_type_enabled ||
     liveTypeAllowUnverified !== (config.live_type_allow_unverified_apps ?? false) ||
+    sttBackend !== (config.stt_backend ?? 'faster_whisper') ||
+    streamingVadEnabled !== (config.streaming_vad_enabled ?? true) ||
+    streamingPauseMs !== (config.streaming_pause_ms ?? 950) ||
     voicePunctuation !== config.inline_voice_punctuation ||
     trailingSpace !== config.append_trailing_space ||
     whisperModel !== config.whisper_model ||
@@ -293,6 +306,9 @@ export function VoiceAiTab({
     setLanguage(config.language);
     setLiveType(config.live_type_enabled);
     setLiveTypeAllowUnverified(config.live_type_allow_unverified_apps ?? false);
+    setSttBackend(config.stt_backend ?? 'faster_whisper');
+    setStreamingVadEnabled(config.streaming_vad_enabled ?? true);
+    setStreamingPauseMs(config.streaming_pause_ms ?? 950);
     setVoicePunctuation(config.inline_voice_punctuation);
     setTrailingSpace(config.append_trailing_space);
     setWhisperModel(config.whisper_model);
@@ -311,6 +327,9 @@ export function VoiceAiTab({
       language,
       live_type_enabled: liveType,
       live_type_allow_unverified_apps: liveTypeAllowUnverified,
+      stt_backend: sttBackend,
+      streaming_vad_enabled: streamingVadEnabled,
+      streaming_pause_ms: streamingPauseMs,
       inline_voice_punctuation: voicePunctuation,
       append_trailing_space: trailingSpace,
       whisper_model: whisperModel,
@@ -495,6 +514,60 @@ export function VoiceAiTab({
             subtitle="Dùng khi thu âm bằng micro máy tính hoặc dự phòng ngoại tuyến."
           >
             <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="stt-backend-select"
+                  className="text-xs font-semibold text-muted uppercase tracking-wider block mb-1"
+                >
+                  Engine nhận diện (STT Backend)
+                </label>
+                <select
+                  id="stt-backend-select"
+                  value={sttBackend}
+                  onChange={(e) => setSttBackend(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-control-border bg-surface text-ink focus:outline-none focus:ring-2 focus:ring-focus focus:border-focus"
+                >
+                  <option value="faster_whisper">faster-whisper / PhoWhisper (mặc định)</option>
+                  <option value="sherpa_zipformer">
+                    sherpa-onnx Zipformer Vi (30M int8 — siêu nhẹ, nhanh trên CPU)
+                  </option>
+                  <option value="openai_compatible">API tương thích OpenAI</option>
+                </select>
+                {sttBackend === 'sherpa_zipformer' && (
+                  <p className="mt-1 text-xs text-muted leading-snug">
+                    Dùng model <code>sherpa-onnx-zipformer-vi-30M-int8-2026-02-09</code> (~30MB,
+                    6.000h tiếng Việt). Tự cắt đoạn theo khoảng lặng VAD để trả chữ nhanh và cho
+                    phép nói tiếp song song.
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-line-subtle space-y-2">
+                <Toggle
+                  checked={streamingVadEnabled}
+                  onChange={setStreamingVadEnabled}
+                  label="Tách đoạn tự động & xử lý song song (VAD)"
+                  description="Tự cắt câu theo khoảng lặng ngắn để giải mã từng đoạn song song, không phải chờ cuối câu."
+                />
+                {streamingVadEnabled && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                    <label htmlFor="vad-pause-select" className="font-medium text-ink-body">
+                      Ngưỡng ngắt hơi
+                    </label>
+                    <select
+                      id="vad-pause-select"
+                      value={streamingPauseMs}
+                      onChange={(e) => setStreamingPauseMs(Number(e.target.value))}
+                      className="px-2 py-1 rounded-md border border-control-border bg-surface text-ink"
+                    >
+                      <option value={800}>0.8 giây (nhanh)</option>
+                      <option value={950}>0.95 giây (khuyến nghị)</option>
+                      <option value={1200}>1.2 giây (thong thả)</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label
                   htmlFor="whisper-model-select"

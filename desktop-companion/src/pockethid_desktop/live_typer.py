@@ -144,6 +144,7 @@ class InPlaceLiveTyper:
         self._active_has_region: bool = False
         self._expected_sel: int | None = None
         self._post_inject_verified: bool = False
+        self._committed_prefix: str = ""
         self._session_blocked_reason: str = ""
         self.last_commit_skipped_reason: str = ""
 
@@ -243,6 +244,7 @@ class InPlaceLiveTyper:
         self._active_has_region = False
         self._expected_sel = None
         self._post_inject_verified = False
+        self._committed_prefix = ""
 
     def _focus_drifted_locked(self, cur_hwnd: int, cur_focus: int, cur_caret: int, cur_top: int) -> bool:
         if not self._active_text:
@@ -473,6 +475,13 @@ class InPlaceLiveTyper:
 
             old_nfc = unicodedata.normalize("NFC", self._active_text or "")
             backspaces, insert_text = compute_lcp_diff(old_nfc, clean_new)
+            # Local Agreement guard: never backspace past a stabilized committed prefix.
+            if self._committed_prefix:
+                min_keep = min(len(old_nfc), len(unicodedata.normalize("NFC", self._committed_prefix)))
+                max_allowed_bs = max(0, len(old_nfc) - min_keep)
+                if backspaces > max_allowed_bs:
+                    backspaces = max_allowed_bs
+                    insert_text = clean_new[min_keep:] if clean_new.startswith(old_nfc[:min_keep]) else ""
             if backspaces > self._max_backspaces:
                 self._clear_active_locked()
                 self._session_blocked_reason = "diff_too_large"
@@ -573,6 +582,15 @@ class InPlaceLiveTyper:
             backspaces = min(len(self._active_text), self._max_backspaces)
             self._clear_active_locked()
             return backspaces
+
+    def lock_committed_prefix(self, prefix: str) -> None:
+        """Lock a Local Agreement prefix so subsequent partials never backspace through it."""
+        clean = unicodedata.normalize("NFC", prefix or "")
+        with self._lock:
+            if not clean:
+                return
+            if len(clean) >= len(self._committed_prefix):
+                self._committed_prefix = clean
 
     def set_require_region_proof(self, enabled: bool) -> None:
         """Enable or relax strict Win32 Edit proof for the active session.
